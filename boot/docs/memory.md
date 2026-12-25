@@ -228,14 +228,14 @@ RELEASE=1 (nm, 2026-12-26):
 
 | Address | Part | Development | RELEASE=1 |
 |---|---|---|---|
-| $F00000 | cartridge code and constants (cart_start to ks_data) | 209,700 | 189,164 |
+| $F00000 | cartridge code and constants (cart_start to ks_data) | 209,788 | 189,252 |
 | | the ROM data area (ks_data, filled at image time) | 480 | 480 |
 | | data (cart_data to cart_data_end, .cartbss with it) | 616 | 560 |
-| | bss (to cart_bss_end) | 32,448 | 32,352 |
+| | bss (to cart_bss_end) | 32,440 | 32,344 |
 | | data copy for ColdReboot (cart_copy) | 616 | 560 |
 | | RAM log ring (blog_buf, vecs.h BLOG_SIZE; link.ld BLOG_RING) | 32,768 | none |
 | | crash record (crash_buf, crash.c struct crec) | 16,448 | 16,448 |
-| | alignment (16-byte steps, then to the page) | 1,836 | 2,100 |
+| | alignment (16-byte steps, then to the page) | 1,756 | 2,020 |
 | $F48000 (RELEASE=1 $F3B000) | the page behind $BFF000 (cia_none_page) | 4,096 | 4,096 |
 | $F49000 (RELEASE=1 $F3C000) | the CPU's vector table (vbr_tab) | 4,096 | 4,096 |
 | $F4A000 (RELEASE=1 $F3D000) | pages holding nothing, up to $F4D000: given to fast RAM ("Memory layout") | 12,288 (3 pages) | 65,536 (16 pages) |
@@ -263,8 +263,7 @@ tables, from every cold start on: cartridge.md "The chips' module"; 12,480 and 7
 832 of the chips' module; a CLXDAT that is read by the line took 224 bytes more, RELEASE=1 288, and 3,636 of the module: cartridge.md
 "The chips' module", the collisions; the sprites on lines without bitplanes, the playfield written there and the sprites finer than
 the playfield took 752 bytes, RELEASE=1 736, and 3,008 of the module: 7,328 and 66,176 with what was merged before them).
-14,112 and 67,632 from 4,288 and 63,168 on 2026-12-26, with nothing changed in what the port does; in bytes, development build, RELEASE=1 the same but
-where a second figure stands:
+14,032 and 67,552 from 4,192 and 63,088 on 2026-12-26, with nothing changed in what the port does. In bytes of the development build, those of RELEASE=1 the same unless said:
 
 - 1,792: four buffers of the renderer moved from the .bss to its tables in exec memory (chips/chips.h struct rtab: clut, r, dpf; raw32 from .hibss): 3,872 bytes
   less free fast RAM in every image. Before the tables exist the CLUT's colours are not kept, so the first load after them is a whole one;
@@ -272,7 +271,8 @@ where a second figure stands:
   line does not have are read from the zero page and no longer from 256 zeros there (vecs.c c2p_zero);
 - 1,024: the sector buffer of scsi_init serves floppy/adffile.c after it (blk), whose other one went into .hibss; the layout record that relayout
   makes at a start lies in the crash record's sector buffers (crash_sec);
-- about 2,000 (the larger part of RELEASE=1's too): scsi.c with the blocks laid out without copies of their ends (Makefile), its time in HWProbe SPEED within 1.5 %;
+- 1,820: scsi.c with its blocks laid out without copies of their ends (Makefile). In HWProbe SPEED (qemu, whose disk takes no time of its own) reads and writes of 64 KB
+  are 1.0 and 1.3 % slower, single blocks 0.5 %;
 - the rest, development build only: console lines of several texts and numbers go through one call (vecs.c logf_), 60 lines, and the heartbeat's counters through a table. The
   text on the console is the same.
 
