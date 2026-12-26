@@ -1096,17 +1096,17 @@ cpu_write:
 	subq.w	#8, %d0
 	bcs.s	2f
 	sub.w	#0x04A, %d0
-	bcs.s	1f
+	bcs.s	4f
 2:	move.l	co, %d0
-	beq.s	1f
+	beq.s	4f
 	move.l	%d0, %a0
 	move.l	(%a0), %a0			/* struct ch_ops, the first entry: cw_write */
 	jmp	(%a0)
-1:	addq.w	#6, %d0				/* COPJMP1, COPJMP2: vecs.c cop_go(offset) */
+1:	addq.w	#6, %d0				/* d0: the offset less $08E. COPJMP1, COPJMP2: vecs.c cop_go(offset) */
 	beq.s	3f
 	subq.w	#2, %d0
 	beq.s	3f
-	jra	custom_write
+4:	jra	custom_write
 3:	jra	cop_go
 .Lal_c2p:					/* vecs.c c2p_call(stacked SR, r[0-15], PC), then the routine's RTS */
 	btst	#5, (%a0)			/* r[15], the program's a7, as .Lal_take sets it */
