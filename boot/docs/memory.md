@@ -230,7 +230,7 @@ aros, which hold no MacFileSystem, of six runs.
 | MacFileSystem's HFS+ and ISO 9660 back ends in load files of their own | the macfs image: 35,480 more (retaken 2026-12-17) |
 | the cartridge's idle pages given to fast RAM | every image: 32,768 more, release 86,016 (retaken 2026-12-17) |
 
-The bytes in use at the desktop below hold the renderer's tables. The boot shell's run ("Kickstart, the extension and the boot shell") was made before
+The bytes in use at the desktop below hold the renderer's tables. The boot shell's run ("Kickstart, the cartridge and the boot shell") was made before
 they moved: that shell holds 18,592 bytes more since.
 
 The Mac's 64 MB in the rom image at 681fd52 (ramfree, Memory section):
@@ -335,7 +335,7 @@ the playfield took 752 bytes, RELEASE=1 736, and 3,008 of the module: 7,328 and 
 At run time the room is the idle pages': fast RAM until code takes them. Of the block, exec's lists hold the idle cartridge pages, the 3 Kickstart
 pages and the 4 pages of the boot tables, and nothing else.
 
-### Kickstart, the extension and the boot shell
+### Kickstart, the cartridge and the boot shell
 
 One run of the rom image whose S:Startup-Sequence holds only `MakeDir S:Probe` and HWProbe SYSTEM and SOFTWARE (no SetPatch, Picasso96, IPrefs or
 Workbench; a scratch run of 2026-12-11, not a suite test, made before the renderer's tables, 18,592 bytes, were taken from exec's memory):
