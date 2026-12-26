@@ -2733,6 +2733,26 @@ extern u32 m68k_regs[];                 /* m68k.c: d0-d7, a0-a6 of the program *
 #define EXC_ROOM 60                     /* cart.S */
 extern u32 m68k_sp, trace_give(u32 frame, u32 at);  /* m68k.c, chip.c */
 extern int tracing; extern void trace_off(u32 frame);       /* chip.c */
+/* An access fault that would end a program (exec's handler in the Amiga table, and in user mode the system's trap code, as crash.c
+ * crash_exc has it) at an address with nothing behind it: done without an exception (chip.c nothing_take). A handler or a trap code of a
+ * program's own expects the fault and gets it: WHDLoad, MMU tools, the probes of HWProbe and macether.device */
+extern int nothing_take(u32 frame);
+extern u32 nothing_c;
+static COLD __attribute__((noinline)) int nothing_there(u32 frame)
+{
+	u32 eb = *(volatile u32 *)4, t, tc;
+	if (crash_loop_n) return 0;
+	if (!(*(volatile u16 *)frame & 0x2000) && ram_addr(eb) && (t = *(volatile u32 *)(eb + 0x114)) && ram_addr(t)) {
+		tc = *(volatile u32 *)(t + 50);
+		if (tc != *(volatile u32 *)(eb + 0x130) && !(tc >= MM_KS && tc < 0x01000000)) return 0;
+	}
+	if (nothing_c < 16) {                        /* before it: the serial port is behind DTT0 */
+		logf_("[mmu] nothing at \010: pc \010 ssw \004 task ", *(volatile u32 *)(frame + 0x14), *(volatile u32 *)(frame + 2), *(volatile u16 *)(frame + 0x0C));
+		if (ram_addr(eb)) put_name(*(volatile u32 *)(eb + 0x114));
+		puts_("\n");
+	}
+	return nothing_take(frame);
+}
 __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 {
 	u16 sr, fv = *(volatile u16 *)(frame + 6);
@@ -2760,6 +2780,7 @@ did:
 		}
 		if (c >= 0) return (u32)c;
 	}
+	if (v == 2 && h == vbr_exec_tab[2] && nothing_there(frame)) return 0;
 	/* exec Supervisor() raises a privilege violation on purpose at "ori.w #$2000,sr" (007C 2000) */
 	if (v == 8 && ram_addr(pc) && *(volatile u32 *)pc == 0x007C2000) return h;
 	/* A handler that cannot run: its first instruction raises the handler's own exception (the access fault's at an address with
