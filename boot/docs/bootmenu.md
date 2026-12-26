@@ -59,7 +59,7 @@ Joystick:
 
 Display Mode:
 
-- Takes effect at the Mac startup after Save. Stage 2 sets the depth through the video driver (cscSetMode).
+- Takes effect at every Mac startup, from the settings block written by Save. Stage 2 sets the depth through the video driver (cscSetMode).
 - Another resolution of the display's mode family (for example VGA / SuperVGA) is set as the driver's default (cscSetDefaultMode), and the
   Mac restarts once into it.
 - A mode that the driver does not offer, or a restart that did not select it, leaves the Mac's mode as it is.
@@ -179,7 +179,7 @@ Default of the box Ports: Game Pad Port 2, Second Keys None.
   limit above the RAM, a Display Mode the video driver does not offer, a Paula level the machine cannot take. Stage 2 logs the mask
   (`[s2] automatic settings <mask>, Paula level <n>`).
 
-Measurements (stage 2, over 6 Ticks each):
+Measurements (stage 2; [22] to [24] over 6 Ticks each):
 
 | Capability table | Value |
 |---|---|
@@ -202,7 +202,8 @@ Settings block, version 11 (bootcfg.h). Fields by version:
 | 11 | [14] bit 19, Chip Set Chunky |
 | none | [14] bit 20, CD Audio by the CD-ROM Drive; bit 21, Chip Set Display Second; bits 22-23 (HWINFO[17] bits 10-11), the game pad's place; bits 24-25 (HWINFO[17] bits 14-15; CFG_STICKS), the second keys' place. 0 in blocks written before: Mac Sound, Main, port 2, none |
 
-- Versions 1-10 stay valid; their settings are manual choices, and the settings added since are Automatic.
+- Versions 1-10 stay valid. The settings of versions 1-3 are manual choices, from version 4 on the mask says which are. The settings added after a
+  block's version are Automatic.
 - A later version keeps every field and adds only where the earlier ones hold 0. Stage 2 and the Early Startup Control read it (version 7 or
   later with a valid length) as the version they know, and leave what they do not know.
 
@@ -312,7 +313,7 @@ Hardware Options ▸ Display Updates:
 | Entry | HWINFO[14] | Settings block |
 |---|---|---|
 | Automatic (By Render Time) | 3 (autocfg.h UPD_AUTO) | bit $4000 of the automatic mask |
-| Every Frame | 1 | |
+| Every Frame | 1 | neither bit |
 | Every Second Frame | 2 | [14] bit 16 |
 
 Set by stage 2 (bootcfg.c cfg_hwinfo and auto_apply) and the menu's AutoResolve.
@@ -441,8 +442,8 @@ file of Devs/Kickstarts, WHDLoad's drawer, on the AmigaDOS boot partition. The f
   | did not come up at the last start; starts again and again | the file was started and its Kickstart stopped or restarted (below) |
   | no memory; not found on the boot disk; no room for it in the RAM | this machine or this startup disk |
 
-- Adaptation at every start, by the cartridge, by what it finds in the Kickstart: cart/vecs.c vecs_early, cart/devices/romdev.c.
-- ROM data area (cart/vecs.c struct ks_data: topaz 8's place, the write sites that become Line-A traps, the direct writes that go to the
+- Adaptation, most of it: by the cartridge at every start, by what it finds in the Kickstart (cart/vecs.c vecs_early, cart/devices/romdev.c).
+- The rest of the adaptation, the ROM data area (cart/vecs.c struct ks_data: topaz 8's place, the write sites that become Line-A traps, the direct writes that go to the
   alias): written by mkimage.py for the built-in Kickstart (kssites.py), made by the module for a file by the same rules in C
   (kickfile/kssites.h, on the 68000 decoder kickfile/ksdis.h). The rules follow the code from each place where an address register is given
   $DFF000 until it is changed, and take the writes to registers that need no trap, or a cheaper one. What a rule does not find is not
@@ -466,7 +467,7 @@ file of Devs/Kickstarts, WHDLoad's drawer, on the AmigaDOS boot partition. The f
 
 ### Program records
 
-Settings per program: one text file, ENVARC:Records (the Startup-Sequence copies ENVARC: to ENV:), one record per program, applied while that program
+Settings per program, not per boot: one text file, ENVARC:Records (the Startup-Sequence copies ENVARC: to ENV:), one record per program, applied while that program
 runs under the OS and while it has taken the machine over (below).
 
 - A line: the key, then the settings as `Name=Value` separated by commas. `;` starts a comment (outside double quotes); empty lines and comment
