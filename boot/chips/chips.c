@@ -676,7 +676,7 @@ static void cw_back(void)
 	if (!ci_off) for (i = 0; i < sizeof kept; i++) {
 		k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i];
 		if (!cw_cop(k >> 1)) continue;
-		CW(k) = k == 0x100 ? (u16)((cw_cv[k >> 1] & ~6) | (CR(0x100) & 6)) : cw_cv[k >> 1];
+		CW(k) = k == 0x100 ? (u16)((cw_cv[k >> 1] & ~2) | (CR(0x100) & 2)) : cw_cv[k >> 1];
 		if (k < 0x92) CW(0x1E4) &= (u16)~DIWH_ON;
 	}
 	if (!ci_off && cw_cop(0x106 >> 1)) CW(0x106) = CON3_KEPT(CR(0x106), cw_cv[0x106 >> 1]);
