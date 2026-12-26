@@ -9,6 +9,7 @@
 #include "../cart/floppy/fd.h"
 #include "../cart/bootmenu/bm_cart.h"
 #include "../move16.h"
+#include "../p96/front.h"
 #include "chips.h"
 
 const struct bm_calls *bmc;
@@ -1647,12 +1648,59 @@ static int rt_rw(struct fdrive *f, u32 off, u8 *data, u32 len, int write)
 #undef RT_L
 #undef cw
 
+/* ---- the board's picture or the chips' (p96/front.h, docs/p96.md "Two pictures on one screen") ----
+ * An Amiga's chips always give their picture out; where a graphics board has the same monitor, a switch chooses, and
+ * rtg.library sets it by the screen it brings to the front. A program that writes COP1LC itself tells the library nothing.
+ * graphics' own list is the one that GfxBase copinit names (graphics/gfxbase.h, +38), whatever view is shown: the views' lists
+ * lie behind COP2LC. So another list in COP1LC while the board's picture is shown is a program's own display, and the chips'
+ * picture is shown once the list has stood for two renders with the copper's DMA on and shows something: a list without a colour
+ * and without bitplanes is one that a program gives the copper to keep the display off the chip memory.
+ * The board's picture comes back with graphics' list, or when rtg.library brings another screen to the front; then COP1LC has
+ * to name another list first. */
+#define RF_LEN 1024                             /* instructions of the list looked at */
+static u32 rf_cop;                              /* the list behind a screen brought to the front, 0: none */
+static u8 rf_n;
+static __attribute__((noinline, optimize("Os"))) int rf_shows(u32 p)
+{
+	const u32 m = *bmc->chip_mask & ~3u;
+	u32 n, x, reg;
+	for (n = 0; n < RF_LEN; n++, p += 4) {
+		x = *(volatile u32 *)(p & m);
+		if (x >= 0xFFFF0000u) break;                    /* the end */
+		if (x & 0x10000) continue;                      /* WAIT, SKIP */
+		reg = x >> 16 & 0x1FE;
+		if (reg >= 0x180 && reg < 0x1C0) return 1;
+		if (reg == 0x100 && x & 0x7010) return 1;
+		if (reg == 0x088 || reg == 0x08A) return 1;     /* goes on elsewhere */
+	}
+	return 0;
+}
+static __attribute__((optimize("Os"))) void rf_look(u32 dm)
+{
+	struct rfront *const q = (struct rfront *)RTGINFO[RF_SLOT];
+	const u32 g = *cc->gfx_base, l = *cc->cop_st;
+	int own;
+	if (!q || !g || q->magic != RF_MAGIC || !(q->over || RTGINFO[6])) return;
+	own = l && l != *(volatile u32 *)(g + 38);
+	if (q->over) {
+		if (own && !q->other) return;
+		if (q->front(1)) { rf_cop = own ? l : 0; rf_n = 0; }
+		return;
+	}
+	if (!own) rf_cop = 0;
+	if (!own || l == rf_cop || (dm & 0x0280) != 0x0280 || !rf_shows(l)) { rf_n = 0; return; }
+	if (rf_n) q->front(0); else rf_n = 1;
+}
+
 static const struct ch_ops ops = {
 	/* the border */
 	.row = bd_row, .bd_runs = bd_runs, .bd_rows = bd_rows, .bd_fill = bd_fill,
 
 	/* the display window */
 	.dw_line = dw_line,
+
+	/* the board's picture or the chips' */
+	.rf_look = rf_look,
 
 	/* colours within a line */
 	.lcol = lc_c, .lc_set = lc_set, .lc_draw = lc_draw, .lc_top = lc_top,

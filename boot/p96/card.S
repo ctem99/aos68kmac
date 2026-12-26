@@ -396,6 +396,18 @@ exec_openlib:				/* void *exec_openlib(const char *name, u32 version): OpenLibra
 	jsr	-552(%a6)
 	move.l	(%sp)+, %a6
 	rts
+	.globl	exec_super
+exec_super:				/* void exec_super(void (*fn)(void)): Supervisor, fn at IPL 7 */
+	movem.l	%a2/%a5-%a6, -(%sp)
+	move.l	16(%sp), %a2
+	move.l	4.w, %a6
+	lea	1f(%pc), %a5
+	jsr	-30(%a6)
+	movem.l	(%sp)+, %a2/%a5-%a6
+	rts
+1:	move.w	#0x2700, %sr
+	jsr	(%a2)
+	rte
 	.globl	exec_alloc, exec_forbid, exec_permit
 exec_alloc:				/* void *exec_alloc(u32 size): AllocMem(size, MEMF_PUBLIC) */
 	move.l	%a6, -(%sp)

@@ -15,6 +15,7 @@
 #define M16_SCOPE
 #include "../move16.h"
 #include "../vsprite.h"
+#include "../p96/front.h"
 #include "../cd32/akiko.h"
 #include "../chunky/chunky.h"
 #include "../chips/chips.h"
@@ -22,6 +23,7 @@
 extern u32 mmu_mapped[];              /* chip.c */
 extern int mmu_a24;                   /* chip.c: 24-bit addressing in user mode */
 u32 rtg_shadow(int full);             /* chip.c */
+volatile u32 *rtg_pte(u32 a);
 void rtg_rows(u32 y0, u32 y1);        /* chip.c */
 extern void mmu_boot(u32 root);       /* cart.S */
 extern struct dx_tab dx_tab;
@@ -132,7 +134,7 @@ static int rtg_off;                  /* boot settings: P96 Mac.card off (RTGINFO
 /* ---- P96 Mac.card (boot/p96/) info block: fixed address in the same exec-ignored cart page as HWINFO.
  * Filled in vecs_init on both boot paths; the card reads [1..5,7] in FindCard/InitCard and writes [6]
  * from SetSwitch. [0] 'RTGI', [1] fb, [2] bytes/row, [3] width, [4] height, [5] depth,
- * [6] rtg_active (card-owned: 1 = the RTG screen owns the framebuffer, chipset renderer stays out),
+ * [6] rtg_active (card-owned: 1 = the RTG screen owns the framebuffer, chipset renderer stays out; ../p96/front.h),
  * [7] clut_mode (what the chipset renderer expects back), [8] puts_, [9] hex (debug console),
  * [10] physical end of the video RAM (HWINFO[43], format 4; 0 = unknown). Depth [5]: 8 (CLUT),
  * 16 (x1555) or 32/24 (xRGB) for the card. */
@@ -3261,6 +3263,8 @@ COLD void vecs_init(void)
 	RTGINFO[VS_SLOT] = 0;                 /* Mac.card's virtual hardware sprite: none until its InitCard (../vsprite.h) */
 	RTGINFO[VS_CLUT] = 0;                 /* Mac.card's CLUT: none until its InitCard (status overlay, ovl_rtg) */
 	RTGINFO[19] = 0;                      /* no CD audio track played (../cd32/cdda.h CDDA_SLOT) */
+	RTGINFO[RF_SLOT] = 0;                 /* Mac.card's switch of the picture shown (../p96/front.h): none until its InitCard */
+	RTGINFO[RF_PTE] = (u32)rtg_pte; RTGINFO[RF_WIN] = !mmu_a24 ? MM_P96_WIN + (fb & 0xFFFu) : fb >> 24 == 0xF9 ? fb : 0;
 	M16_OFF = 0;                          /* RTGINFO[16]: MOVE16 on (move16.h; diag.h D_MOVE16) */
 	dx_fill();
 	RTGINFO[DX_SLOT] = (u32)&dx_tab;      /* diagnostic table (diag.h) */
@@ -5385,6 +5389,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	{
 		static u32 rtg_was;
 		u32 r = 0;
+		if (co) co->rf_look(dmacon);
 		if (sg_p && (r = sg_p->render(rlim = ovl_on ? fbh - OVL_H : fbh))) {
 			ovl_dirty |= (r >> 1) & 1;
 			if (ovl_on) ovl_draw(r >> 8, 0);
@@ -6269,6 +6274,9 @@ const struct ch_cart ch_cart = {
 
 	/* the display window */
 	.idl_left = &idl_left,
+
+	/* the board's picture or the chips' */
+	.gfx_base = &gfx_base, .cop_st = &cop_st,
 
 	/* colours within a line */
 	.rgbl = &rgbl, .spc = &spc,

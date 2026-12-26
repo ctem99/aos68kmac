@@ -1801,6 +1801,7 @@ u32 mmu_cacr_and = 0xFFFFFFFF, mmu_cacr_or = 0x80008000;
  * not mirror. RAM above 16 MB is not given to exec then (vecs.c add_fast_ram). Returns the user root
  * table, 0 when the room ran out. */
 int mmu_a24;
+static volatile u32 *vid_pt;             /* the video RAM's page tables of user mode, one behind the other */
 
 /* cart.S aline_hook (vector 10): a Line-A site's write that is not to a plain register of
  * the custom page, completed as the write trap completes a write-back (do_wb, at IPL 7): custom_write for a register
@@ -1837,6 +1838,7 @@ static u32 mmu_user_tables(void)
 			volatile u32 *d;
 			if (!pt) return 0;
 			d = MM_TW(&mt, pt);
+			if (a == 0xF9000000u) vid_pt = d;
 			for (i = 0; i < 64; i++) d[i] = (a + i * 0x1000) | MM_NCS;
 			ptr[(a >> 18) & 127] = pt | 2;
 		}
@@ -1846,6 +1848,8 @@ static u32 mmu_user_tables(void)
 
 /* page descriptor slot of logical a in the full tables (tables taken as needed); 0: no room */
 static volatile u32 *mmu_pte(u32 a) { return mm_slot(&mt, a, 1); }
+/* the same for Mac.card (p96/front.h RF_PTE), in supervisor mode; with 24-bit addressing a page of the video RAM: that of user mode */
+volatile u32 *rtg_pte(u32 a) { return mmu_a24 && a - 0xF9000000u < 0x200000u ? vid_pt + ((a - 0xF9000000u) >> 12) : mmu_pte(a); }
 
 /* A program that has the machine and translates with tables of its own (mmu_v: TC with E set, the root in URP) runs on the
  * cartridge's, but a page of chip RAM that its tables make noncachable is so here too: it may write code there and run it with
@@ -1914,6 +1918,7 @@ static COLD void mbit_check(void)
  * (writable alias $DFE000), page 0 and the cartridge's vector table likewise, the CIA pages invalid, and
  * switch to them. Returns 0, or 1 when the table room ran out (RAM above 16 MB cut short:
  * mmu_mapped). */
+#define RTG_TABS (512 + 17 * 256)        /* the tables of 4 MB from any page on */
 SMALL int mmu_enable(void)
 {
 	const struct mm_rec *r = MREC;
@@ -1946,7 +1951,9 @@ SMALL int mmu_enable(void)
 	 *   TypeOfCPU clears CACR and runs CINVA, no push), so it must be in RAM whatever reset path is
 	 *   taken. */
 	mm_tab_init(&mt, MM_FULL_TAB, MM_BPHYS(r, MM_FULL_TAB), MM_TAB_END - MM_FULL_TAB);
+	mt.size -= RTG_TABS;                             /* kept from the RAM for the window of Mac.card's board memory (p96/front.h) */
 	res = mm_full(&mt, r, mmu_mapped, pg_ram);
+	mt.size += RTG_TABS;
 	zero_phys = MM_BPHYS(r, MM_ZERO_PAGE);
 	pte_custom = mmu_pte(0x00DFF000);
 	*pte_custom = PTE_CUS_INV;                       /* custom page: reads and writes trap */

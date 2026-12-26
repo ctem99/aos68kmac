@@ -108,6 +108,9 @@ struct ch_cart {
 	/* the display window */
 	int *idl_left;                                  /* so many idle frames from now one goes through its lines all the same; 0: none */
 
+	/* the board's picture or the chips' (p96/front.h) */
+	unsigned int *gfx_base, *cop_st;                /* GfxBase, 0: not found; the copper's list */
+
 	/* colours within a line */
 	unsigned int **rgbl;                            /* a line of long pixels, and free for the border when the frame is drawn */
 	unsigned char **spc;                            /* the colour indexes of the line's sprite pixels (rtab's spx: their places) */
@@ -157,6 +160,9 @@ struct ch_ops {
 
 	/* the display window */
 	const int *(*dw_line)(int at, int wd, int xs, int s);   /* a line's place on the Mac screen: {ox, cx, wd} (chips.c) */
+
+	/* the board's picture or the chips' */
+	void (*rf_look)(unsigned int dm);               /* before each render, dm DMACON: may change RTGINFO[6] */
 
 	/* colours within a line */
 	struct lcol *lcol;                              /* the moves of colours on a line, LCOL_N (vecs_render) */

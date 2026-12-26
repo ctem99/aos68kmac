@@ -140,9 +140,9 @@ struct board {
 	u32 index;
 	int clut, shadow;                    /* 8 bits; board memory in system RAM (board 0 only) */
 	u32 pan;                             /* first displayed byte of the bitmap in front (SetPanning) */
-	int saved;                           /* board 0: the board memory is in save, of bitmap saved_bm */
-	u32 save_size, *save;                /* copy of board memory while switched off */
-	void *saved_bm;                      /* bi->VisibleBitMap when it was saved */
+	u32 off;                             /* board 0: the window (win_make) less the frame buffer, both page by page */
+	u32 pages, save;                     /* the pages the chips' picture is drawn into; as many of RAM for them, 0: none */
+	int hid;                             /* the window shows those of save */
 	struct ModeInfo mode;
 	struct LibResolution res;
 };
