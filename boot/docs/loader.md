@@ -80,11 +80,26 @@ Operating System Utilities, 9-4):
 - With no drive at the default ID the ROM waits for one for the time in parameter RAM $01, bits 0-4, 20 s when that is 0 (WaitForPollDrive), and
   then sets bit 7 there: the later starts do not wait.
 - Two startup disks on one bus: the one named in the Startup Disk control panel is started from, whatever its ID.
-- Command-Option-Shift-Delete held from the startup on: the driver of the default startup device is not loaded (LoadSCSIDrivers), and the search goes
-  on with the other disks, from ID 6 down.
+- Command-Option-Shift-Delete held while the drivers are loaded: that of the default startup device is not (LoadSCSIDrivers), and the search goes on
+  with the other disks, from ID 6 down.
 - Parameter RAM is not written by the loader for this.
 
-Checked in qemu with the Quadra 800's ROM (2026-12-26): @@
+Checked in qemu with the Quadra 800's ROM (2026-12-26), one start each:
+
+| Drives | Default startup device | Result |
+|---|---|---|
+| one startup disk at ID 0, 1, 2, 3, 4, 5, 6 | ID 0 (blank parameter RAM) | started from; the Workbench picture the same in every pixel, the snapshot of HWProbe written to it |
+| one at ID 0 to 6, a second three IDs on | the first | settings saved from the Early Startup Control on the first and read back at the next start, the second's Mac part unchanged |
+| startup disks at 0 and 3 | ID 0; ID 3 | 0; 3 |
+| startup disks at 2 and 5 | ID 0 (none there); ID 2 | 5; 2 |
+| two copies of one disk at 1 and 4 | ID 4 | 4, the other's partition not mounted |
+| an AmigaDOS volume at 0, an ADF image at 1, an empty drive at 2, a startup disk at 6 | ID 0 | 6 |
+| the installer CD at 3, 0, 6, 1, the drive installed on at 0, 5, 2, 6 | ID 0; with a third startup disk on the bus the CD's | the CD; then the drive alone, and beside the CD as the default startup device |
+| a startup disk without AmigaOS partitions at 5, volumes at 0 and 1 | ID 0 | 5; a save state written to its file "State 1" and loaded after a new start |
+
+Without a drive at the default ID the first start stands 20.6 s after the Mac's reset before the search goes on, the next one not at all. The keys do
+not reach the ROM's key map in qemu before the drivers are loaded; with the map set by the debugger where the ROM reads it (ROM offsets $1488
+and $1562), a disk at ID 3 is started from instead of the default at ID 0, and the other way round.
 
 ### The restart
 
