@@ -1394,8 +1394,8 @@ the Mac's boot disk, from which it loads after a reboot too.
 
 - The module: savestate/savestate.c (out/savestate.mod, index BMOD_SAVE of the boot disk's module table; cart/bootmenu/bm_stub.c
   sav_load), read from the boot disk at the first start of WHDLoad since the Mac's start, in the task that starts it, before the
-  memory below is taken, and kept until the next one: 9,632 bytes of fast RAM (never chip RAM, which is the program's own while
-  it runs; exec AllocMem with MEMF_FAST), RELEASE=1 7,624, in no save state (own_add). Console: "[bootmenu] save module: <n> bytes
+  memory below is taken, and kept until the next one: 9,672 bytes of fast RAM (never chip RAM, which is the program's own while
+  it runs; exec AllocMem with MEMF_FAST), RELEASE=1 7,680, in no save state (own_add). Console: "[bootmenu] save module: <n> bytes
   from block <b>". What it calls and reads in the cartridge is in bm_calls.h, versions 11 and 13; the cartridge calls it through the
   struct sav_ops that its entry returns (savestate/savestate.h).
 - In the cartridge (cart/sav.c): the calls under the names their callers use (sav_hold, sav_drop, sav_base, sav_end, sav_take),
@@ -1443,10 +1443,11 @@ the Mac's boot disk, from which it loads after a reboot too.
   that count the CIAs, the beam, Paula and the drives and dispatch nothing (savestate.c sv_open); the CIAs' timers take what is owed
   in the ticks after it, as after a render (cia_owed). In a save the pages and the chips are taken at IPL 6, so that both are of one moment, and so is
   one transfer of the disk; what goes over the round of VIA1 timer 2 there, 84 ms, is counted at every page (sv_look) and given to the
-  ticks after it (sv_give). Before, the tick counted one round of it at most: 1.9 to 2.0 s were lost at each start of WHDLoad. Now, from
-  WHDLoad's start to a second after the copy, over three starts: 5.122, 5.113 and 5.142 s by qemu's own clock and the same three by the ticks
-  and the VIA clock's sum (clk_c). The search for WHDLoad's MOVEC (vbr.c vbr_search, 192 KB) takes 20 ms at IPL 7, the takeover with the
-  run list, WHDLoad's place and the program's name 30 to 46 ms, both below a round; the module looks at the timer in its part all the same.
+  ticks after it (sv_give). Before, the tick counted one round of it at most: 1.9 to 2.0 s were lost at each start of WHDLoad. Now the way from
+  WHDLoad's start to a second after the copy, three starts each of four programs, about 5.1 s, is the same by qemu's own clock, by the ticks
+  and by the VIA clock's sum (clk_c) to 0.001 s. The search for WHDLoad's MOVEC (vbr.c vbr_search, 192 KB) takes 20 ms at IPL 7, the module's part of the
+  takeover 2 to 4 ms (46 to 78 before WHDLoad's data was looked for at its vector table); the module looks at the timer in its part all the same,
+  and at the first tick after it (sv_take, sv_n).
 - Pages written since the takeover: the 68040's M bits through the M-bit collector ("Modified pages" above, user
   MBU_SAV): chip RAM in its region (below 2 MB of chip RAM also the mirrors, each counted for its chip RAM page), the
   fast RAM pages in a region of their own (chip.c mb_xr, its bytes in the baseline block, set from the takeover to
@@ -1472,6 +1473,10 @@ the Mac's boot disk, from which it loads after a reboot too.
   "[sav] loaded <k>: <n> pages, PC $<pc>", without a state "[sav] nothing loaded: no state saved".
 - Left as it is at a load, being the Mac's side: the sound chip's FIFO (it plays out up to 25 ms of the sound before
   the load), an ADB transfer under way, the keys, buttons and the mouse as they are held now, the wall clock counts.
+- Paula in a state is as far as the tick that saves: that tick makes her samples up to itself (cart/paula.c paula_tick), where one
+  without a request leaves up to 2.1 ms to the next; eight saves of Turrican 2 lacked 0 to 1,649 VIA clocks of her time before, now none.
+  The channels go on from there, but the sound after two loads of one state is not the same sample for sample: the output's rate follows
+  the ring's filling (0.16 % at most), which depends on how full the sound chip's FIFO was at the load.
 - A record's c2p routine (bootmenu.md "Program records") is taken out of the program's code before a save and a load and
   found again by the next ticks (cart/vecs.c sav_c2p), so that a state holds the program's own code. Larger per-line tables that the
   takeover has for a long beam ("The beam") go back to exec there as well and are taken again after it.
@@ -1519,7 +1524,7 @@ the Mac's boot disk, from which it loads after a reboot too.
     $2EF2A0, the Slave $2FEDC8 and $2FE9A0, the same 16 runs of 7,935 pages; without the places in the key the state was
     loaded and the program ended. The places: the nearest rerouted MOVEC to VBR at or below the code that set VBR (the
     address that virt_on gives sav_base; else WHDLoad's handler of vector 4), and the header of the Slave that WHDLoad's data
-    behind it points to, with the expansion memory given to it (ws_ExpMem). Console, after the baseline's line: "[sav] its
+    points to, behind its vector table (the pointer at $9F6410 of a table at $9F6000), else behind the MOVEC, with the expansion memory given to it (ws_ExpMem). Console, after the baseline's line: "[sav] its
     key: WHDLoad at $<a>, the Slave at $<a>", 0 for one not found.
   - Every page it holds must be one that exec has allocated now. The list of all runs is no condition: 20,000 bytes of chip RAM taken
     between two starts make 16 runs of 15 and 7,952 pages of 7,947, and the state is as good (it was refused before).

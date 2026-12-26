@@ -255,8 +255,8 @@ ADF file went into the menu module; 4,560 and 66,448 with the save states' load,
 manual-mode queues, 2,048 bytes, went to the renderer's tables in exec memory: 2,048 bytes less free fast RAM in every
 image; 4,256 and 64,576 on 2026-12-24, after memmap.h's mm_build, which vecs.c and chip.c each held, was made one: mm_full;
 12,016 and 70,928 from 5,344 and 65,616 on 2026-12-25, after the save states became a module of the boot disk, which takes
-7,884 bytes of fast RAM, RELEASE=1 6,004, from WHDLoad's first start on (8,428 and 6,404 since WHDLoad's place is in their key, 9,632 and 7,624
-since the clocks go on during their copies and a refused state says why, for 16 bytes of the cartridge):
+7,884 bytes of fast RAM, RELEASE=1 6,004, from WHDLoad's first start on (8,428 and 6,404 since WHDLoad's place is in their key, 9,672 and 7,680
+since the clocks go on during their copies and a refused state says why, for 64 bytes of the cartridge, RELEASE=1 48: 13,248 and 66,624):
 cartridge.md "Save states";
 11,696 and 70,624 with the calls of the chips' module, which takes 20,432 bytes of fast RAM, RELEASE=1 20,380, 15,944 of them
 tables, from every cold start on: cartridge.md "The chips' module"; 12,480 and 71,296 with what was merged that day;
