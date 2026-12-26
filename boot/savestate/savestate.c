@@ -97,7 +97,7 @@ static const struct sav_ops ops;        /* after its code: sv_stamp */
 
 #define SV_BASE 0x414F5342u             /* 'AOSB' */
 #define SV_SLOT 0x414F5353u             /* 'AOSS' */
-#define SV_VER  1
+#define SV_VER  2
 #define SV_WAIT 4000                    /* ticks (about 1 s) */
 #define SV_SLACK 0x40000u               /* bytes from the baseline to the slot: a later run's baseline may be longer */
 #define L32(a) (*(volatile u32 *)(a))
@@ -553,7 +553,7 @@ static u32 *sv_part(u8 *p, u32 id, u32 flags, u32 n, u32 at)
 	h->id = (u8)id; h->flags = (u8)flags; h->bytes = (u16)n; h->at = at;
 	return (u32 *)(p + 8);
 }
-/* the parts' places in the slot (SV_VER 1): CPU, FPU, the custom cells, the CIAs, then the tables' parts */
+/* the parts' places in the slot (SV_VER 2): CPU, FPU, the custom cells, the CIAs, then the tables' parts */
 #define PT_CPU 8u
 #define PT_FPU (PT_CPU + 100 + 8)
 #define PT_CUS (PT_FPU + 212 + 8)

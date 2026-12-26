@@ -38,7 +38,7 @@
 #include "../vsprite.h"
 #include "diag.h"
 #include "../cd32/akiko.h"
-#include "../saga/saga.h"
+#include "../chunky/chunky.h"
 #include "../chips/chips.h"
 #define MREC ((const struct mm_rec *)MM_REC_ADDR)
 
@@ -55,7 +55,7 @@ extern u8 cia_none_page[];                        /* link.ld: RAM behind $BFF000
  * its access fault entry (cart.S acc_fault), only while the chip set is AGA or CD32, when its page is invalid, and a program
  * uses it; with another chip set the page is one with nothing behind it like its neighbours */
 struct ak_ops *ak;
-/* the SAGA module (saga/saga.c, docs/cartridge.md "Chip set SAGA"): sg its operations, 0 while it is not loaded, sg_p
+/* the Chunky module (chunky/chunky.c, docs/cartridge.md "Chip set Chunky"): sg its operations, 0 while it is not loaded, sg_p
  * the same only while the chip set is presented */
 struct sg_ops *sg, *sg_p;
 int (*ak_acc)(u32 *, u32);
@@ -66,8 +66,8 @@ u16 intena = 0x4004, intreq, adkcon;              /* INTEN + SOFTINT: what exec 
 u16 dmacon = 0x0200;                              /* DMAEN: exec sets it before us (KS 40.063 and 40.068 A1200 $F80722, A4000 $F80702 move.w #$8200,$96(a0)) */
 u32 blits_c, wfaults_c, cmfaults_c, bigblits_c;    /* bigblits_c: blits started by BLTSIZH (ECS/AGA) */
 
-/* Chip set presented to the OS: chip_set CS_OCS 0, CS_ECS 1, CS_AGA 2, CS_CD32 3 (AGA with Akiko, ak above), CS_SAGA 4 (AGA
- * with SAGA's chunky plane, sg above). The build gives the default
+/* Chip set presented to the OS: chip_set CS_OCS 0, CS_ECS 1, CS_AGA 2, CS_CD32 3 (AGA with Akiko, ak above), CS_CHUNKY 4 (AGA
+ * with the chunky plane, sg above). The build gives the default
  * (make: AGA, -DCHIPSET_AGA; make ocs: OCS); the Early Startup Control's Hardware Options (HWINFO[17], bootcfg.h)
  * replaces it at run time through chip_select() in vecs_init, before graphics.library starts.
  * chip_aga: the AGA register semantics below and in the renderer (Lisa palette banks/LOCT, FMODE,
@@ -118,7 +118,7 @@ static volatile u32 *pte_custom;     /* page descriptor of $DFF000 */
 extern void mmu_on(u32 srp, u32 urp, u32 tt0, u32 tt1);
 extern int mm_full(struct mm_tab *t, const struct mm_rec *r, u32 *mapped, u32 ram);     /* vecs.c: the full tables */
 extern void acc_fault(void), trace_hook(void);
-extern u32 acc_orig, trace_orig;
+extern u32 acc_orig;
 
 static u16 setclr(u16 old, u16 v) { return (v & 0x8000) ? (u16)(old | (v & 0x7fff)) : (u16)(old & ~v); }
 
@@ -781,13 +781,13 @@ COLD void blit_all(void)
 }
 #ifndef BLITCHECK
 /* More than 32 rows and 512 words, or 2048 words: long, and started here. Not from IPL 6 on, where nothing could come in; nor a line, 2 ms at
- * most; nor behind a frame whose RTE has more to do (cart.S trap_irq). */
+ * most; nor behind a frame whose RTE has more to do (cart.S trap_irq), or whose instruction the program traces (trace_give). */
 static __attribute__((noinline, optimize("Os"))) int blit_long(u32 con0, u32 con1, u32 hw)
 {
 	struct blt *b = BLT;
 	u32 frame = b->fr, w = 2 * (u16)hw;
 	int i, h = (int)(hw >> 16);
-	if ((h <= 32 && h * (int)w <= 4096) || con1 & 1 || b->ipl > 5) return 0;
+	if ((h <= 32 && h * (int)w <= 4096) || con1 & 1 || b->ipl > 5 || F16(0) & 0xC000) return 0;
 	if (*(volatile u8 *)(frame + 6) >> 4 == 7 && *(volatile u8 *)(frame + 0x0C) & 0xF0) return 0;
 	b->on = 3;
 	co_new();                                      /* to the first gap: the registers' values are taken, the pointers go to the end */
@@ -1231,6 +1231,7 @@ static int cia_tr;                  /* tracing a write to a CIA page: 1 CIA-A, 2
 static int cia_rd, cia_icr, cia_lo; /* tracing a read of a CIA page (bit 0 CIA-A, bit 1 CIA-B), of an ICR, of its TODLO */
 u32 ciardfaults_c;
 static int vbr_tr;                  /* tracing a write to the private vector table */
+static u32 vbr_cpu;                 /* the CPU's VBR before it */
 #define VBR_SNAP ((volatile u32 *)(MM_SCRATCH_PAGE + 0x400))   /* the table before it; below lie the cells of a traced read of Akiko */
 volatile u32 *void_tr;              /* tracing a write to a page with nothing behind it (or Akiko's): its descriptor, */
 u32 void_old;                       /* its value between traces */
@@ -1296,12 +1297,15 @@ static inline void cia_note(u32 frame, int cia, u32 fa, u16 ssw, int wb)
  * same instruction (a custom-page read, then its write into page 0, a CIA page or the
  * vector table) finds the frame at IPL 7 already. The IPL trace_c restores is the one of the first
  * trap; taken from the second frame it is 7, and the program runs on with no interrupt and no VIA1
- * tick (Zool 2 waits for a vertical blank in its main loop). */
+ * tick (Zool 2 waits for a vertical blank in its main loop). The program's own T1 and T0 are kept beside it, T0 cleared
+ * meanwhile: both set is undefined (UM table 8-2), and qemu traces nothing then. */
 static void trace_one(u32 frame)
 {
+	u16 sr;
 	if (tracing) return;
-	trace_ipl = (u16)(F16(0) & 0x0700);
-	F16(0) |= 0x8700;
+	sr = F16(0);
+	trace_ipl = sr & 0xC700;
+	F16(0) = (sr & 0x3FFF) | 0x8700;
 	tracing = 1;
 }
 /* A bus error (TEA: SSW ATC = 0) inside a range of cart.S fix_tab: resumed at the range's resume address. The frame's
@@ -1497,6 +1501,9 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 		vbr_fault_c++;
 		if (wbs_done(frame, ssw)) return 1;
 		for (i = 0; i < 256; i++) VBR_SNAP[i] = vbr_w[i];
+		/* the instruction may write slot 9 itself, and its trace comes before trace_c has put the slot right: it comes
+		 * through the copy */
+		__asm__ volatile("movec %%vbr, %0\n\tmovec %1, %%vbr" : "=&r"(vbr_cpu) : "r"(VBR_SNAP));
 		vbr_range(frame);
 		vbr_tr = 1;
 		pte_put(pte_vbr, *pte_vbr & ~4u, pg);
@@ -1594,7 +1601,7 @@ extern u32 crash_loop_pc, crash_loop_n;   /* crash.c */
 u32 loop_test;                      /* development builds: a fault at this address is taken doing nothing, so that it
                                      * comes back (bench/crashtest; diag.h D_LOOP_TEST); cleared when given up */
 #endif
-int trace_c(u32 frame);
+void trace_c(u32 frame);
 /* 1: the fault is the one before, the LOOP_N-th time in a row under the trace */
 static int __attribute__((noinline)) loop_seen(u32 frame)
 {
@@ -1616,13 +1623,13 @@ static void __attribute__((noinline)) loop_probe(u32 frame)
 	}
 	lq_pc = pc; lq_fa = fa; lq_ssw = ssw; lq_n = 1;
 }
-static int __attribute__((noinline)) fault_loop(u32 frame)
+static int __attribute__((noinline, optimize("Os"))) fault_loop(u32 frame)
 {
 	faultloops_c++;
 #ifndef RELEASE
 	loop_test = 0;
 #endif
-	tr_drop = 1; (void)trace_c(frame); tr_drop = 0;
+	tr_drop = 1; trace_c(frame); tr_drop = 0;
 	lp_pc = lq_pc = 0; lq_n = 0;
 	crash_loop_pc = F32(2); crash_loop_n = LOOP_N;
 	logf_("[mmu] fault loop given up: pc $\010 addr $\010 ssw $\004\n", F32(2), F32(0x14), F16(0x0C));
@@ -1647,14 +1654,43 @@ int acc_fault_c(u32 frame)
 static __attribute__((noinline, optimize("Os"))) void vbr_shut(void)
 {
 	u32 i;
+	__asm__ volatile("movec %0, %%vbr" :: "r"(vbr_cpu));
 	pte_put(pte_vbr, *pte_vbr | 4u, (u32)vbr_tab & ~0xFFFu);
 	for (i = 0; i < 256; i++) vbr_took(i, VBR_SNAP[i], tr_lo, tr_drop ? 0 : tr_hi);
 }
-int trace_c(u32 frame)
+/* A program's own trace of the instruction that the port has just completed (cart.S trace_hook, a Line-A site; vecs.c
+ * exc_report). M68040 UM 8.2.6: "The execution of a traced instruction is not complete until trace exception processing is
+ * complete", also behind an access fault, and an emulated instruction has it emulated. The frame becomes the trace's, format 2
+ * (at: the address of an instruction carried out, whose frame has format 0; 0: a trace's frame), and a second one below it
+ * enters the program's vector 9 as the CPU does: supervisor, no trace, the program's IPL; an interrupt that is due comes before the
+ * handler's first instruction, behind the trace. Returns that frame; 0: T0 alone, and the instruction changes no flow; 1: no
+ * room for the handler. trace_ipl: the program's T1, T0 and IPL; T1 for a trace that is not the port's. */
+__attribute__((noinline, optimize("Os"))) u32 trace_give(u32 frame, u32 at)
+{
+	/* what T0 traces of what can come to a trapped page (UM 8.2.6): JSR, JMP; RTE, RTD, RTS, RTR; BSR; MOVE to SR; MOVES,
+	 * CAS.L; CAS.B; CAS.W */
+	static const u16 fl[] = { 0xFF80, 0x4E80, 0xFFF8, 0x4E70, 0xFF00, 0x6100, 0xFFC0, 0x46C0, 0xFF00, 0x0E00, 0xFFC0, 0x0AC0, 0xFFC0, 0x0CC0 };
+	u32 i;
+	if (at) {
+		frame -= 4;
+		F32(0) = F32(4); F16(4) = F16(8);
+		F16(6) = 0x2024; F32(8) = at;
+	} else if (!(trace_ipl & 0x8000)) {
+		for (i = 0; (*(const u16 *)F32(8) & fl[i]) != fl[i + 1]; ) if ((i += 2) == sizeof fl / 2) return 0;
+	}
+	if (frame < 60) return 1;                      /* cart.S EXC_ROOM */
+	i = F16(0);
+	frame -= 8;
+	F16(0) = (u16)((i & 0x17FF) | 0x2000);
+	F32(2) = m68k_handler(9);
+	F16(6) = 0x0024;
+	return frame;
+}
+void trace_c(u32 frame)
 {
 	u32 i;
 	trap_fr = frame;
-	if (!tracing) return 0;
+	if (!tracing) { trace_ipl = 0x8000; return; }
 	tracing = 0;
 	lp_n = 0;                                   /* the instruction completed (fault-loop guard) */
 	F16(0) = (u16)((F16(0) & 0x38ff) | trace_ipl);
@@ -1695,7 +1731,7 @@ int trace_c(u32 frame)
 	if (cus_tr || rd_tr) pte_put(pte_custom, PTE_CUS_INV, 0x00DFF000);
 	rd_tr = 0;
 	if (bz_tr) { bz_tr = 0; ir_show(); irq_new = -1; }
-	if (!cus_tr) return 1;                       /* a read, or none */
+	if (!cus_tr) return;                         /* a read, or none */
 	cus_tr = 0;
 	/* two passes: every strobe cell gets its value back before any replay, since a replayed
 	 * write may read other cells (an INTREQ ack reads AUDxDAT, paula.c kick) */
@@ -1709,10 +1745,9 @@ int trace_c(u32 frame)
 		snap[i] = v;
 	}
 	for (i = tr_lo; i < tr_hi; i++) if (replay[i]) cpu_write(i * 2, snap[i]);
-	/* above the chips' cells only SAGA has registers */
+	/* above the chips' cells only the chip set Chunky has registers */
 	if (sg_p && !tr_drop) for (i = ex_lo < 256 ? 256 : ex_lo; i < ex_hi; i++) sg_p->wr((u32)i * 2, CR(i * 2));
 	if (ln_due) ln_fit(F16(0), 0);              /* as loop_probe */
-	return 1;
 }
 
 /* ---------------- MMU ---------------- */
@@ -1913,7 +1948,6 @@ SMALL int mmu_enable(void)
 			break;
 		}
 	acc_orig = vbr_w[2];                             /* the private vector table (vbr.c) */
-	trace_orig = vbr_w[9];
 	vbr_set(2, (u32)acc_fault);
 	vbr_set(9, (u32)trace_hook);
 	/* vbr_tab's page: write protected, so that a program writing vectors at the VBR it read goes
