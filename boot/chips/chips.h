@@ -109,7 +109,7 @@ struct ch_cart {
 	int *idl_left;                                  /* so many idle frames from now one goes through its lines all the same; 0: none */
 
 	/* the board's picture or the chips' (p96/front.h) */
-	unsigned int *gfx_base, *cop_st;                /* GfxBase, 0: not found; the copper's list */
+	unsigned int *cop_st;                           /* the copper's list */
 
 	/* colours within a line */
 	unsigned int **rgbl;                            /* a line of long pixels, and free for the border when the frame is drawn */

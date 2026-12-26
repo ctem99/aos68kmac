@@ -6224,7 +6224,7 @@ const struct ch_cart ch_cart = {
 	.idl_left = &idl_left,
 
 	/* the board's picture or the chips' */
-	.gfx_base = &gfx_base, .cop_st = &cop_st,
+	.cop_st = &cop_st,
 
 	/* colours within a line */
 	.rgbl = &rgbl, .spc = &spc,

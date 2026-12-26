@@ -74,7 +74,7 @@ extern void exec_super(void (*fn)(void));      /* card.S */
 static struct BoardInfo *front_bi;       /* board 0's */
 static volatile u32 busy;                /* Mac.card is at the switch, the video base or the colours */
 static u32 front_irq(u32 board);
-static struct rfront rf = { RF_MAGIC, front_irq, 0, 0 };
+static struct rfront rf = { RF_MAGIC, front_irq, 0, 0, 0 };
 extern void cb_WidthFit(void);           /* card.S: rtg.library's width compare before a bitmap is shown */
 extern void abm_wrap(void);              /* card.S: AllocBitMap wrapper for the V40 picture.datatype */
 extern u32 abm_orig;
@@ -348,8 +348,8 @@ int init_card(struct BoardInfo *bi)
 	 * back for the chip set's display (cart/vecs.c); the rest is done here. */
 	if (b->kind == BRK_DAFB) { if (b->index) dafb_base(b->fb); }
 	else if (b->clut && !b->index) { exec_forbid(); renderer_clut(b); exec_permit(); }
-	if (!b->index) { front_bi = bi; RTGINFO[RF_SLOT] = (u32)&rf; }
 	if (!gfx) gfx = exec_openlib("graphics.library", 39);   /* never closed: the card stays loaded */
+	if (!b->index) { front_bi = bi; rf.gfx = (u32)gfx; RTGINFO[RF_SLOT] = (u32)&rf; }
 	dbg("[Mac.card] InitCard: "); dbg(b->res.Name); dbg(" depth "); dbgx(b->mode.Depth); dbg(" formats "); dbgx(b->formats); dbg(" flags "); dbgx(bi->Flags);
 	dbg(b->save ? " save buffer " : " no save buffer "); dbgx(b->save);
 	if (b->shadow && vs) { dbg(" hardware sprite "); dbgx((u32)vs); } else dbg(" soft sprite");

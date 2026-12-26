@@ -1678,10 +1678,10 @@ static __attribute__((noinline, optimize("Os"))) int rf_shows(u32 p)
 static __attribute__((optimize("Os"))) void rf_look(u32 dm)
 {
 	struct rfront *const q = (struct rfront *)RTGINFO[RF_SLOT];
-	const u32 g = *cc->gfx_base, l = *cc->cop_st;
+	const u32 l = *cc->cop_st;
 	int own;
-	if (!q || !g || q->magic != RF_MAGIC || !(q->over || RTGINFO[6])) return;
-	own = l && l != *(volatile u32 *)(g + 38);
+	if (!q || q->magic != RF_MAGIC || !q->gfx || !(q->over || RTGINFO[6])) return;
+	own = l && l != *(volatile u32 *)(q->gfx + 38);
 	if (q->over) {
 		if (own && !q->other) return;
 		if (q->front(1)) { rf_cop = own ? l : 0; rf_n = 0; }

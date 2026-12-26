@@ -12,6 +12,7 @@
 struct rfront {
 	u32 magic;
 	u32 (*front)(u32 board);             /* at interrupt level: 1 the board's picture, 0 the chips'; returns 0 when Mac.card is at work itself */
+	u32 gfx;                             /* GfxBase, 0: not open */
 	volatile u32 over;                   /* the chips' picture is shown though rtg.library's screen is in front */
 	volatile u32 other;                  /* rtg.library has brought another screen to the front since */
 };
