@@ -50,8 +50,8 @@ serial-midi.md "Internet by Modem".
 
 | Mark | Source |
 |---|---|
-| [DS] | DP83932B data sheet in National's Local Area Network Databook of 1992 (resources/docs/macintosh, printed pages 1-288 on) |
-| [AN] | National's AN-746 (there too) |
+| [DS] | DP83932B data sheet in National Semiconductor's Local Area Network Databook, 1992 Edition, printed pages 1-288 on |
+| [AN] | National Semiconductor's application note AN-746, Software Driver Programmer's Guide for the DP83932 SONIC, 1991 |
 | [AP] | Apple's SuperMario sources (Misc/Ethernet.RSRC.rdump 'ecfg' 30, 35 and 36, DeclData/DeclNet/Sonic, OS/InterruptHandlers.a) |
 
 | Fact | Value | Source |
