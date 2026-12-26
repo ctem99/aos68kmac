@@ -5563,6 +5563,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	/* the tick's wait for the copper's display start; on a scaled beam as long as with the Amiga's colour clock, so that
 	 * programs have that time between two long renders */
 	render_line = firstp > 0 ? (u32)firstp * beam_own / beam_lq : 0;
+	if (render_line > 200) render_line = 200;        /* a frame has that many lines behind the taking of VERTB: a picture from line 299 on held every render back */
 	renders++;
 	rnd_lap(RP_SIG);
 	if (!fb || !rgbl) { rec_ok = 0; return; }
