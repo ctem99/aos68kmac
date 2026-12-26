@@ -240,8 +240,8 @@ table", at address 0 as on a 68000.
   Specification, revision 1.6, 1992-10-28, 2.5.1). Which field a non-laced display gets is the software's: 3.1
   graphics keeps it long, c/cpwrup.c MakeLongFrame ("This code ensures that the frame is Long ... leaving the system
   in a permanent ShortFrame mode") and the vertical blank server, c/misc.asm ("So make sure it's Long": VPOSW with
-  LOF set when the view is not laced and LOF is clear). The port keeps LOF set outside a laced takeover (vecs.c lof),
-  so its non-laced fields are long, as WinUAE 6.1.0's (custom.cpp: a field ends at maxvpos + lof_store; log "PAL mode
+  LOF set when the view is not laced and LOF is clear). LOF is set from the start and stays as VPOSW writes it (vecs.c lof); a
+  laced takeover toggles it, a laced view of the system's keeps it set. So the non-laced fields are long, as WinUAE 6.1.0's (custom.cpp: a field ends at maxvpos + lof_store; log "PAL mode
   V=49,9204Hz ... (227x312+1)"; highest line 312 under pal.monitor, 262 under rtg.library's BeamCon0 $0000, VPOSR
   $A300). With VARBEAMEN a non-laced field has VTOTAL + 1 lines whatever LOF is (hard_c VTOTAL: "the number of lines
   in a field(+1)", laced "the long field (+2)"; the 8375 specification, BEAMCON0 VARVSYEN: "short fields (all field
@@ -250,7 +250,7 @@ table", at address 0 as on a 68000.
   Position", hard_3: "PAL has 312 lines normally") gives the short field; its VPOSR entry "PAL line counts (313)"
   (hard_7). MAME 0.289 settles nothing here: it toggles LOF with LACE only (amiga_v.cpp 498-500) and raises VERTB
   once per 625 rows of 908 pixels at 28.375 MHz (amiga.h 489, 504-505; amiga_m.cpp 234-239), 312.5 lines a field.
-  VPOSW's LOF is not taken (a program that clears it gets no short fields; none known). The documents: from
+  The documents: from
   amiga.serveftp.net the 390544 specification, from github.com/MiSTer-devel/Minimig-AGA_MiSTer the A1200 one
   (doc/amiga/aga/A1200FuncSpec.txt; from
   github.com/nonarkitten/amiga_replacement_project Commodore's AA chip set specification of 06/07/91, 31 scanned pages, a
@@ -346,14 +346,37 @@ table", at address 0 as on a 68000.
   - SPRxDATA and SPRxDATB written by the CPU or the copper with a wide FMODE (AGA) fill the sprite's 32 or 64 pixels with the
     word (sprite.c spr_put; WinUAE custom.cpp, the Commodore papers say nothing). What bit 3 of FMODE adds there is not
     modelled.
-  - A copper list is read again when the copper's DMA comes on, before a move of it is carried out: while the DMA is off
-    its memory need not hold one (Brian the Lion unpacks its next part over it; ci_off). Only the list's last MOVE to
-    COP1LC and to COP2LC is kept (it moves COP1LC on every line). Test copdma.
-    From the second frame with the DMA off there is no list at all (cop_idle, cop_lc): the copper stands ([HRM] hard_2
-    "Stopping the Copper"), and the renderer neither reads what COP1LC names nor draws by it. WHDLoad has the DMA off and
-    fills the memory with $CC as it takes over: read as a list that was 10880 moves, read twice, and one render of 100 ms
-    as a program starts; the renders until the program's own list take 1.3 to 2.8 ms now. In the first frame the list is
-    read as before, for a program that has the DMA off for some lines while it changes its list.
+  - Only the list's last MOVE to COP1LC and to COP2LC is kept (Brian the Lion moves COP1LC on every line).
+- Which list the copper runs, and from where (cart/vecs.c cop_st, cop_sl, ci_end, cop_go):
+  - COP1LC is taken at line 0 ([HRM] hard_2 "About Copper restart": "At the start of each vertical blanking interval, COP1LC is
+    automatically used to start the program counter") and at no other time. Written later, by the CPU or by the list, it is the next
+    frame's. Before, a write of the CPU's counted at once: the old list's moves to come were lost and the picture came a frame
+    early. graphics.library loses nothing: it writes COP1LC once, at its start, and its first list jumps through COP2LC behind a WAIT that
+    "will allow the vertical blank routine time to set up cop2ptr" (graphics/c/cpwrup.c, copinit_end).
+  - COP2LC keeps what the list wrote, as COP1LC does; a list read again in the same frame begins with the value before it (cop_2).
+    Not past the frame in a laced view of the system's: its long field's list ends with a MOVE of the short field's list to COP2LC, LOF is
+    held long there, and a vertical blank server that a long redraw made late would leave the short field's in every other frame (HWProbe SPEED, hires
+    interlace unchanged: 93 ms a render for 0.38).
+  - A write or a read of COPJMP1 and COPJMP2 by the CPU (hard_a: "any register which responds to either a read or a write, (for example
+    copjmp2)"; hard_2 starts the copper with a read) starts the list at COP1LC or COP2LC on the beam's line, and the old list's moves to
+    come are not made (Worms' ends with the bitplane DMA off; its loader starts another list and writes DMACON behind it). The line is the
+    handler's own where a long redraw made it late (chips/chips.c cw_line). A line above 20 (no picture there, no sprite fetched) counts as the frame's top: a program whose
+    vertical blank handler strobes has the same list in each frame, whatever line it comes to.
+  - A strobe in the picture in each frame comes behind the redraw. One that came in two frames at the same line, 8 at most between them, is
+    expected there in the next: the list drawn goes on from that line with the second one (cop_jl); its moves that act wait for the strobe.
+    After 4 frames without one it is forgotten; fewer do not count, a long redraw can keep the program from its line for some frames. Without the module a strobe always counts from the top.
+  - With the copper's DMA off a start, by a frame's line 0 or by a strobe, waits for the DMA and is made with what the location
+    register holds then; a DMA that was off and on again within the frame lets the copper go on where it stood (the photographs of
+    vAmigaTS Agnus/Copper/lc lc1 to lc4, an A500 with ECS). From the start that waits on there is no list (cop_idle, cop_lc): the copper stands ([HRM] hard_2
+    "Stopping the Copper"), and the renderer neither reads what COP1LC names nor draws by it. Brian the Lion unpacks its next part
+    over the list, WHDLoad fills the memory with $CC as it takes over (read as a list that was 10880 moves, read twice, and a render of
+    100 ms). In the frame the DMA goes off the picture waits for it (render_ok), for a program that has it off for some lines while it changes its list.
+  - The renderer reads a list at one moment, mostly some 40 lines into the frame. A list the frame begins with, or that a strobe
+    starts, is read then too, and its first moves, which the beam has passed already, keep the values they had (struct cslot, top):
+    a program with two lists in turn changes the one on screen as soon as its top is done.
+  - Cost (HWProbe SPEED, qemu, 32 ns an instruction, 2026-12-26): a tick 25.06 -> 25.28 us, a read of VHPOSR 11.23 -> 11.41, a write of INTREQ at
+    a Line-A site 5.96 -> 6.09; an unchanged frame 215 -> 217 us (lores 32 colours), 377 -> 381 (hires interlace), of it copper and signatures 136 -> 137
+    to 140.
 - WAIT and SKIP compare the bits their second word enables (cart/vecs.c cop_meet; V7 always, [HRM] hard_2 "Copper"). With the
   "blitter finished disable" bit clear the copper waits for the blitter as well: what the list shows after such a WAIT comes at
   the end of the list's own last blit (cop_be, by the cycles below, as the list is read), and the moves that act wait for
@@ -379,10 +402,10 @@ table", at address 0 as on a 68000.
   the flasks), the first lines of the display (chip RAM dump in play, 2026-12-21). WinUAE shows no sprite on a line before
   BPL1DAT is written there (drawing.cpp hstart_new, bpl1dat_enable_sprites), so lines above $2C would not show.
 - The copper's moves that act (cart/vecs.c ci_apply): the display model reads the list once a frame (copper_run) and
-  keeps the moves to INTREQ, INTENA, DMACON, the blitter ($040-$07E) and Paula's audio channels ($0A0-$0DA), up to 256
-  a frame (32 without fast RAM: rnd_alloc), each with the address of its move in the list. They are carried out as CPU writes (custom_write) when the
-  beam reaches their line, in the tick or at a read of the custom page, with the list's words of that moment (a move
-  whose instruction word changed meanwhile is left out); so a BLTSIZE or BLTSIZH there starts the blit at that line, whose end
+  keeps the moves to INTREQ, INTENA, DMACON, the blitter ($040-$07E) and Paula's audio channels ($0A0-$0DA), up to 4,092
+  a frame (508 without fast RAM: rnd_alloc), each with the address of its move in the list. They are carried out as CPU writes (custom_write) when the
+  beam reaches their line, in the tick or at a read of the custom page, with the list's words of that moment (where
+  another instruction stands meanwhile, the list is read again, once, and gone on with behind the moves made: ci_again); so a BLTSIZE or BLTSIZH there starts the blit at that line, whose end
   counts from the line's start (ci_clk),
   and AUDxLC/LEN/PER/VOL with a DMACON move start a channel. The blitter's range goes by COPCON CDANG: OCS only with
   it set ([HRM] hard_2 "Control Register"), ECS and AGA also with it clear ([HRM] hard_c 663-668); WinUAE and MAME
@@ -400,35 +423,32 @@ table", at address 0 as on a 68000.
   never two in a row. HWProbe SPEED, hires interlace "full frame" (qemu -icount, 40.068 A1200, 2026-12-24) is the mean of
   the renders counted, and a move of the screen gives two: the full redraw, about 93 ms, and one behind it that draws a few
   rows. With the freed list followed it was 51.2 ms (12,104 rows in 48 renders for 24 moves, some frames blank), with every such frame
-  left undrawn, and so not counted, 92.8 (11,090 in 25), and it is 50.1 now (11,920 in 48): 102, 97 and 100 ms of drawing a move.
+  left undrawn, and so not counted, 92.8 (11,090 in 25), and it is 50.1 now (11,920 in 48): 102, 97 and 100 ms of drawing a move. Since
+  2026-12-26 the line counts the full redraws alone (diagnostics.md "Hardware probe", Whole frames): 93.4 ms.
   The field of an interlaced frame (short_field) is told by COP1LC or COP2LC as the frame began: graphics' LOF list ends
   with a MOVE of the SHF list to COP2LC, and compared with that value a still picture stood a line too low with a
   foreign line on top (until 2026-12-24).
   A frame that starts with another COP1LC reads the new list in the tick. bench/copdma checks it.
-  A MOVE to COP1LC in the list is kept with them too: carried out at its line, it sets the register, and the frame
-  goes on with the list it began with while the next frame starts at the new one (vecs.c ci_cw, cop_lc; [HRM] hard_2
-  "About Copper restart": "At the start of each vertical blanking interval, COP1LC is automatically used to start the
-  program counter"). A CPU write of COP1LC is read at once, as before.
+  A MOVE to COP1LC or COP2LC in the list is kept with them too and sets the register at its line.
   Turrican 2 starts its display through a list of MOVE COP1LC, MOVE COLOR00 and the end; read again at once, every
-  frame ran that list, its display list's COPER never came and the game waited on a black screen (test whdload). A
-  MOVE to COP2LC serves the list's own COPJMP2 and is not kept past the frame.
+  frame ran that list, its display list's COPER never came and the game waited on a black screen.
   A list read again within its frame (its page written, another key) goes on behind the line of the last move carried out
   (vecs.c ci_done, ci_go). Before, it went on at the same place in the row of moves: with a move put in or taken out by the
   program meanwhile one was left out or carried out twice. The Secret of Monkey Island goes from list to list with MOVE
   COP1LC and COPJMP1 and at the end sets COP1LC back; with the pair's first half left out COP1LC pointed into nothing, the
   garbage there switched VERTB off, and about one start in four hung (test copdma, phase changed).
 - Copper list reuse (cart/vecs.c "Copper list reuse"): copper_run keeps the moves and ci moves of the last two lists it
-  read, each with its key (COP1LC, COP2LC, BPLCON0, FMODE, DDFSTRT/STOP, DIWSTRT/STOP, DMACON's bitplane DMA bits, the
+  read, each with its key (its address, COP2LC, the line it was started on, the strobe expected, BPLCON0, FMODE, DDFSTRT/STOP, DIWSTRT/STOP, DMACON's bitplane DMA bits, the
   chip set, COPCON's CDANG, the frame's lines and colour clocks) and the runs of bytes the copper read (up to 8: its start and each
   jump), and the renderer keeps its signatures of those moves with them. At every read the M-bit collector's user
   MBU_COP looks at the pages of the runs of the list with that key (below 2 MB of chip RAM also their mirrors), of both
   lists when none has it: a page written since drops every kept list that reads it, and one that is not looked at stays
   marked until the key of its list comes; a list with the same key and no page written gives its moves and signatures again,
-  and its ci moves are carried out each frame as before. The two share the buffer of 10,880 moves in fast RAM: the first
-  list's from its start, the second's from its half on; the ci moves of both and their records, 2 x 132 bytes, lie behind it. The
-  one not used last is replaced. A list with more than 5,440 moves is always the first and leaves no room for a second: of two
+  and its ci moves are carried out each frame as before. The two share the buffer of 17,920 moves in fast RAM (a PAL frame has time for 17,684 instructions; the block with all that lies in it is 174,432 bytes): the first
+  list's from its start, the second's from its half on; the ci moves of both and their records, 2 x 144 bytes, lie before it. The
+  one not used last is replaced. A list with more than 8,960 moves, or 2,048 that act, is always the first and leaves no room for a second: of two
   lists shown in turn, one of them that long, each is read every frame. Without
-  fast RAM, without the collector or M bits, for a list that reads page 0 (written through an alias while it is
+  the collector or M bits, for a list that reads page 0 (written through an alias while it is
   write-protected) and while bit 2 of the diagnostic cell D_RND_BAND is set (A/B), every frame reads the list as
   before. The suite's test windows rewrites a list in place with COP1LC kept, and two lists in one page switched
   every frame (bench/wintest).
@@ -452,8 +472,6 @@ table", at address 0 as on a 68000.
   The copper's cycles start from it too (planes whose DMA is off take none), and when the frame starts with it off, the rows span the
   lines from the first shown one to the last: Worms: The Director's Cut opens its window over the whole frame (DIWSTRT
   $0081, DIWSTOP $70C1) and has the DMA on lines $2C-$12B, in play in bands from line $1E on. Test windows, "copper loop".
-- COPJMP1 written by the CPU after a new COP1LC (cart/vecs.c cop_jump): the old list's moves still to come are not made. Worms' ends
-  with the bitplane DMA off, which a DMACON write right after the new list lost. Test windows, "idle" after "copper loop".
 - Border blank: with BPLCON3 bit 5 and BPLCON0 bit 0 on an ECS or AGA chip set the border is black, not
   COLOR00 (Rise of the Robots), from the line on where the copper sets them (chips/chips.c bd_runs; without the chips' module as
   they stand at line $20, cart/vecs.c s_bb).
@@ -466,8 +484,7 @@ table", at address 0 as on a 68000.
 - Collisions on demand (cart/sprite.c "Collisions on demand"): no pixel is gone through for CLXDAT while a frame is
   rendered. Each shown line that can add to it, drawn or not, is kept: per sprite that takes part in CLXDAT (the even
   ones, the odd ones CLXCON's ENSPx enables) with a pixel set, its position, control word and data, and with planes
-  enabled in CLXCON where those planes' bits lie. They are kept in 24 KB behind the copper's moves in their fast RAM block, in 1 KB
-  of the renderer's tables without fast RAM; a line that finds no room has the kept ones worked out first. The program's
+  enabled in CLXCON where those planes' bits lie. They are kept in 24 KB behind the copper's moves (rnd_alloc); a line that finds no room has the kept ones worked out first. The program's
   first read of CLXDAT after the render (the custom page traps every read; an access that covers $DFF00E or $DFF00F)
   works them out, the planes read as they stand then; a frame whose CLXDAT nobody reads before the next render does not pay
   for them. A program that has read CLXDAT once since the takeover may read it again after it has drawn over the planes: from then
@@ -488,8 +505,7 @@ table", at address 0 as on a 68000.
   and its tables (struct rtab, 31,004 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
   holds, the line's sprite pixels, its line of chunky pixels and registers, the CLUT's colours, the ECS super-hires table, Paula's ring; MEMF_PUBLIC and cleared,
   fast RAM first) with the frame CLUT behind them (3,104 bytes; 34,108 in all). Without fast RAM (Memory Options Chip
-  Only) the moves (458 of them, with the line of pixels at their end) take the frame CLUT's place: 43,292 bytes of chip
-  RAM, and no frame CLUT. The
+  Only) the moves' block is 62,816 bytes of chip RAM with room for 4,096 moves; until 2026-12-26 it was 458 moves, and no frame CLUT. The
   cartridge holds none of these (cart/link.ld cart_room); before the allocation at resident init (and when it fails,
   "no memory for the renderer's tables") the renderer draws nothing. A new
   layout makes every signature unknown: a written page then draws its lines once. A full redraw takes no
@@ -608,7 +624,8 @@ table", at address 0 as on a 68000.
   clear), enabled and above the interrupted code's IPL, is dispatched then, as the CPU takes it at the RTE, and only
   then follows exec's ExitIntr. graphics' blitter interrupt raises the end of a blit queue's node so; dispatched at the
   next tick instead, it came after the task's WaitBlit had returned and the node's memory was given back (a jump through
-  old memory). An interrupt raised in a program's own handler (its RTE is its own) waits for the next tick.
+  old memory). The end of a program's own handler (its RTE is its own) is not seen: what waits behind it, or was raised in it,
+  comes by VIA2 ("An interrupt that waits behind a handler" below).
 - Writes into vbr_tab (a program that reads VBR with MOVEC and writes, for example, $6C(VBR)): the page is
   write protected; each long written goes into the same slot of the Amiga table and vbr_tab keeps its
   value. Writing back a value read from vbr_tab restores the handler the Amiga table had at start.
@@ -718,9 +735,24 @@ table", at address 0 as on a 68000.
   COPER handler ran 549 colour clocks after its line's start on average, now 138 (qemu, -icount). A regular tick costs
   23.7-24.5 us (HWProbe SPEED "Tick cost"; 21.8-21.9 before): the clock's sum and the two tests, for a regular tick and for
   an event near, are some 55 instructions more. An interrupt whose handler lasts longer than the time to the next one leaves
-  the interrupted program some instructions: every third tick in a row that finds it at one place gives it 80 us, or the
-  regular period (ev_due). Paula's channel interrupts are events of the same
+  the interrupted program some instructions: every third tick in a row that finds it at one place, each behind a tick that
+  dispatched an interrupt, gives it 80 us, or the regular period (ev_due). Paula's channel interrupts are events of the same
   kind (cart/paula.c paula_next; next entry); nothing is dispatched inside a redraw.
+- An interrupt that waits behind a handler is taken at the handler's RTE, as on the chips (cart/vecs.c wait_for, wait_take). A tick or
+  a trapped write dispatches only a bit whose level lies above the interrupted code's IPL. For the others a real interrupt is asked
+  for: VIA2 interrupts at level 2 of the CPU, the flag of its timer 1 stands always (wait_init: free-running, so that a read of
+  its counter takes the flag for 84 ms at the most), and its enable bit (IER $C0 on, $40 off) is the switch. It is set when an
+  enabled INTREQ bit is left and a handler of level 2 or more is entered or goes on; the CPU takes the interrupt by itself when the
+  IPL falls below 2, and macirq_hook dispatches what is due and sets the switch again when more is left. The program's stack, frame and
+  SR stay as they are, and nothing is written while nothing waits. The same serves a program that lowers its IPL from 7 with a request open.
+  Measured with a program of its own handlers (qemu, -icount, 200 frames; colour clocks from the RTE of a level 3 handler of
+  12 lines to the entry of the next): level 2 253 on average, 856 at the most before, now 79 and 114; level 1 behind that 750 and 1,327,
+  now 76 and 181 (one frame of 600 above 77: a tick was due too). A request made at IPL 7: 665 on average after the IPL's fall before,
+  now 117, 143 of 199 within 77. A regular tick costs 0.46 us more for it (24.99 to 25.45). Over 10,000 and more of each level, all six at once: none lost, none doubled.
+  The interrupted code gets on: at one place each bit is taken so once until a tick finds code below IPL 2 (wait_did),
+  unless a write raised it. Limits: behind a level 1 handler, and over code that itself runs at IPL 2 or more (a level 3 handler in
+  which a level 6 handler raises level 4), the tick dispatches as before. On a Mac whose VIA2 timer flag does not come the
+  switch stays off, with a line in the log. That the flag raises level 2 on the real Quadra is unverified; if it does not, the tick dispatches.
 - Paula's channels run on the machine's clock, not at the sound chip's pace (cart/paula.c). Each has the output sample it has come to
   (22254.5 Hz). A write to $0A0-$0DA, DMACON, ADKCON or a clear in INTREQ first brings the channel, and those that modulate it, to the
   sample at which it comes, then takes effect; a copper's move has the time of its line. A channel's interrupt is raised when its own
@@ -1272,7 +1304,7 @@ The handlers on istack (cart/vecs.c install_diag and vecs_init, cart/chip.c; vec
 | Level 6, 30 (GLUE A/UX mapping): VIA1 tick, ADB | l6_handler | 6 (the CPU) | l6_sp | level 7 only, through no slot; the Amiga handler it dispatches runs on the interrupted stack at its own level, after the push, and takes the next tick |
 | Level 1, 25 (Mac boot, GLUE classic mapping): VIA1 | l6_handler | 1 | l6_sp | levels 2-7, through other slots or none |
 | Level 4, 28: SCC (serial.device) | scc_irq | 4; 7 from its first instruction | scc_sp | levels 5-7 before the first instruction |
-| Level 5, 29: sound chip; levels 2-3, 26-27 (Mac boot): Mac devices | macirq_hook | its level; 7 from its first instruction | exc_sp | higher levels before the first instruction |
+| Level 2, 26: VIA2, an Amiga interrupt that waited behind a handler; level 5, 29: sound chip; level 3, 27 (Mac boot): Mac devices | macirq_hook | its level; 7 from its first instruction | exc_sp | higher levels before the first instruction |
 | Line-A, 10 | aline_hook (an A-line word that is no site: exc_hook below, at the IPL it came with) | unchanged; 7 from its first instruction | al_sp | an interrupt before the first instruction (whose Amiga handler may run sites itself: their entries end before the outer one starts) |
 | Exceptions 3-8, 10 (from aline_hook), 11, 14, 24 (spurious), 31 (level 7) | exc_hook, exc_hook2 | unchanged; 7 from its first instruction | exc_sp | an interrupt before the first instruction; after the push an exception of exc_report itself |
 
@@ -1343,7 +1375,7 @@ takes effect at its line, by a tick set for it when INTENA has the bit (COPER in
 instruction's time (vecs.c cop_lines, after WinUAE custom.cpp: 113 copper cycles a line, less the
 bitplane fetches that take copper cycles), so a list without WAITs, such as Alien Breed 3D's copper
 chunky display (about 14,000 colour moves a frame), puts each move on the line it is made on; up to
-10,880 moves a frame (64 KB of fast RAM, else 2048). A trapped read costs an access fault and a trace exception, as does a write into
+17,920 moves a frame, more than a PAL frame has time for (4,096 without fast RAM). A trapped read costs an access fault and a trace exception, as does a write into
 page 0 on qemu; on a 68040 the handler completes a write from the write-back buffer.
 
 The CIAs' registers (chip.c cia_rd_regs, cia_wrote; vecs.c cia_live, cia_icr_read). Every access of a program to the two
@@ -1403,9 +1435,9 @@ the Mac's boot disk, from which it loads after a reboot too.
 
 - The module: savestate/savestate.c (out/savestate.mod, index BMOD_SAVE of the boot disk's module table; cart/bootmenu/bm_stub.c
   sav_load), read from the boot disk at the first start of WHDLoad since the Mac's start, in the task that starts it, before the
-  memory below is taken, and kept until the next one: 8,428 bytes of fast RAM (never chip RAM, which is the program's own while
-  it runs; exec AllocMem with MEMF_FAST), RELEASE=1 6,404, in no save state (own_add). Console: "[bootmenu] save module: <n> bytes
-  from block <b>". What it calls and reads in the cartridge is in bm_calls.h, version 11; the cartridge calls it through the
+  memory below is taken, and kept until the next one: 9,672 bytes of fast RAM (never chip RAM, which is the program's own while
+  it runs; exec AllocMem with MEMF_FAST), RELEASE=1 7,680, in no save state (own_add). Console: "[bootmenu] save module: <n> bytes
+  from block <b>". What it calls and reads in the cartridge is in bm_calls.h, versions 11 and 13; the cartridge calls it through the
   struct sav_ops that its entry returns (savestate/savestate.h).
 - In the cartridge (cart/sav.c): the calls under the names their callers use (sav_hold, sav_drop, sav_base, sav_end, sav_take),
   the keys' request (sav_req), the list of the cartridge's own exec memory (own_add, own_del) and the tables of the chips'
@@ -1443,8 +1475,20 @@ the Mac's boot disk, from which it loads after a reboot too.
   longer than 1024 runs or a baseline larger than the kept memory: "[sav] no room for save states: ..." and no save
   states for that takeover.
 - The baseline's list of pages is made at the MOVEC, while exec's lists lie where ExecBase says; its pages are copied
-  at the first tick that interrupts the program (savestate.c sv_first): WHDLoad loads VBR first and then swaps the system's
+  at the first tick after it (savestate.c sv_first): WHDLoad loads VBR first and then swaps the system's
   low chip memory with the program's, so the system's memory in WHDLoad's buffer is the baseline's, not the slot's.
+  That tick takes them whatever code it finds, the cartridge's too: a program's page written before the copy is in the
+  baseline and in no state. Only the ticks nested in the render of that first tick leave it to the tick they are in.
+- The clocks during a long stretch. The copy takes 2.3 s (Turrican 2 in qemu, 7,947 pages, 601 of them not zero) and the program
+  stands still meanwhile, but time does not: the copy, and a file's sums and transfers, run as a render does, at IPL 3 with ticks
+  that count the CIAs, the beam, Paula and the drives and dispatch nothing (savestate.c sv_open); the CIAs' timers take what is owed
+  in the ticks after it, as after a render (cia_owed). In a save the pages and the chips are taken at IPL 6, so that both are of one moment, and so is
+  one transfer of the disk; what goes over the round of VIA1 timer 2 there, 84 ms, is counted at every page (sv_look) and given to the
+  ticks after it (sv_give). Before, the tick counted one round of it at most: 1.9 to 2.0 s were lost at each start of WHDLoad. Now the way from
+  WHDLoad's start to a second after the copy, three starts each of four programs, about 5.1 s, is the same by qemu's own clock, by the ticks
+  and by the VIA clock's sum (clk_c) to 0.001 s. The search for WHDLoad's MOVEC (vbr.c vbr_search, 192 KB) takes 20 ms at IPL 7, the module's part of the
+  takeover 2 to 4 ms (46 to 78 before WHDLoad's data was looked for at its vector table); the module looks at the timer in its part all the same,
+  and at the first tick after it (sv_take, sv_n).
 - Pages written since the takeover: the 68040's M bits through the M-bit collector ("Modified pages" above, user
   MBU_SAV): chip RAM in its region (below 2 MB of chip RAM also the mirrors, each counted for its chip RAM page), the
   fast RAM pages in a region of their own (chip.c mb_xr, its bytes in the baseline block, set from the takeover to
@@ -1470,16 +1514,22 @@ the Mac's boot disk, from which it loads after a reboot too.
   "[sav] loaded <k>: <n> pages, PC $<pc>", without a state "[sav] nothing loaded: no state saved".
 - Left as it is at a load, being the Mac's side: the sound chip's FIFO (it plays out up to 25 ms of the sound before
   the load), an ADB transfer under way, the keys, buttons and the mouse as they are held now, the wall clock counts.
+- Paula in a state is as far as the tick that saves: that tick makes her samples up to itself (cart/paula.c paula_tick), where one
+  without a request leaves up to 2.1 ms to the next; eight saves of Turrican 2 lacked 0 to 1,649 VIA clocks of her time before, now none.
+  The channels go on from there, but the sound after two loads of one state is not the same sample for sample: the output's rate follows
+  the ring's filling (0.16 % at most), which depends on how full the sound chip's FIFO was at the load.
 - A record's c2p routine (bootmenu.md "Program records") is taken out of the program's code before a save and a load and
   found again by the next ticks (cart/vecs.c sav_c2p), so that a state holds the program's own code. Larger per-line tables that the
   takeover has for a long beam ("The beam") go back to exec there as well and are taken again after it.
 - The next run: a state saved in the first takeover of a WHDLoad run stays when that run ends ("[sav] the state stays
   for the next start: <bytes> bytes at $<slot>"): the slot alone stays allocated, the kept memory around it is freed. At
   the next start of WHDLoad the memory around it is taken again at the same addresses (exec AllocAbs), so WHDLoad's and
-  the program's memory come to lie where they did; the state can be loaded in that run's first takeover when WHDLoad and
-  the Slave lie where they did, exec's allocated pages are the same runs and the chip set is the same (the key, below) and the new baseline ends below the
-  slot ("[sav] baseline: ..., with the last run's state"). Otherwise it is gone, as it is after a second takeover or a
-  reboot; a save of the new run replaces it. A page the program writes can hold values of the run too (WHDLoad's data:
+  the program's memory come to lie where they did; the state can be loaded in that run's first takeover ("[sav] baseline: ...,
+  with the last run's state") when it is of the same build, chip set and program, WHDLoad and the Slave lie where they did,
+  every page it holds is allocated now too (sv_why) and the new baseline ends below the
+  slot. What exec has allocated besides may differ from the run before. Otherwise it is gone, as it is after a second takeover or a
+  reboot, and a line says why: "[sav] the last run's state is dropped: <why>", with the words of a file that is refused (below), "the memory
+  around it is taken", "no room below it" or "it is of a run's first takeover"; a save of the new run replaces it. A page the program writes can hold values of the run too (WHDLoad's data:
   pointers to the system's structures, which lie elsewhere in the next run): when the run ends, each slot page gets 128
   bytes behind the slot's pages, a bit per long, set where the page differs from the baseline, and the next run's
   baseline gives the longs without a bit (savestate.c sv_each).
@@ -1498,23 +1548,28 @@ the Mac's boot disk, from which it loads after a reboot too.
     with it last, so a save that breaks off leaves an empty file, not half a state.
   - Not saved or not loaded, the file left as it was: "[sav] file <n> not saved: <why>" (or "not loaded"): "no such file
     in one piece, or the disk is in use" (missing, in more than one extent, not a slot file, or a request holds the SCSI
-    bus), "too large" (the state for the file, or the file's state for the kept memory), "it is empty", "of another program,
-    memory or version" (the key), "not the run's first takeover" (as for the next run, below); the RAM slot has the state
-    of a save all the same. "read error" (a SCSI error or a wrong sum): the RAM slot is empty then. "write error": the
+    bus), "too large" (the state for the file, or the file's state for the kept memory), "it is empty", "not the run's first
+    takeover" (as for the next run, above); the RAM slot has the state of a save all the same. A state that is not this run's: "of
+    another build or chip set", "of another program", "WHDLoad or the Slave lies at another place", "a page
+    of it is not allocated now"; the RAM slot stays as it was, but where the file's list of pages, which is read first, finds no room behind it.
+    "read error" (a SCSI error or a wrong sum): the RAM slot is empty then. "write error": the
     file may be empty. Done: "[sav] file <n> saved", "[sav] file <n> read" and then "[sav] loaded". A release build prints
-    none of these.
-  - A state belongs to one build of the cartridge (patched programs hold addresses of its stubs) and one layout of
-    exec's memory: after a change of the cartridge, the RAM, the Startup-Sequence or the program's options the key differs
-    and the load is refused.
-  - WHDLoad's and the Slave's places are in the key by themselves (savestate.c sv_place): a few bytes more allocated before
+    none of these. A save goes over a file of any version, a load takes the present one only.
+  - A state belongs to one build of the cartridge (patched programs hold addresses of its stubs) and one chip set: savestate.c sv_start, the
+    key. Where the cartridge's own exec memory lies is no matter, since no part holds an address in it: the module itself came
+    to lie at $4F0028 or at $2FDA48 with another script on the volume, and a state from before a restart was refused for that.
+  - It belongs to one program: vbr.c rec_key's name, as program records have it, the Slave's under WHDLoad.
+  - It belongs to one place of WHDLoad and the Slave (sv_place): a few bytes more allocated before
     WHDLoad starts move both inside the same pages, and the saved registers, vectors and pages then lead into other
     code. In qemu, Turrican 2, 1,064 bytes taken from the top of the memory first: WHDLoad's MOVEC to VBR $2EF6C8 and
     $2EF2A0, the Slave $2FEDC8 and $2FE9A0, the same 16 runs of 7,935 pages; without the places in the key the state was
     loaded and the program ended. The places: the nearest rerouted MOVEC to VBR at or below the code that set VBR (the
     address that virt_on gives sav_base; else WHDLoad's handler of vector 4), and the header of the Slave that WHDLoad's data
-    behind it points to, with the expansion memory given to it (ws_ExpMem). Console, after the baseline's line: "[sav] its
+    points to, behind its vector table (the pointer at $9F6410 of a table at $9F6000), else behind the MOVEC, with the expansion memory given to it (ws_ExpMem). Console, after the baseline's line: "[sav] its
     key: WHDLoad at $<a>, the Slave at $<a>", 0 for one not found.
-  - The limit: other memory that WHDLoad allocates (its stack, its file cache) is in the key by its pages alone, not by
+  - Every page it holds must be one that exec has allocated now. The list of all runs is no condition: 20,000 bytes of chip RAM taken
+    between two starts make 16 runs of 15 and 7,952 pages of 7,947, and the state is as good (it was refused before).
+  - The limit: other memory that WHDLoad allocates (its stack, its file cache) counts by the state's pages alone, not by
     its place in them.
 - WHDLoad's return leaves page 0 as the system's again, write protected from the next tick on (cart/chip.c
   low_close, low_back), as every program's start does (vbr.c low_start): the next one is seen by its first write into page 0. While the page stayed open
@@ -1528,15 +1583,15 @@ The format (all values big-endian; offsets from the block's start, which is page
 
 - The baseline block: 'AOSB', version 1, size (bytes to the end of its last page), runs, pages, the bitmap's offset,
   the pages' offset, the collector's fast RAM region (first page, pages, its bytes' offset), the zero bitmap's
-  offset, the pages copied, the key (a hash of WHDLoad's and the Slave's places, the runs, the chip set and PAL or NTSC, the sum of the cartridge's code
-  and constants and of the module's, and the addresses of the cartridge's exec memory), 3 longs reserved (64 bytes);
+  offset, the pages copied, three hashes: the key (the chip set and PAL or NTSC, the sum of the cartridge's code
+  and constants, the module's length), the program's name, WHDLoad's and the Slave's places; 1 long reserved (64 bytes);
   then the runs, a long pair each (first page's address, pages); the bitmap of the pages written since the takeover, bit i of long i / 32 for the baseline's page i (pages
   in run order); the zero bitmap the same way (bit set: a page of zeros, not copied); the collector's bytes; from the
   pages' offset the pages not zero, in run order.
-- The RAM slot: 'AOSS', version 2 (since the floppy drives' parts; a file of version 1 is refused), size (bytes to the end of the last page it holds), saves since the takeover, the
+- The RAM slot: 'AOSS', version 2 (since the floppy drives' parts; a file of version 1 is not loaded), size (bytes to the end of the last page it holds), saves since the takeover, the
   VIA1 tick count (diag.h D_TICKS) and the 50 Hz count at this save, the first part's offset, the number of parts,
   the page table's offset, pages held, the pages' offset (page aligned), pages it can hold, the baseline's key,
-  in a file the long that makes the longs of size bytes add up to 0, 2 longs reserved (64 bytes); size 0: no whole state; then the parts; the page table, a long per page held (its
+  in a file the long that makes the longs of size bytes add up to 0, the hashes of the name and of the places (64 bytes); size 0: no whole state; then the parts; the page table, a long per page held (its
   address); the pages, 4 KB each, in the table's order; in a file (and
   in a slot kept for the next run) 128 bytes a page behind them, which size counts.
 - A part: id (byte), flags (byte; bit 0: it changes with time alone, as a running timer or the beam), bytes (word),
@@ -1551,7 +1606,8 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $20-$26 | cart/sav.c sv_chip: INTENA, INTREQ, DMACON, ADKCON as the port keeps them; the AGA palette (256 colours, 24-bit, every bank: the colour cells hold the last bank written); the chip set presented; the sprites armed by CPU writes | |
 | $27-$2B | cart/sav.c sv_chip: the disk hardware (cart/floppy/fd.h struct fdhw: lines, rotation, disk DMA), 30 bytes; for each drive motor, cylinder, head and /CHNG, 4 bytes. The disks in the drives are in no state | |
 | $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
-| $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
+| $48-$5D | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, the list the copper runs, $5A: the line a strobe started it on, $5B: COP1LC as it began, $5C: COP2LC before the list's own move to it, $5D: a start that waits for the copper's DMA; the moves are parsed again from the list) | |
+| $43, $44 | cart/m68k.c sv_m68k: the stubs of rewritten interrupt handlers ("68000 compatibility" below), 288 bytes, and their number: a program that has jumps to them, loaded after a restart, finds them | |
 | $60-$62 | cart/paula.c sv_paula: the four channels (DMA place and fraction, the buffer latched for after it, period, volume, the word in hand, the output sample each has come to), the ring of output samples, the output clock with its servo and the filters | |
 
 The blitter has no part: one whose rows are not all moved or whose time is not over

@@ -1171,7 +1171,7 @@ class Window:
         self.disks = Disks(self, [p for p in s.get('media') or [] if isinstance(p, str)])
         self.volumes = Volumes(self, [i for i in s.get('volumes') or [] if isinstance(i, list) and len(i) == 2 and all(isinstance(x, str) for x in i)])
         ids = s.get('ids', {})
-        self.scsi_id = {'drive': tk.IntVar(root, ids.get('drive', A.BOOT_ID)), 'cd': tk.IntVar(root, ids.get('cd', CD.CD_ID))}
+        self.scsi_id = {'drive': tk.IntVar(root, ids.get('drive', A.DRIVE_ID)), 'cd': tk.IntVar(root, ids.get('cd', CD.CD_ID))}
         self.disk_mb = tk.StringVar(root, str(s.get('disk_mb', A.DISK_MB)))
         self.to = {k: tk.StringVar(root, s.get('to', {}).get(k, '')) for k in PAGES}
         self.name = {k: tk.StringVar(root, s.get('name', {}).get(k) or (CD.ISO_NAME if k == 'cd' else A.image_name())) for k in PAGES}
@@ -1696,6 +1696,11 @@ class Window:
         if kind == 'cd': self.name[kind].set(re.sub(r'^(CD)\d', r'\g<1>%d' % i, n) if re.match(r'CD\d', n) else CD.ISO_TEXT % i)
         else: self.name[kind].set(re.sub(r'^(HD)\d', r'\g<1>%d' % i, n) if re.match(r'HD\d', n) else A.image_name(i, self.ending.get()))
 
+    def drive_id(self, out):
+        """the SCSI ID of the hard drive: the one in the image's name, else the one chosen"""
+        i = media.name_id(out)
+        return self.scsi_id['drive'].get() if i is None else i
+
     def name_ending(self):
         n, e = self.name['drive'].get(), self.ending.get()
         old = next((x for x in reversed(formats.ENDINGS) if n.lower().endswith(x)), '')
@@ -1898,7 +1903,7 @@ class Window:
         elif status == 0:
             mb = -(-os.path.getsize(out) >> 20)
             lines = [TEXT['written'] % (out, mb)]
-            lines += CD.use(out, mb) if kind == 'cd' else A.use(out) + media.use(self.built_media, media.placed(self.built_media, out), out) if not self.sizes.plan.bare else []
+            lines += CD.use(out, mb) if kind == 'cd' else A.use(out, self.drive_id(out)) + media.use(self.built_media, media.placed(self.built_media, out), out, self.drive_id(out)) if not self.sizes.plan.bare else []
             self.outcome('\n'.join(lines), GOOD)
             self.copy.offer(out)
         elif stopped and not (disk and self.out.begun()): self.outcome(TEXT['ended'] % what, NOTE)
@@ -1925,11 +1930,11 @@ class Window:
             beside = media.placed(self.disks.taken, p) if not cd else media.Placed()      # the files that start the floppy and CD images
             for x in (beside.floppy, beside.cd):
                 if x and not os.path.isfile(x): raise Refused(TEXT['nostart'] % (x, TEXT['notbuilt']))
-            text = A.script_text(A.qemu_args(self.model, rom, A.disk_name(p) if cd else p, p if cd else beside.cd, qemu, beside.floppy))
+            text = A.script_text(A.qemu_args(self.model, rom, A.disk_name(p) if cd else p, p if cd else beside.cd, qemu, beside.floppy, None if cd else self.drive_id(p)))
             if os.path.exists(script):
                 with open(script, encoding='utf-8', errors='replace', newline='') as f: same = f.read() == text
                 if not same and not self.ask.confirm(self.root, TEXT['start'], TEXT['ask.script'] % script, TEXT['replace']): return
-            args, script, notes = A.qemu_files(rom, None if cd else p, p if cd else beside.cd, mb, qemu, model=self.model, floppy=beside.floppy)
+            args, script, notes = A.qemu_files(rom, None if cd else p, p if cd else beside.cd, mb, qemu, model=self.model, floppy=beside.floppy, drive=None if cd else self.drive_id(p))
             self.emulator = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
         except (Refused, OSError) as e:
             return self.outcome(str(e) if isinstance(e, Refused) else TEXT['nostart'] % (self.slots['qemu'].value(), e.strerror), BAD)

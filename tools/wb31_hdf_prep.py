@@ -3,7 +3,7 @@
 Install3.1 Installer leave on a fresh volume before any disk is copied and that no ADF contains:
 the Trashcan drawer and Trashcan.info (Format, "Put Trashcan"), and Storage.info (the Installer's
 (makedir ... (infos)) default drawer icon). The bytes, protection, date and comment come from the
-image of the earlier Install3.1 run (not in this repository; boot/docs/tests.md "Test volume"),
+image of the earlier Install3.1 run (not in this repository; boot/docs/bench.md "Test volume"),
 where both icons had been written by Format/Installer and then the Installer's "unstick" step.
 The empty drawers of the makedir step are created by wb31_hdf_install.py itself.
 

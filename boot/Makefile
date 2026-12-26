@@ -821,7 +821,7 @@ $(O)/MacSerial: amiga/macserial.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py $(O)/
 	$(SCAN) $@
 .PHONY: macserial
 
-# Filesystem handler for Mac and CD volumes (macfs/, README.md "Filesystem handler"): out/macfs/MacFileSystem with
+# Filesystem handler for Mac and CD volumes (macfs/, docs/cd-hfs.md "Filesystem handler"): out/macfs/MacFileSystem with
 # its back ends MacFileSystem.hfsplus, MacFileSystem.hfspluswrite (an extra) and MacFileSystem.iso;
 # install: python3 -I cdfs/install.py <hdf>. bench/fstest: its test program (random operations, tree
 # checksums, read timing through dos.library); "make -C macfs host": the host test tool out/macfs/host-<arch>/fstool

@@ -27,9 +27,9 @@ static const struct sv_ent sv_chip[] = {
 	{ 0x27, SVF_LIVE, __builtin_offsetof(struct fdhw, dirty_m), &fd_hw },
 	{ 0x28, 0, 4, &fd[0].motor }, { 0x29, 0, 4, &fd[1].motor }, { 0x2A, 0, 4, &fd[2].motor }, { 0x2B, 0, 4, &fd[3].motor }, { 0 }
 };
-/* the last two: Akiko's and Chunky's (bm_stub.c cs_load), empty without their modules */
+/* the fourth and fifth: Akiko's and Chunky's (bm_stub.c cs_load), empty without their modules */
 static const struct sv_ent sv_none = { 0 };
-const struct sv_ent *sv_tabs[5] = { sv_chip, sv_vecs, sv_paula, &sv_none, &sv_none };
+const struct sv_ent *sv_tabs[6] = { sv_chip, sv_vecs, sv_paula, &sv_none, &sv_none, sv_m68k };
 
 static const struct sav_ops *so;        /* the module, or 0 */
 const struct sav_ops *sav_load(void);   /* bm_stub.c: the module loaded, or 0 */
