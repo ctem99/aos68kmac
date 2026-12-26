@@ -1076,7 +1076,7 @@ static void cw_back(void)
 	if (!ci_off) for (i = 0; i < sizeof kept; i++) {
 		k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i];
 		if (!cw_cop(k >> 1)) continue;
-		CW(k) = k == 0x100 ? (u16)((cw_cv[k >> 1] & ~6) | (CR(0x100) & 6)) : cw_cv[k >> 1];
+		CW(k) = k == 0x100 ? (u16)((cw_cv[k >> 1] & ~2) | (CR(0x100) & 2)) : cw_cv[k >> 1];
 		if (k < 0x92) CW(0x1E4) &= (u16)~DIWH_ON;
 	}
 	if (!ci_off && cw_cop(0x106 >> 1)) CW(0x106) = CON3_KEPT(CR(0x106), cw_cv[0x106 >> 1]);
@@ -1262,6 +1262,14 @@ static void cx_to(u32 f, int n)
 	else if (f - cx_f > 1 || n >= at) cx_add(0, MAXROWS);
 	else { cx_add(at, MAXROWS); cx_add(0, n); }
 	cx_f = f; cx_n = (u32)n;
+}
+/* bit 0 where no plane has data: a pixel of 0 matches when CLXCON and CLXCON2 ask no enabled plane for a 1 */
+static int cx_zero(const u16 *r, u16 *to)
+{
+	const u16 a = r[0x098 >> 1], b = *cc->chip_aga ? r[0x10E >> 1] : 0;
+	if (((a >> 6) & a & 63) | ((b >> 6) & b & 3)) return 0;
+	*to |= 1;
+	return 1;
 }
 static u16 *cx_new(void)
 {
@@ -1755,7 +1763,7 @@ static const struct ch_ops ops = {
 	.sp_line = sp_line, .sp_fill = sp_fill,
 
 	/* collisions */
-	.cx_new = cx_new, .cx_pin = cx_pin, .cx_read = cx_read,
+	.cx_new = cx_new, .cx_zero = cx_zero, .cx_pin = cx_pin, .cx_read = cx_read,
 
 	/* the floppy disk's tracks */
 	.rt_check = rt_check, .rt_dma = rt_dma, .rt_spin = rt_spin, .rt_byte = rt_byte, .rt_commit = rt_commit, .rt_raw = rt_raw, .rt_rw = rt_rw,

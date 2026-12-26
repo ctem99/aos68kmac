@@ -187,6 +187,7 @@ struct ch_ops {
 
 	/* collisions: those of each line, given out as the beam passes it */
 	unsigned short *(*cx_new)(void);                /* a frame is about to be drawn: a word for each of its lines, or 0 */
+	int (*cx_zero)(const unsigned short *r, unsigned short *to);    /* pixels without plane data with the registers r: 1, and bit 0 set there, when they match */
 	void (*cx_pin)(void);                           /* the kept lines with planes worked out; none kept: all is forgotten */
 	void (*cx_read)(void);                          /* CLXDAT is read: its cell, with the beam's cells up to now */
 
