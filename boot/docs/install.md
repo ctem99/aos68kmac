@@ -235,8 +235,9 @@ was deleted leaves nothing to undo. Control-C ends the extra at hand as a failur
 ## Installer
 
 Install (amiga/installer.c, `make installer`; on the CD SYS:Install/Install, started from WBStartup): partitions hard drives and puts the volumes of the CD on
-them, each with its own extras (called additions in the window, whose words are those of Commodore's HDSetup and HDToolBox). Pages; Proceed,
-Back, Help... and Abort Install on each. Nothing is written before Proceed With Install on the last one.
+them, each with its own extras (called additions in the window, whose words are those of Commodore's HDSetup and HDToolBox). Pages in the
+order of the table, with Proceed, Help... and Abort Install on each and Back from the second on. Nothing is written before Proceed With Install, which
+stands on the page Summary in place of Proceed.
 
 | Page | Contents |
 |---|---|
@@ -245,8 +246,9 @@ Back, Help... and Abort Install on each. Nothing is written before Proceed With 
 | Partitions | contents, names and sizes of the partitions |
 | Compatibility | the extras of each Workbench partition |
 | Summary | per drive what is erased and what it gets, the drives that are kept, the boot partition |
-| Progress | the bar counts the data copied, the list tells per partition what is done |
-| Result | Restart, and Continue, which goes back to the first page |
+
+After Proceed With Install: the progress (the bar counts the data copied, the list tells per partition what is done), then the result, with Restart and
+Continue, which goes back to the first page.
 
 - Hard Drives: the disks of macscsi.device units 0-6, with SCSI ID, contents (the mounted AmigaDOS volumes, the Mac volumes, "Unused", or
   what the first blocks show; nothing is written to find out), INQUIRY name, size. Those marked are partitioned anew, all others are kept: never
@@ -346,7 +348,7 @@ Shell forms; they write their progress, InstallExtras' lines included:
 
 Examples: `Install DISK=0,1 SYSTEMS=1,2,0/0 SIZES=120,160,500/900 EXTRAS=RECOMMENDED/NONE START=2`, `Install FORMAT=1 AS=MAC NAME="Mac Data" SIZE=500`
 
-| Return code | Meaning |
+| Return code of the Shell forms | Meaning |
 |---|---|
 | 0 | done |
 | 10 | an extra is not installed (RESTART is then left out) |
@@ -467,5 +469,5 @@ The reference CD is made of these three and of a Workbench 3.1 from its disks, a
     <venv>/python -I stockwb31.py --adfs <the six Workbench 3.1 ADFs> --wb31-pre <pre-install image>.hdf.gz --out wb31.hdf
     make RELEASE=1 cd CD_ARGS='--hdf wb31.hdf "Workbench 3.1" --hdf <stock-os39> "OS 3.9" --hdf <stock-cwb-advsp> "ClassicWB ADVSP" --hdf <stock-cwb-os39> "ClassicWB OS 3.9"'
 
-Kept as System.hdf in boot/release/stock-cwb-advsp, stock-os39 and stock-cwb-os39 (not in the repository), each with NOTES.md: the sources with their
+The three are kept as System.hdf in boot/release/stock-cwb-advsp, stock-os39 and stock-cwb-os39 (not in the repository), each with NOTES.md: the sources with their
 sha256, every choice, every change.
