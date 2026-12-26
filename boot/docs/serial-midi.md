@@ -75,7 +75,7 @@ by the SCC channel that Serial Options ▸ Paula Serial names (cart/devices/seri
 | Printer port | serial.device unit 1, with Debug Console Disabled (Serial Options) |
 | Bit rates | 110-57600 |
 
-Extras of the installer CD, all optional, group Connections (install.md "Extras"):
+Three extras of the installer CD, all optional, group Connections (install.md "Extras"):
 
 | Extra | Files on the volume |
 |---|---|
@@ -96,7 +96,7 @@ Extras of the installer CD, all optional, group Connections (install.md "Extras"
    Settings only shows the file.
 2. Start the connection with a double click on MacPPP, or in a Shell with `SYS:Modem/MacPPP [<settings file>]`. The window shows "Connected" with the
    rate and the two addresses.
-3. End it with the window's close gadget, which also hangs up, or in a Shell with `SYS:Modem/MacPPP STOP` or Ctrl-C.
+3. End it with the window's close gadget, or in a Shell with `SYS:Modem/MacPPP STOP` or Ctrl-C. A dialled modem is then told to hang up.
 
 **The password stands in the settings file as plain text.** It can be read by anyone who can start the volume or read its disk.
 
@@ -215,8 +215,14 @@ Setting: Serial Options ▸ Wi-Fi Link Peer (gadget 162; HWINFO[48] bit 21 and H
 | `Any` | the link with any sender |
 
 - In effect from the next start on, when macscsi.device finds a DaynaPORT (the first one; the network console of a development build uses the same
-  one). Console: `[serlink] DaynaPORT at id <n>, MAC <mac>, address 169.254.x.y, peer <peer>, UDP port 6811: the modem port's Wi-Fi link`, or
-  `[serlink] no DaynaPORT: the modem port's Wi-Fi link stays off` (the bytes written then wait).
+  one).
+
+  | Console | State |
+  |---|---|
+  | `[serlink] DaynaPORT at id <n>, MAC <mac>, address 169.254.x.y, peer <peer>, UDP port 6811: the modem port's Wi-Fi link` | on |
+  | `[serlink] no DaynaPORT: the modem port's Wi-Fi link stays off` | off; the bytes written wait |
+  | `[serlink] DaynaPORT reception not switched on: the Wi-Fi link stays off` | off; the adapter's command to enable reception failed (cart/scsi.c serlink_find) |
+
 - Out: the bytes written are sent from the VIA1 tick, up to 512 in a frame, once 512 wait or 1 ms (4 ticks) after the first.
 - In: the DaynaPORT is read (READ(6), one frame a command) every 2 ms (8 ticks), and again at once after a frame, while unit 0's receive buffer has
   room for a frame (half the buffer, at most 512 bytes).
@@ -285,7 +291,7 @@ their bytes to the TCP connection, and sends what comes from it as datagrams of 
 
 Wi-Fi Link Peer of the machine: the computer's address on the network, or `Any`.
 
-Serial ports of the emulators on the development host, from their documents or sources (2026-12-17). None takes the link's datagrams directly (each
+Serial ports of emulators, from their documents or sources (2026-12-17). None takes the link's datagrams directly (each
 starts with `ASLK` and the frame number), so each goes through the bridge by TCP:
 
 - qemu 11.1.2: `-serial tcp:[host]:port[,server=on|off]...`, listening or connecting. UDP too,
@@ -293,15 +299,16 @@ starts with `ASLK` and the frame number), so each goes through the bridge by TCP
   qemu-options.hx 4837, 4267-4268), but as plain bytes, without the link's header. With the bridge:
   `-chardev socket,id=sa,host=127.0.0.1,port=PORT,server=on,wait=off -serial chardev:sa` (the modem port) and
   `serlink_bridge.py --tcp 127.0.0.1:PORT`.
-- WinUAE (its source, /Volumes/osport/resources/tools/amiga/WinUAE): the serial port `TCP://<host>:<port>[/wait]` (or `TCP:`) listens for one
-  connection (od-win32/parser.cpp openser 1084-1092, bind and listen 1044-1049; od-unix/serial.cpp 146); no UDP. With the bridge:
+- WinUAE (source: https://github.com/tonioni/WinUAE, commit b6d970ca435f of 2026-11-29): the serial port `TCP://<host>:<port>[/wait]` (or `TCP:`)
+  listens for one connection (od-win32/parser.cpp openser 1084-1092, bind and listen 1044-1049; od-unix/serial.cpp 146); no UDP. With the bridge:
   `--tcp <host>:<port>`.
-- MAME 0.289 (/opt/homebrew/bin/mame): the Quadra 800's modem port is a slot (`mame macqd800 -listslots`: modem, null_modem) whose null modem takes a
+- MAME 0.289: the Quadra 800's modem port is a slot (`mame macqd800 -listslots`: modem, null_modem) whose null modem takes a
   bitbanger (`mame macqd800 -modem null_modem -listmedia`: bitbanger (bitb)). A bitbanger `socket.<host>:<port>` is a TCP connection that MAME opens
   with connect(), listening only for an image it creates (src/osd/modules/file/posixsocket.cpp 158-184, 203-205, 238, tag mame0289); no UDP. With the
   bridge: `--listen PORT` and `mame macqd800 -modem null_modem -bitb socket.127.0.0.1:PORT`.
-- Basilisk II (macemu source, /Volumes/osport/resources/tools/macintosh/macemu): `seriala` is a device name or `|command` run on a pseudo-terminal
-  (src/Unix/serial_unix.cpp 194-205, 560-590); no TCP or UDP serial port (its `udptunnel` is for the network, src/prefs_items.cpp 48-49).
+- Basilisk II (source: https://github.com/cebix/macemu, commit 41db11dc of 2026-11-26): `seriala` is a device name or `|command` run on a
+  pseudo-terminal (src/Unix/serial_unix.cpp 194-205, 560-590); no TCP or UDP serial port (its `udptunnel` is for the network, src/prefs_items.cpp
+  48-49).
 
 Test seriallink runs the bridge with `--frames` (raw Ethernet frames of qemu's -netdev dgram in place of the UDP socket; the bridge is a host
 169.254.10.20) between machine A's link (peer `Any`) and machine B's SCC on TCP: serlink PAIR and Kermit as with two linked machines. Median of the
