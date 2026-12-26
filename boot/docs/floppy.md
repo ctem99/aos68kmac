@@ -5,7 +5,7 @@ disks at startup, limits; the Mac's own floppy drive for PC and Mac disks. Index
 
 ## Floppy drives
 
-DF0:-DF3: are disk images of 880 KB (ADF, 901120 bytes) in RAM (cart/floppy/). The Mac's own drive is not among
+DF0:-DF3: are disk images in RAM (cart/floppy/): of 880 KB (ADF, 901120 bytes) or extended, with tracks of any format ("Extended images" below). The Mac's own drive is not among
 them: "The Mac's floppy drive" below.
 
 - trackdisk.device (cart/floppy/trackdisk.c) replaces Kickstart's: the same commands, errors and public
@@ -29,7 +29,8 @@ them: "The Mac's floppy drive" below.
   index pulse, once a revolution (200 ms). DSKLEN (two writes), DSKPT, DSKSYNC, ADKCON WORDSYNC, DSKBYTR,
   DSKBLK and DSKSYN work on AmigaDOS MFM tracks generated from the image: sync $4489, headers and
   sums as trackdisk writes them, 6250 words a track. A DMA write is decoded back into the image
-  (every sector with correct sums). DMA runs at about 60 times a real drive's speed (2048 words per
+  (every sector with correct sums). What is not 11 standard sectors an 880 KB image cannot hold: it is refused as a write
+  error, TDERR_NotSpecified (20) from TD_RAWWRITE, and a program that reads its track back finds what the image holds. DMA runs at about 60 times a real drive's speed (2048 words per
   VIA tick), because loaders time out on CPU loops tuned for a 7 MHz 68000. Its first word comes no
   earlier than a tick after the start, so a loader that clears INTREQ behind DSKLEN does not lose the
   DSKBLK, and the index pulse comes when the track wraps in a transfer. Its last words and the DSKBLK
@@ -49,12 +50,48 @@ them: "The Mac's floppy drive" below.
   these reads and in real time again four ticks after the last. No bytes come in write mode; without a
   disk they are 0.
 
+### Extended images
+
+An extended ADF holds each track as it is: sectors, or raw MFM of any format and length. The drives take both kinds (Floppy, and
+Image File... of Floppy Options); the layout is the one WinUAE's disk.cpp reads and writes (b6d970ca):
+
+| "UAE-1ADF" | |
+|---|---|
+| 8 bytes | `UAE-1ADF` |
+| word, word | 0; the number of tracks (WinUAE makes 166) |
+| for each track 12 bytes | word 0; word "type, 0=normal AmigaDOS track, 1 = raw MFM (upper byte = disk revolutions - 1)"; long "available space for track in bytes (must be even)"; long "track length in bits" |
+| then | the tracks one behind the other, each in its space |
+
+The older `UAE--ADF` is read only: for each of 160 tracks a word sync (0: an AmigaDOS track) and a word length in bytes, then the
+tracks; a raw one lies there without its first word, the sync.
+
+- The file is kept in RAM as it is, with the track under the head behind it (cart/floppy/fd.h FD_BUF_OF: 2.1 MB for one that WinUAE
+  made), and stays across a ColdReboot. Changed tracks are written in place, so its size never changes and it goes back
+  into its blocks like an 880 KB image, on AmigaDOS and on HFS.
+- The work is the chips' module's (chips/chips.c "the floppy disk's tracks"; cartridge.md "The chips' module"). Without the module
+  such a disk is not taken; one that a ColdReboot kept has no tracks.
+- Each track has its own length in bits; a revolution takes 200 ms whatever it is, and from one length to another the
+  disk keeps its angle. DSKSYNC is met at any bit. With ADKCON WORDSYNC the words begin anew behind each sync, also amid a
+  transfer, so sectors written one after the other at different bits are each read in their words. A track made from
+  sectors is WinUAE's, bit for bit: 6334 words, a gap of 350 before the first sector.
+- A track a program writes: 11 good sectors with empty labels become an AmigaDOS track, as in WinUAE; everything else is kept
+  raw. A write of a whole revolution or more makes the track 101,344 bits long (6334 words, what a drive's 2 us cells give; WinUAE's
+  FLOPPY_WRITE_LEN_PAL), a shorter one leaves its length as it is (WinUAE gives every raw track it writes 101,344 bits). A
+  track longer than its space in the file is refused as above; WinUAE makes the space 12,784 bytes, some tools make 5632 for
+  a track of sectors.
+- trackdisk.device reads the sectors it finds on a raw track, too; one that is not there is TDERR_NoSecHdr (21). A write to a raw track with all 11 sectors
+  makes an AmigaDOS track of it, as TD_FORMAT of a whole track does with any.
+- Not taken: tracks longer than 20,000 bytes (high density) and files over 4 MB. A track of another type than 0 and 1 reads as
+  unformatted. The SCSI disks below are 880 KB images only.
+- A read runs in ticks like one of an 880 KB image and takes about half as long again (qemu, 32 ns an instruction, 6800 words: 7.6 ms
+  against 5.0).
+
 ### Disks at run time
 
 `Floppy` (amiga/floppy.c; C:Floppy and the Workbench tool Tools/Floppy by amiga/install.py):
 
     Floppy                         lists the drives and their disks
-    Floppy DF0: Work:game.adf      inserts a copy of the file (PROTECT: write protected)
+    Floppy DF0: Work:game.adf      inserts a copy of the file, 880 KB or extended (PROTECT: write protected)
     Floppy DF0: EJECT              ejects the disk
     Floppy DF0: SAVE [file]        writes the disk to its file (or to the file named)
     Floppy DF0: PROTECT|UNPROTECT  sets the write protection of the disk in the drive
@@ -102,7 +139,7 @@ Before DOS runs there is no filesystem, so an image reaches the drives in one of
 - Early Startup Control ▸ Hardware Options ▸ Floppy Options...: Drives (Automatic or 1-4, used at
   the next start; saved with Save) and per drive DF0:-DF3: the disk in it, No Disk, the image of a SCSI disk of 1760
   blocks, or Image File..., which opens the file picker "Floppy Disk Images". The picker lists files
-  named .adf or of 901120 bytes (name, size, the volume and drawer) on the boot partition (the first
+  named .adf (880 KB or extended) or of 901120 bytes (name, size, the volume and drawer) on the boot partition (the first
   macscsi.device partition, DH0:, OFS or FFS) and on the Mac's HFS boot partition (the first Apple_HFS
   partition of the boot disk; ADFs can be copied there from Mac OS). Search: Whole Disk, or Folder (a
   path from the root such as Floppies or Floppies/Games, default Floppies; ghosted with Whole Disk)
@@ -131,9 +168,9 @@ reserved area on the boot disk (each disk change would write the boot disk).
 
 ### Limits
 
-- Only what an ADF holds: tracks a program writes in another format (copy protection, custom save
-  disks) keep only their valid AmigaDOS sectors; long tracks, weak bits and exact timing of the index
-  against the data are not there. 3.5" DD only (no HD images, no 5.25" drives).
+- An 880 KB image holds AmigaDOS sectors only: tracks a program writes in another format (copy protection, custom save
+  disks) keep only their valid sectors, and their write is refused; an extended image holds them. Weak bits, more
+  than one revolution of a track and cells of another length than the track's average are not there. 3.5" DD only (no HD images, no 5.25" drives).
 - The bytes of DSKBYTR come as fast as a program reads them, not every 16 us: a loader that reads
   something else between two bytes loses none, one that measures the time between them finds it too
   short.

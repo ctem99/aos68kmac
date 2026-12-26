@@ -1,4 +1,4 @@
-/* sagatest: SAGA's chunky plane (chip set SAGA, saga/saga.c) as a program uses it, from a CLI. Each phase of ph[] draws
+/* chunkytest: the chunky plane (chip set Chunky, chunky/chunky.c) as a program uses it, from a CLI. Each phase of ph[] draws
  * a picture into fast RAM, sets BPLHPT, BPLHMOD and GFXMODE, reads them back at $DFE1xx, says so on the debug console
  * (RTGINFO[8]) and waits for the left mouse button.
  * The picture: at x, y red x ^ y, green x + 2y, blue 3x + y; in the 8-bit format colour 3x + 5y, colour i being red i,
@@ -6,7 +6,7 @@
  * With ID on the command line the board number, and a chunky plane for half a second. With SAVE, with AmigaOS off (IPL 0,
  * INTENA clear, VBR 0 as under WHDLoad: run as C:WHDLoad) phase 1, and after the button another picture, palette and mode
  * (a save state is taken before and loaded after). With RENDER the time of the cartridge's render for phase 1's picture: VIA clocks
- * a render over 50 frames, unchanged and with all its pages written each frame (cart/diag.h D_RND_CLK, D_RENDERS). Built by "make sagatest", position independent, one hunk. */
+ * a render over 50 frames, unchanged and with all its pages written each frame (cart/diag.h D_RND_CLK, D_RENDERS). Built by "make chunkytest", position independent, one hunk. */
 #include "../cart/diag.h"
 typedef unsigned int u32;
 typedef unsigned short u16;
@@ -67,13 +67,13 @@ static void say7(void *s)                                /* a whole line at IPL 
 	say((const char *)s);
 	__asm__ volatile("move.w %0, %%sr" :: "d"(sr) : "memory", "cc");
 }
-/* "[sagatest] <s> <v>": ok or BAD after it with ok 0 or 1, -1 nothing */
+/* "[chunkytest] <s> <v>": ok or BAD after it with ok 0 or 1, -1 nothing */
 static void out(struct wk *w, const char *s, u32 v, int ok)
 {
 	char *p = w->line;
 	const char *q;
 	u32 k;
-	for (q = "[sagatest] "; *q; ) *p++ = *q++;
+	for (q = "[chunkytest] "; *q; ) *p++ = *q++;
 	while (*s) *p++ = *s++;
 	*p++ = ' ';
 	for (k = 0; k < 8; k++) *p++ = "0123456789abcdef"[v >> (28 - 4 * k) & 15];
@@ -220,7 +220,7 @@ int smain(const char *args, u32 len)
 	struct wk *w = (struct wk *)alloc_mem(sizeof *w, 0x10001);       /* MEMF_PUBLIC | MEMF_CLEAR */
 	const char a0 = len >= 2 ? (char)(args[0] | 0x20) : 0;
 	u32 b = alloc_mem(BUF_BYTES, 0x10004);                          /* MEMF_FAST | MEMF_CLEAR */
-	if (!w || !b) { super(say7, "[sagatest] no memory\n"); return 20; }
+	if (!w || !b) { super(say7, "[chunkytest] no memory\n"); return 20; }
 	w->buf = b;
 	if (a0 == 'i') {
 		draw(b, &ph[0], 0, 256, 0);

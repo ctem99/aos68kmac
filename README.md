@@ -41,7 +41,7 @@ Requirements (boot/docs/loader.md "Use"):
 - **Kickstart.** The ROM file is not changed. In the RAM copy, modules for hardware that a Mac lacks are disabled,
   modules for hardware that the Mac provides are replaced, and frequent chip register writes are redirected to the
   cartridge (DESIGN.md D3, D4).
-- **Modules.** Loaded from the startup disk into fast RAM on demand: Early Startup Control, drives, Kickstart files, Akiko, SAGA, save
+- **Modules.** Loaded from the startup disk into fast RAM on demand: Early Startup Control, drives, Kickstart files, Akiko, Chunky, save
   states, game pads, renderer extensions.
 
 ## Functions
@@ -54,7 +54,7 @@ Document: boot/docs/cartridge.md.
 
 | Part | Extent |
 |---|---|
-| Chip set | OCS, ECS, AGA, CD32, SAGA; PAL, NTSC |
+| Chip set | OCS, ECS, AGA, CD32, Chunky; PAL, NTSC |
 | Copper | WAIT, SKIP and MOVE with the blitter-finished bit; register changes at their beam position; lists changed between frames |
 | Blitter | copy, fill and line modes with all minterms; BBUSY and the BLIT interrupt after the chip's time; the program's interrupts served during a long blit |
 | Bitplanes | up to 8 planes; dual playfield, HAM6, HAM8, EHB; lores, hires and super-hires; scroll delays, modulos, FMODE; interlace |
@@ -130,13 +130,13 @@ Documents: boot/docs/devices.md, boot/docs/drives.md, boot/docs/cd-hfs.md, boot/
 | BlueSCSI shared folder | volume `shared:`; files read and written, not deleted or renamed |
 | Disk images under AmigaOS | diskimage.device: ADF, HDF and ISO files |
 
-DF0: to DF3: are disk images of 880 KB in RAM, served by trackdisk.device and by the emulated floppy controller. A changed image is
+DF0: to DF3: are disk images in RAM, served by trackdisk.device and by the emulated floppy controller. A changed image is
 written back to its file.
 
 | Image | Extent |
 |---|---|
 | ADF, 901,120 bytes | read and written |
-| extended ADF (`UAE-1ADF`), tracks of any format and length | pending |
+| extended ADF (`UAE-1ADF`), tracks of any format and length | read and written |
 
 The Mac's built-in floppy drive, with the extra Mac Floppy Drive (SWIM2 controller):
 

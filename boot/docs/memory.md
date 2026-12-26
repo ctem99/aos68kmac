@@ -277,6 +277,8 @@ the playfield took 752 bytes, RELEASE=1 736, and 3,008 of the module: 7,328 and 
   text on the console is the same.
 
 The per-line tables of a program that has the machine (cartridge.md "The beam") took 480 bytes of it, RELEASE=1 480, and no idle page.
+Extended floppy images (floppy.md) took 144 bytes, RELEASE=1 208, and 8,632 of the chips' module: 13,664 and 67,024. An
+extended image in a drive holds 2.1 MB of fast RAM as WinUAE makes them, an 880 KB one 888 KB as before.
 The room is the idle pages' at run time: they are fast RAM until code takes them. None of the block is in exec's lists but the idle cartridge pages, the 3 Kickstart pages and the 4 pages
 of the boot tables.
 

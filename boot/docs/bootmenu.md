@@ -9,7 +9,7 @@ floppy.md. Hard Disk Options: drives.md. Kickstart Options: "Kickstart files" be
 With the mouse button held while Kickstart starts (from the loader's countdown on; stage 2 hands the
 button state over in HWINFO[22]), the fork of Kickstart 3.1's Early Startup Control (cart/bootmenu/,
 built from the v40 bootmenu.c with GCC, replacing the ROM's "bootmenu" module) opens. Its
-own entries and words are Commodore's, the screen and the places the port's ("Layout"); added: Hardware Options (Chip Set OCS/ECS/AGA/CD32/SAGA (cartridge.md "Chip set CD32", "Chip set SAGA"), Agnus PAL/NTSC ("NTSC chip set"), CD Audio: a disc's music by Mac Sound or by the CD-ROM Drive (cartridge.md "Chip set CD32"), Memory: the
+own entries and words are Commodore's, the screen and the places the port's ("Layout"); added: Hardware Options (Chip Set OCS/ECS/AGA/CD32/Chunky (cartridge.md "Chip set CD32", "Chip set Chunky"), Agnus PAL/NTSC ("NTSC chip set"), CD Audio: a disc's music by Mac Sound or by the CD-ROM Drive (cartridge.md "Chip set CD32"), Memory: the
 setting in effect and Memory Options..., Floppy Options..., Hard Disk Options..., Picasso96 Enabled/Disabled, Paula ("Paula levels"), Display Updates (Automatic (By Render Time), Every Frame or Every Second Frame: how
 often the Amiga display is drawn onto the Mac screen, HWINFO[14], the cartridge's render divisor ("Display Updates Automatic"); the program's
 frames, interrupts and beam position stay at 50 Hz), Display Mode: Mac Default or one of the Mac
@@ -55,7 +55,7 @@ The menu is a module on the boot disk, not part of the cartridge:
   and checksum of each module (cart/bootmenu/bm_calls.h: index 0 the menu, 1 the drives module of
   drives.md, loaded by the same stub code, 2 the folder filesystem and 3 the filesystem handler for Mac
   volumes, both loaded by the drives module when a system folder needs them, 4 the Kickstart file module, "Kickstart
-  files" below, 5 Akiko and 6 SAGA's chunky plane, cartridge.md "Chip set CD32" and "Chip set SAGA"). A disk without the module boots on, with the log line
+  files" below, 5 Akiko and 6 the chunky plane, cartridge.md "Chip set CD32" and "Chip set Chunky"). A disk without the module boots on, with the log line
   `[bootmenu] Not loaded: menu module (no module table on the boot disk)`.
 - Call table (struct bm_calls, bm_calls.h): everything the menu uses from the cartridge goes through it,
   so the module and the cartridge are built separately. It holds the handoff page (HWINFO), the
@@ -381,7 +381,7 @@ machine over (below).
   |---|---|---|
   | Display Updates | Every Frame, Every Second Frame | D_RENDER_DIV (1, 2) |
   | Paula | Disabled, Minimum, Standard, Maximum | D_PAULA_LEVEL (autocfg.h PAULA_*) |
-  | Chip Set | OCS, ECS, AGA, CD32, SAGA | D_CHIPSET (chip.c chip_set: 0-4) |
+  | Chip Set | OCS, ECS, AGA, CD32, Chunky | D_CHIPSET (chip.c chip_set: 0-4) |
   | Agnus | PAL, NTSC | D_NTSC (chip.c chip_ntsc) |
   | MOVE16 | Enabled, Disabled | D_MOVE16 (not 0: off; no menu entry) |
   | Joystick Layer | Disabled, Enabled | D_JOY_ON (Joystick Options' Layer; cart/adb.c joy_set; bit 1 of the cell is a game pad's and no setting) |
@@ -436,7 +436,7 @@ machine over (below).
   command line (as below); for a Workbench start the task name, the program's name (WHDLoad started from Workbench is
   "WHDLoad" then: its Slave is found at the takeover only). Only the settings that need no restart are applied: Display
   Updates, Paula, MOVE16, Joystick Layer and Layout; the Chip Set and Agnus wait for the takeover (programs started
-  before would see them change under them; the memory layout needs a reboot and has no setting). Of Chip Set=CD32 and SAGA only the
+  before would see them change under them; the memory layout needs a reboot and has no setting). Of Chip Set=CD32 and Chunky only the
   module is loaded here (cart/bootmenu/bm_stub.c cs_load): the takeover is found in a trap or at a tick, where no device can be asked. Several programs at once: for
   each cell the program started last that sets it wins; as one ends, the cells go to the values of the others still
   running, and a cell none of them sets any more gets the value it had before the first. A command's record ends when
