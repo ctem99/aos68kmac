@@ -221,9 +221,11 @@ aros, which hold no MacFileSystem, of six runs.
 | Change | Effect on free fast RAM, bytes |
 |---|---|
 | renderer's tables in exec memory (cart/vecs.c rnd_alloc) | 18,592 taken at resident init |
-| MacFileSystem: state per mount entry; smaller code | the macfs image |
+| MacFileSystem's state per mount entry | not stated |
+| MacFileSystem's smaller code | the macfs image: more; figure not stated |
+| Hardware Diagnostic and file search in the menu module | none at the desktop |
 | boot tables lent to fast RAM | every image but aros: 16,352 more |
-| one MacFileSystem process for all mounts | the macfs image: 838,136 more |
+| one MacFileSystem process for all mounts | the macfs image: 838,136 more (retaken 2026-12-17) |
 | M-bit collector's bitmap in exec memory (vecs.c mb_alloc) | every Kickstart image: 576 less (retaken 2026-12-17); aros: 504 less, within its spread, line kept |
 | MacFileSystem's HFS+ and ISO 9660 back ends in load files of their own | the macfs image: 35,480 more (retaken 2026-12-17) |
 | the cartridge's idle pages given to fast RAM | every image: 32,768 more, release 86,016 (retaken 2026-12-17) |
@@ -411,7 +413,7 @@ with it.
 | code, data and bss, one hunk (macfs.ld), once | 75,448 | hunks (out/macfs/macfs.elf .text 75,440, release build; cd-hfs.md "Code size") |
 | the HFS+ back end, L:MacFileSystem.hfsplus, once while an HFS+ volume is mounted | 30,236 | hunks (out/macfs/hfsplus.elf .text 30,228; cd-hfs.md "Back ends loaded when used") |
 | in its place with the extra HFSPlusWrite: the back end that also writes, L:MacFileSystem.hfspluswrite | 76,504, and the nodes of the volume's trees that it holds: those changed, and up to 64 others (16 where they come to more than 256 KB) | hunks (out/macfs/hfspluswrite.elf .text 76,496; macfs/hfspw.c cache_trim) |
-| the ISO 9660 back end, L:MacFileSystem.iso, once while an ISO 9660 volume is mounted | 7,456 | hunks (out/macfs/iso.elf .text 7,448) |
+| the ISO 9660 back end, L:MacFileSystem.iso, once while an ISO 9660 volume is mounted | 7,460 | hunks (out/macfs/iso.elf .text 7,452, release build of 2026-12-26) |
 | the server's own stack, once | 65,536 (AllocVec) | macfs/handler.c handler_entry |
 | the server process's stack from its mount entry, once | 8,192 | cdfs/install.py macfs() StackSize |
 | the memory pool, once | puddles of 65,536 bytes, taken as malloc needs them (none while no volume is mounted); requests above 16,384 bytes on their own | handler.c handler_main CreatePool, libc.c 20 |
@@ -524,12 +526,12 @@ Faults found in these runs, repaired:
 | Run | Fault | Repair |
 |---|---|---|
 | 4 MB | AROS saw 2048 KB of a 4096 KB layout | the AROS ROM's bound raised (above) |
-| 4 MB | ramfree's --chip reference without the M-bit collector's growth | reference |
+| 4 MB | ramfree's --chip reference without the M-bit collector's growth | reference corrected |
 | 4 MB | auto pressed the mouse button only after stage 2's automatic-mask line, which follows the countdown; in both runs the menu stub (bm_stub.c) looked at the button before it arrived (no "[bootmenu] menu module" line) | button pressed during the countdown, as in the other menu tests |
 | 8 MB | the 68000 compatibility's rewrite of a hand-built 68000 interrupt frame (cart/m68k.c m68k_patch_handler) took chip RAM programs below 2 MB only | bound: the end of chip RAM (dmahigh's handler at $40C608 rewritten; with the 2 MB bound its RTE ended in an access fault) |
-| 8 MB | ramfree's --chip reference for the largest fast block | reference (above) |
+| 8 MB | ramfree's --chip reference for the largest fast block | reference corrected: less at most the chip RAM added (above) |
 | 8 MB | log waits whose pattern ended open ("[^\n]*") matched a line half written (blitcheck read "[vecs] boot settings (saved on" at a load of 55) | waits for the line's end |
-| both sizes, 2026-12-19 | vram512: its automatic masks without Agnus, which a block before version 9 gets | test |
+| both sizes, 2026-12-19 | vram512: its automatic masks without Agnus, which a block before version 9 gets | test corrected |
 | both sizes, 2026-12-19 | pdmafault: the Mac ROM ran into a pseudo-DMA stall in its own reads of the CD-ROM | the disc goes in once stage 2 runs |
 | both sizes, 2026-12-19 | seriallink started from a shell's background job, where SIGINT is ignored | serlink_bridge.py ended with SIGTERM |
 
