@@ -287,7 +287,9 @@ extern u8 cop_idle;                         /* vecs.c: the copper was started wi
 void beam_set(void);                             /* vecs.c: the beam's lines and line time from BEAMCON0, HTOTAL, VTOTAL */
 void beam_vposw(u16 v);                          /* vecs.c: VPOSW written by the CPU (LOF) */
 void joy_test(u16 v);                            /* vecs.c: JOYTEST written by the CPU (the four counters' bits 7-2) */
+void cus_late(void);                             /* vecs.c: cia_live for a read at IPL 6 or 7; at a frame's end the frame's too */
 void cia_live(void);                             /* vecs.c: CIA timers, TODs, ICR cells, INTREQ now */
+void cia_poll(u32 a);                            /* vecs.c: the same before a program's access to a CIA from TALO on */
 void clk_hook(void);                             /* vecs.c: timer.device's ReadEClock and GetSysTime through cia_now */
 
 /* 68000 compatibility and CPU Options (m68k.c) */

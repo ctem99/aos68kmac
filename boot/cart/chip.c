@@ -117,7 +117,7 @@ u32 mmu_mapped[MM_MAXX];              /* bytes the full tables map of each exten
 static volatile u32 *pte_custom;     /* page descriptor of $DFF000 */
 extern void mmu_on(u32 srp, u32 urp, u32 tt0, u32 tt1);
 extern int mm_full(struct mm_tab *t, const struct mm_rec *r, u32 *mapped, u32 ram);     /* vecs.c: the full tables */
-extern void acc_fault(void), trace_hook(void);
+extern void acc_fault(void), trace_hook(void), exc_hook(void), exc_hook2(void);
 extern u32 acc_orig;
 
 static u16 setclr(u16 old, u16 v) { return (v & 0x8000) ? (u16)(old | (v & 0x7fff)) : (u16)(old & ~v); }
@@ -1125,7 +1125,7 @@ static void do_wb1(u32 a, u32 d, u32 size, int slot1, int custom_only, int skip_
 	if (cia) {
 		u32 al = (cia == 1 ? 0x00DFD000 : 0x00DFC000) + (a & 0xFFF), n = size == 0 ? 4 : size == 1 ? 1 : 2;
 		if (skip_custom) return;
-		if ((a & 0xF00) >= 0x400) cia_live();    /* what ran until this write, before it stops, starts or sets it */
+		if ((a & 0xF00) >= 0x400) cia_poll(a);    /* what ran until this write, before it stops, starts or sets it */
 		if (size == 0) *(volatile u32 *)al = d;
 		else if (size == 2) *(volatile u16 *)al = (u16)d;
 		else *(volatile u8 *)al = (u8)d;
@@ -1348,13 +1348,16 @@ static inline __attribute__((always_inline)) void acc_range(u32 fa, u16 ssw, u32
 }
 
 /* A read of the bytes [a, e) in CIA page cia (1 CIA-A, 2 CIA-B) by code at ipl, before the instruction is let through: the
- * timers and TODs counted up to now for a register from TALO on (vecs.c cia_live), the flags of ICR taken, the TOD latched
+ * timers and TODs counted up to now for a register from TALO on (vecs.c cia_poll), the flags of ICR taken, the TOD latched
  * for TODHI, for TODLO its latch freed in trace_c. A register read at another address than its own (cia_wrote) has its
  * byte put there. */
 static __attribute__((noinline, optimize("Os"))) void cia_rd_regs(int cia, u32 a, u32 e, int ipl)
 {
 	volatile u8 *c = cia == 1 ? ciaa_p - 1 : ciab_p;
-	if ((a & 0xF00) >= 0x400) cia_live();
+	if ((a & 0xF00) >= 0x400) {
+		if (ipl >= 6) cus_late();                /* the frame's end first; then the one step of a poll */
+		cia_poll(a);
+	}
 	for (; a < e; a++) {
 		u32 r = a & 0xF00;
 		if ((a ^ cia) & 1) continue;
@@ -1461,7 +1464,7 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 				if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = F32(2); } else beam_n = 0;
 			} else if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = 0; }
 			if (__builtin_expect(((fa - 0x018) & 0xFFF) < 8, 0)) vb_poll(frame);   /* INTREQR, DSKBYTR (vecs.c) */
-			if ((F16(0) & 0x0700) >= 0x0600) cia_live();   /* no tick at IPL 6-7: CIA timers, INTREQ (vecs.c) */
+			if ((F16(0) & 0x0700) >= 0x0600) cus_late();   /* no tick at IPL 6-7: CIA timers, INTREQ, the frame's end (vecs.c) */
 			beam_live();
 			/* DMACONR, INTREQR; the range asked as for vb_poll, so once: otherwise every read costs 4 to 8 instructions more */
 			if (!(fa & 0xFFC) || (((fa - 0x018) & 0xFFF) < 8 && (fa & 4))) blit_rd(F16(0) >> 8 & 7, fa & 0xFFC);
@@ -1519,7 +1522,7 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 		acc_range(fa, ssw, pg, &lo, &hi, &ehi);
 		/* the read cycle of a TAS or CAS as the read path takes it; else what ran until this write, as do_wb1 has it */
 		if (ssw & 0x0200) { cia_rd |= cia; cia_rd_regs(cia, lo, ehi, (F16(0) >> 8) & 7); }
-		else if ((lo & 0xF00) >= 0x400) cia_live();
+		else if ((lo & 0xF00) >= 0x400) cia_poll(lo);
 		cia_tr = cia; cia_tr_a = lo; cia_tr_n = hi - lo;
 		pte_put(cia == 1 ? pte_ciaa : pte_ciab, cia_pte_v[cia - 1] & ~4u, pg);
 		trace_one(frame);
@@ -1552,7 +1555,7 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 	TRAP_NOTE(0);
 	if (ssw & 0x0200) {
 		/* TAS/CAS: its read cycle sees the beam position as it is now (the read path's rule) */
-		if ((F16(0) & 0x0700) >= 0x0600) cia_live();
+		if ((F16(0) & 0x0700) >= 0x0600) cus_late();
 		beam_live();
 	}
 	/* Let the restarted instruction write the cells directly, traced, with interrupts masked;
@@ -1600,7 +1603,7 @@ extern u32 crash_loop_pc, crash_loop_n;   /* crash.c */
 u32 loop_test;                      /* development builds: a fault at this address is taken doing nothing, so that it
                                      * comes back (bench/crashtest; diag.h D_LOOP_TEST); cleared when given up */
 #endif
-void trace_c(u32 frame);
+void trace_c(u32 frame), trace_off(u32 frame);
 /* 1: the fault is the one before, the LOOP_N-th time in a row under the trace */
 static int __attribute__((noinline)) loop_seen(u32 frame)
 {
@@ -1611,10 +1614,11 @@ static int __attribute__((noinline)) loop_seen(u32 frame)
 	lp_pc = pc; lp_fa = fa; lp_ssw = ssw; lp_n = 1;
 	return 0;
 }
-static void __attribute__((noinline)) loop_probe(u32 frame)
+static void __attribute__((noinline)) loop_probe(u32 frame, int r)
 {
 	u32 pc = F32(2), fa = F32(0x14);
 	u16 ssw = F16(0x0C);
+	if (!r) { trace_off(frame); return; }                /* not the cartridge's: on to the old vector */
 	if (ln_due) ln_fit(F16(0), 0);                       /* a beam with more lines set by a program (vecs.c) */
 	if (pc == lq_pc && fa == lq_fa && ssw == lq_ssw) {
 		if (++lq_n >= LOOP_PROBE) { lq_n = 0; trace_one(frame); }
@@ -1622,13 +1626,23 @@ static void __attribute__((noinline)) loop_probe(u32 frame)
 	}
 	lq_pc = pc; lq_fa = fa; lq_ssw = ssw; lq_n = 1;
 }
+/* An exception other than its trace has ended the instruction that was let through (frame: that exception's, T1 set): it goes to the program's
+ * handler with the program's own SR, and the page is closed again. "When the processor is in the trace mode and attempts to execute an illegal
+ * or unimplemented instruction, that instruction does not cause a trace exception" (M68040 UM 8.2.6); the others: a division by 0 or
+ * a CHK with an operand on such a page, a fault of the program's own on another page. Left open, the page trapped no more, and a wait for
+ * the beam in the handler (WHDLoad's, at IPL 7) had no end. */
+__attribute__((noinline, optimize("Os"))) void trace_off(u32 frame)
+{
+	if (!tracing || !(F16(0) & 0x8000)) return;
+	tr_drop = 1; trace_c(frame); tr_drop = 0;
+}
 static int __attribute__((noinline, optimize("Os"))) fault_loop(u32 frame)
 {
 	faultloops_c++;
 #ifndef RELEASE
 	loop_test = 0;
 #endif
-	tr_drop = 1; trace_c(frame); tr_drop = 0;
+	trace_off(frame);
 	lp_pc = lq_pc = 0; lq_n = 0;
 	crash_loop_pc = F32(2); crash_loop_n = LOOP_N;
 	logf_("[mmu] fault loop given up: pc $\010 addr $\010 ssw $\004\n", F32(2), F32(0x14), F16(0x0C));
@@ -1644,7 +1658,7 @@ int acc_fault_c(u32 frame)
 	else
 #endif
 	r = acc_take(frame);
-	if (r && !tracing) loop_probe(frame);
+	if (!r || !tracing) loop_probe(frame, r);
 	return r;
 }
 
@@ -1690,6 +1704,9 @@ void trace_c(u32 frame)
 	u32 i;
 	trap_fr = frame;
 	if (!tracing) { trace_ipl = 0x8000; return; }
+	/* "If an instruction forces an exception as part of its normal execution, the forced exception processing occurs before the trace
+	 * exception is processed" (UM 8.2.6; qemu gives no trace then): on to that one's handler here, which ends the trace (trace_off) */
+	if (!(F16(0) & 0x8000) && (F32(2) == (u32)exc_hook || F32(2) == (u32)exc_hook2)) { trace_ipl = 0; return; }
 	tracing = 0;
 	lp_n = 0;                                   /* the instruction completed (fault-loop guard) */
 	F16(0) = (u16)((F16(0) & 0x38ff) | trace_ipl);
