@@ -51,6 +51,7 @@ static void write_fault(struct hdata *h)
 	if (!h->fault) sys_log("hfs: write error, volume read only and left marked in use");
 	h->fault = 1;
 	h->v->rw = 0;
+	h->v->why = RO_WRITE;
 	if (h->vol) { h->vol->mdb.drAtrb &= ~HFS_ATRB_UMOUNTED; h->vol->flags |= HFS_VOL_UPDATE_MDB; }
 }
 
@@ -475,17 +476,20 @@ static int h_mount(struct vol *v, struct ent *root)
 {
 	struct hdata *h;
 	u8 b[512];
-	int rw = (v->opts & O_WRITE) && v->dev->writable;
+	int rw = (v->opts & O_WRITE) && v->dev->writable, want = rw;
 	if (v->pcount < 6 || v->dev->rw(v->dev, 0, v->pstart + 2, 1, b)) return E_NOTDOS;
 	if (b[0] != 'B' || b[1] != 'D' || (b[0x7C] == 'H' && b[0x7D] == '+')) return E_NOTDOS;
 	if (!(h = calloc(1, sizeof *h))) return E_NOMEM;
 	h->v = v;
-	h->unclean = !(b[10] & 1);           /* drAtrb at offset $0A, bit 8: unmounted */
+	h->unclean = !(b[10] & 1);           /* drAtrb at offset $0A, bit 8: unmounted; bit 15: locked by a program */
 	h->vol = hfs_mount((const char *)h, 0, rw ? HFS_MODE_RDWR : HFS_MODE_RDONLY);
 	if (!h->vol && rw) { rw = 0; h->vol = hfs_mount((const char *)h, 0, HFS_MODE_RDONLY); }
 	if (!h->vol) { free(h); return E_NOTDOS; }
 	v->fsdata = h;
 	v->rw = rw && !(h->vol->flags & HFS_VOL_READONLY);
+	if (v->rw) v->why = RO_NONE;
+	else if (!want) v->why = v->dev->writable ? RO_OPTION : RO_DEVICE;
+	else if (!h->fault) v->why = b[10] & 0x80 ? RO_LOCKED : h->unclean ? RO_FAULTS : rw ? RO_MEMORY : RO_READ;
 	if (h->unclean && v->rw) sys_log("hfs: volume was not unmounted, it was made whole and stays marked in use");
 	else if (h->unclean && rw) {
 		sys_log("hfs: volume was not unmounted and has faults that are not mended here, it is read only");

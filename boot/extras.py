@@ -132,7 +132,7 @@ def table(build, amiga, p96_files=None):
          [('Mark', 'C/HWProbe'), ('Line', probe.LINE)]),
         ('MacDisks', 'CD-ROM and Mac Volumes', 'Reading of CDs and of the Mac volumes on the hard drives',
          lambda v: cdfs.install(v, b('macfs', 'MacFileSystem')),
-         [('Mark', 'L/MacFileSystem')] + mount('CD0', 'MAC0', 'MAC1', 'MAC2', 'MAC3')),
+         [('Mark', 'L/MacFileSystem'), ('With', 'HFSPlusWrite')] + mount('CD0', 'MAC0', 'MAC1', 'MAC2', 'MAC3')),
         ('DiskImages', 'Disk Image Files', 'ADF, HDF and ISO files as drives',
          lambda v: di.install(v),
          [('Mark', 'Devs/diskimage.device'), ('Needs', 'MacDisks')] + mount('IDF0', 'ICD0')),

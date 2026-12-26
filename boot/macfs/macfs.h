@@ -151,6 +151,7 @@ struct vol {
 	int part;                       /* PART=n: the n-th Apple_HFS partition of the map, 1 = first */
 	u32 pstart, pcount;             /* the HFS or HFS+ volume found, 512-byte blocks */
 	int rw;                         /* the mounted volume takes writes */
+	int why;                        /* why it does not: RO_ below; RO_NONE: a volume of a kind that is only read */
 	int dirty;                      /* written since the last flush */
 	s32 gmtoff;                     /* seconds to add to UTC for local time (HFS+ dates) */
 	char name[32];                  /* volume name, ISO Latin-1 */
@@ -164,6 +165,31 @@ struct vol {
 	int nexact, exact_next;
 	int be;                         /* the mounted back end: BE_HFS, or one in a load file of its own */
 };
+
+/* Why a volume that could be written takes no changes (struct vol why). Texts: vfs.c ro_text. From RO_OTHERBUILD on
+ * something is wrong, and the mount says so on the console. */
+enum {
+	RO_NONE,
+	RO_OPTION,                      /* the mount entry has no WRITE */
+	RO_DEVICE,                      /* the device takes no writes */
+	RO_NOWRITER,                    /* HFS+: L:MacFileSystem.hfspluswrite is not there */
+	RO_OTHERBUILD,                  /* HFS+: it is of another build, or damaged */
+	RO_LOCKED,                      /* locked by the Mac */
+	RO_UNCLEAN,                     /* HFS+: not unmounted cleanly */
+	RO_FAULTS,                      /* HFS: the same, with faults that libhfs/mend.c does not mend */
+	RO_JOURNAL,                     /* HFS+: a journal with pending changes */
+	RO_NOJOURNAL,                   /* HFS+: a journal the Mac has not set up yet */
+	RO_VERSION,                     /* HFS+: unknown version */
+	RO_NUMBERS,                     /* HFS+: file numbers used up */
+	RO_HEADER,                      /* HFS+: volume header damaged */
+	RO_SECOND,                      /* HFS+: the second volume header differs */
+	RO_CATALOG,                     /* HFS+: unknown catalog format */
+	RO_WRITE,                       /* a write failed */
+	RO_MEMORY,
+	RO_READ,                        /* the medium could not be read */
+	RO_COUNT
+};
+struct rotext { const char *why, *help; };      /* why: completes "the volume cannot be changed: "; help: what lets it be changed, sentences */
 
 struct ofile {
 	struct node *n;
@@ -186,6 +212,7 @@ extern const struct fsops hfs_ops, hfsp_ops, iso_ops;
 int  vol_mount(struct vol *v);
 void vol_unmount(struct vol *v);
 int  vol_flush(struct vol *v);
+extern const struct rotext ro_text[RO_COUNT];
 int  vol_read(struct vol *v, u64 off, u32 len, void *buf);
 int  vol_write(struct vol *v, u64 off, u32 len, const void *buf);      /* off: byte offset on the medium; 0 or E_IO */
 struct node *node_get(struct vol *v, struct node *parent, const struct ent *e);
@@ -225,7 +252,8 @@ int  ci_eq(const char *a, const char *b);
 int  ci_upper(int c);
 
 /* the host or AmigaOS side */
-const struct fsops *be_get(int kind);                      /* the back end of a kind, one more user; 0 = not there (a console line says why) */
+const struct fsops *be_get(struct vol *v, int kind);       /* the back end of a kind, one more user; 0 = not there (a console line says why). v->why is
+                                                            * set for one that only reads though the kind can be written */
 void be_put(int kind);                                     /* one user less */
 u32  sys_time(void);                                       /* seconds since 1978-01-01, local time */
 void sys_log(const char *s);

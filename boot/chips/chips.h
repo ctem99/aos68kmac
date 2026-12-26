@@ -17,10 +17,11 @@ struct cev { u16 line, reg, val; };     /* reg: bits 8-1 the register, bits 15-9
 #define EV_PL(e) ((u32)(e).reg >> 9)
 #define EV_AT(e) (EV_LATE(e) ? 0 : EV_PL(e))
 #define EV_KEY(e) (((u32)(e).line << 20) ^ ((u32)(e).reg << 16))      /* line, place and register, for the signatures */
+#define EV_BIG 17920                            /* moves of a frame at most (cart/vecs.c rnd_alloc) */
 struct evl { u32 n; struct cev e[1]; };         /* a list of them (ch_ops cw_merge) */
 
 /* a copper list kept (cart/vecs.c "Copper list reuse") */
-#define CL_K 7                                  /* words of the key */
+#define CL_K 9                                  /* words of the key */
 #define CL_RN 8                                 /* runs of the list kept (more: the list is not kept) */
 struct cslot {
 	struct cev *ev;                             /* the moves (ev_buf while this list is the one used) */
@@ -29,7 +30,8 @@ struct cslot {
 	u32 n, cin, c2;                             /* moves, ci moves, cop_c2 */
 	u32 nr, lo[CL_RN], hi[CL_RN];               /* the bytes read: nr runs [lo, hi); CL_RN + 1: too many */
 	u32 sig, esig, ssg;                         /* vecs_render's signatures of the moves (sok bit 0), scr_sig's part (bit 1) */
-	u8 ok, sok, pad[2];                         /* ok: the moves are those of the list in memory */
+	u32 top;                                    /* its first moves, made already as the frame began to run it (copper_run) */
+	u8 ok, sok, big, pad;                       /* ok: the moves are those of the list in memory; big: more than half the room */
 };
 
 /* the frame CLUT (cart/vecs.c, the comment above xm) */
@@ -56,7 +58,9 @@ struct rtab {
 	u16 mq[2 * 2048];                       /* paula.c: the output ring, 2048 stereo samples (paula_mem) */
 };
 
+struct fdhw; struct fdrive;                     /* cart/floppy/fd.h */
 struct cop_ln;                                  /* cart/vecs.c line_cop */
+struct cop_j { unsigned short line; unsigned char n, pad; };    /* a strobe of the copper in the picture: expected there in the next n frames */
 /* a colour changed within the line being drawn (vecs_render's list; chips.c "colours within a line"): the colour before and after, the move's
  * place (EV_PL), the colour's index. A move takes 4 of a line's 227 colour clocks at least */
 #define LCOL_N 64
@@ -114,6 +118,7 @@ struct ch_cart {
 	int *s_firstp, *s_lastp;                        /* the picture's first and last line in the frame scanned last, -1: none */
 	unsigned char *vbr_virt0;                       /* a takeover: a read of the beam traps and is exact */
 	unsigned short *cop_ln;                         /* the line of the copper's move that set COPER in INTREQ, CW_NOLN: none since */
+	struct cop_j *cop_j; unsigned short *cop_jl;    /* the line expected in this frame, 0: none */
 	unsigned int *aga_pal, *pal_gen;
 	unsigned char *spr_arm, *ci_off;                /* ci_off: the copper's DMA was off as the list was read */
 	struct cslot **cl_s;                            /* the two lists kept, 0: none */
@@ -130,6 +135,15 @@ struct ch_cart {
 	unsigned char *spr_cqp, *clx_rd;                /* planes among them; the program has read CLXDAT */
 	void (*cx_work)(const struct cx *q);
 	unsigned int *ci_frame;                         /* the beam's frame, as beam_live leaves it */
+
+	/* the floppy disk's tracks (cart/floppy/) */
+	struct fdhw *fd_hw;
+	struct fdrive *fd;
+	unsigned short *adkcon;
+	volatile unsigned char *dev_lock;
+	void (*dev_enter)(void), (*dev_leave)(void);
+	void (*mfm_encode_track)(unsigned short *out, const unsigned char *data, int track);
+	void (*fd_handoff_write)(int u);
 };
 
 struct ch_ops {
@@ -157,6 +171,7 @@ struct ch_ops {
 	void (*cw_irq)(int b);                          /* the handler of INTREQ bit b is entered now */
 	const struct evl *(*cw_merge)(const struct cev *ev, unsigned int nev, unsigned short *r);      /* the copper's moves with the CPU's among them, r and
 	                                                 * the palette as at the frame's top; 0: the copper's alone, nothing changed */
+	unsigned int (*cw_line)(void);                  /* a strobe of the copper is at work: its line, 0: the frame's top */
 	void (*cw_back)(void);                          /* after it, before the lines are drawn: the cells and the palette as they are now */
 
 	/* sprites: the lines without bitplanes that are drawn all the same (sp_r) */
@@ -168,6 +183,15 @@ struct ch_ops {
 	unsigned short *(*cx_new)(void);                /* a frame is about to be drawn: a word for each of its lines, or 0 */
 	void (*cx_pin)(void);                           /* the kept lines with planes worked out; none kept: all is forgotten */
 	void (*cx_read)(void);                          /* CLXDAT is read: its cell, with the beam's cells up to now */
+
+	/* the floppy disk's tracks: a drive with an extended image (fdrive.ext) */
+	unsigned int (*rt_check)(const unsigned char *b, unsigned int len);     /* 0: no such image; else for fd_insert's wprot */
+	void (*rt_dma)(struct fdrive *f);
+	void (*rt_spin)(struct fdrive *f, unsigned int via_clocks, int nest);
+	unsigned short (*rt_byte)(struct fdrive *f);
+	int  (*rt_commit)(struct fdrive *f);
+	int  (*rt_raw)(struct fdrive *f, unsigned short *b, unsigned int words, int flags, int write);
+	int  (*rt_rw)(struct fdrive *f, unsigned int off, unsigned char *data, unsigned int len, int write);
 };
 extern const struct ch_ops *co;          /* cart/vecs.c */
 #endif

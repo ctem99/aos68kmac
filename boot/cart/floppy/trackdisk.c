@@ -14,13 +14,16 @@
  *     TDERR_DiskChanged; protected: TDERR_WriteProt. ETD_: TDERR_DiskChanged when the change counter
  *     is above iotd_Count (driver.asm PerformIO); ETD_READ fills sector labels with zeros.
  *   TD_RAWREAD/TD_RAWWRITE: io_Offset = track, io_Length bytes of MFM (mfm.c), IOTDF_INDEXSYNC
- *     and IOTDF_WORDSYNC as documented; a raw write is decoded into the image.
+ *     and IOTDF_WORDSYNC as documented; a raw write is decoded into the image (TDERR_NotSpecified for
+ *     what an 880 KB image cannot hold).
+ *   An extended image (chips/chips.c "the floppy disk's tracks"): a sector its track does not have is
+ *     TDERR_NoSecHdr.
  *   TD_MOTOR, TD_SEEK, TD_CHANGENUM, TD_CHANGESTATE, TD_PROTSTATUS, TD_GETDRIVETYPE (DRIVE3_5),
  *   TD_GETNUMTRACKS (160), TD_GETGEOMETRY, TD_REMOVE, TD_ADDCHANGEINT/TD_REMCHANGEINT (the request
  *   on an exec List, as changed.asm keeps it), TD_EJECT, CMD_UPDATE/CLEAR/RESET/STOP/START/FLUSH,
  *   NSCMD_DEVICEQUERY.
  *   Private commands of the Floppy tool (amiga/floppy.c), in the free range below NSD's $C000:
- *     TDX_INSERT $B0F0: io_Data = image (io_Length = 901120 bytes, copied), io_Offset bit 0 =
+ *     TDX_INSERT $B0F0: io_Data = image (io_Length = 901120 bytes, or an extended image's, copied), io_Offset bit 0 =
  *       write protected, iotd_Count = source (FD_SRC_*), iotd_SecLabel = name (or 0);
  *     TDX_INFO $B0F1: io_Data = struct { flags, change counter, name[112] } (io_Length 120): flags
  *       bit 0 disk, 1 write protected, 3 modified, 8-11 source, 16-23 SCSI ID, 31 drive present;
@@ -29,6 +32,7 @@
  * Disk changes (insert, eject, protection) count the change counter and Cause() the TD_REMOVE
  * interrupt and every TD_ADDCHANGEINT interrupt at once (changed.asm SendSoftInt). */
 #include "fd.h"
+#include "../../chips/chips.h"
 
 #define TDX_INSERT  0xB0F0
 #define TDX_INFO    0xB0F1
@@ -117,56 +121,57 @@ void fd_notify(int u)
 }
 
 /* ---------------- images ---------------- */
-static u8 *alloc_image(int *kept)
+static u8 *alloc_image(int ext, int *kept)
 {
 	u8 *b;
-	u32 n;
+	u32 n, size = FD_BUF_OF(ext);
 	*kept = 0;
-	if (fd_spare) { b = fd_spare; *kept = fd_spare_kept; fd_spare = 0; fd_spare_kept = 0; return b; }
+	if (fd_spare && fd_spare_ext == ext) { b = fd_spare; *kept = fd_spare_kept; fd_spare = 0; fd_spare_kept = 0; return b; }
 	/* from a memory header of the Mac's fast RAM first (vecs.c add_fast_ram), where an image can
 	 * stay across a ColdReboot: exec's own $C00000 memory has the same attributes and may come
 	 * first in the list. Allocate (LVO -186) on that MemHeader; FreeMem returns it as usual. */
 	forbid();
 	for (b = 0, n = L32(SYSBASE + 322); !b && n && L32(n); n = L32(n))   /* MemList */
-		if (fd_keepable(L32(n + 20))) b = (u8 *)ex(-186, FD_BUF_SIZE, 0, n, 0);   /* Allocate(mh, size) */
+		if (fd_keepable(L32(n + 20))) b = (u8 *)ex(-186, size, 0, n, 0);   /* Allocate(mh, size) */
 	permit();
 	if (b) return b;
-	b = (u8 *)ex(-198, FD_BUF_SIZE, MEMF_PUBLIC | MEMF_FAST, 0, 0);          /* AllocMem */
-	if (!b) b = (u8 *)ex(-198, FD_BUF_SIZE, MEMF_PUBLIC, 0, 0);
+	b = (u8 *)ex(-198, size, MEMF_PUBLIC | MEMF_FAST, 0, 0);                 /* AllocMem */
+	if (!b) b = (u8 *)ex(-198, size, MEMF_PUBLIC, 0, 0);
 	return b;
 }
 /* a kept buffer is not exec memory: it is never freed, it waits as fd_spare for the next image */
-static void free_image(u8 *b, int kept)
+static void free_image(u8 *b, int ext, int kept)
 {
 	if (!b) return;
-	if (kept) { if (!fd_spare) { fd_spare = b; fd_spare_kept = 1; } return; }
-	ex(-210, FD_BUF_SIZE, 0, 0, (u32)b);                                     /* FreeMem */
+	if (kept) { if (!fd_spare) { fd_spare = b; fd_spare_kept = 1; fd_spare_ext = (u8)ext; } return; }
+	ex(-210, FD_BUF_OF(ext), 0, 0, (u32)b);                                     /* FreeMem */
 }
 
 static void eject_locked(int u)
 {
-	int kept;
+	int kept, ext = fd[u].ext;
 	u8 *b;
 	if (!fd[u].inserted) return;
 	fdf_writeback(u);                                    /* a disk from a Floppies drawer: back into its file */
 	b = fd_eject(u, &kept);
-	free_image(b, kept);
+	free_image(b, ext, kept);
 	fd_notify(u);
 	logf_("[fd] DF\001: ejected\n", u);
 }
 
-/* insert a copy of img (FD_ADF_SIZE bytes); 0 = done */
-static int insert_locked(int u, const u8 *img, int wp, int src, int srcid, const char *name)
+/* insert a copy of img (len bytes); wp: as fd_insert; 0 = done */
+static int insert_locked(int u, const u8 *img, u32 len, int wp, int src, int srcid, const char *name)
 {
 	int kept;
 	u8 *b;
 	eject_locked(u);
-	b = alloc_image(&kept);
+	b = alloc_image(wp >> 8, &kept);
 	if (!b) { logf_("[fd] DF\001: no memory for the image\n", u); return 31; }   /* TDERR_NoMem */
-	if (img) copy(b, img, FD_ADF_SIZE);
+	copy(b, img, len);
+	if (wp >> 8) FD_EXT_LEN(b, wp >> 8) = len;
 	fd_insert(u, b, wp, src, srcid, name, kept);
 	fd_notify(u);
-	logf_("[fd] DF\001: inserted \016 at $\010\016\n", u, fd[u].name, b, wp ? " (write protected)" : "");
+	logf_("[fd] DF\001: inserted \016 at $\010\016\n", u, fd[u].name, b, fd[u].wprot ? " (write protected)" : "");
 	return 0;
 }
 
@@ -227,18 +232,19 @@ static int rw(struct tdunit *t, u32 io, int cmd, int ext)
 	u32 off = IO_OFFSET(io), len = IO_LENGTH(io), i;
 	int write = cmd != 2;
 	if ((off | len) & 511 || off > FD_ADF_SIZE || len > FD_ADF_SIZE - off) return IOERR_BADLENGTH;
-	if (cmd == 11 && ((off | len) % FD_TRACK_SIZE)) return IOERR_BADLENGTH;
+	if (cmd == 11 && (off % FD_TRACK_SIZE || len % FD_TRACK_SIZE)) return IOERR_BADLENGTH;
 	obtain();
 	if (!f->inserted || !f->adf) { release(); return TDERR_DiskChanged; }
 	if (write && f->wprot) { release(); return TDERR_WriteProt; }
-	if (write) {
+	if (write && !f->ext && !f->modified) { f->modified = 1; fd_handoff_write(t->num); }   /* before the copy: a restart amid it keeps the mark */
+	if (f->ext) {
+		int e = co ? co->rt_rw(f, off, (u8 *)IO_DATA(io), len, write) : TDERR_NotSpecified;
+		if (e) { release(); return e; }
+	} else if (write) {
 		copy(f->adf + off, (const void *)IO_DATA(io), len);
 		for (i = off / FD_TRACK_SIZE; len && i <= (off + len - 1) / FD_TRACK_SIZE; i++) fd_invalidate(t->num, (int)i);
-		if (!f->modified) { f->modified = 1; fd_handoff_write(t->num); }
-	} else {
-		copy((void *)IO_DATA(io), f->adf + off, len);
-		if (ext && IOTD_LABEL(io)) for (i = 0; i < len / 512 * 16; i++) B8(IOTD_LABEL(io) + i) = 0;
-	}
+	} else copy((void *)IO_DATA(io), f->adf + off, len);
+	if (!write && ext && IOTD_LABEL(io)) for (i = 0; i < len / 512 * 16; i++) B8(IOTD_LABEL(io) + i) = 0;
 	if (len) fd_set_track(t->num, (int)((off + len - 1) / FD_TRACK_SIZE));
 	f->motor = 1;
 	release();
@@ -293,8 +299,7 @@ void td_begin(u32 base, u32 io)
 		obtain();
 		if (!f->inserted) err = TDERR_DiskChanged;
 		else if (cmd == 17 && f->wprot) err = TDERR_WriteProt;
-		else if (cmd == 16) fd_raw_read(t->num, (int)trk, (u16 *)IO_DATA(io), len / 2, IO_FLAGS(io));
-		else { fd_raw_write(t->num, (int)trk, (const u16 *)IO_DATA(io), len / 2, IO_FLAGS(io)); if (f->modified) fd_handoff_write(t->num); }
+		else err = fd_raw(t->num, (int)trk, (u16 *)IO_DATA(io), len / 2, IO_FLAGS(io), cmd == 17);
 		f->motor = 1;
 		release();
 		if (!err) IO_ACTUAL(io) = len;
@@ -335,9 +340,10 @@ void td_begin(u32 base, u32 io)
 	}
 	case TDX_INSERT: {
 		u32 c = IOTD_COUNT(io);
-		if (IO_LENGTH(io) != FD_ADF_SIZE || !IO_DATA(io)) { err = IOERR_BADLENGTH; break; }
+		u32 x = co && IO_DATA(io) ? co->rt_check((const u8 *)IO_DATA(io), IO_LENGTH(io)) : 0;
+		if (!IO_DATA(io) || (!x && IO_LENGTH(io) != FD_ADF_SIZE)) { err = IOERR_BADLENGTH; break; }
 		obtain();
-		err = insert_locked(t->num, (const u8 *)IO_DATA(io), (int)(IO_OFFSET(io) & 1), (int)(c & 15), (int)((c >> 8) & 0xFF),
+		err = insert_locked(t->num, (const u8 *)IO_DATA(io), IO_LENGTH(io), (int)(IO_OFFSET(io) & 1) | (int)x, (int)(c & 15), (int)((c >> 8) & 0xFF),
 		                    (const char *)IOTD_LABEL(io));
 		release();
 		break;
@@ -445,20 +451,21 @@ static void image_name(const u8 *img, int id, char *out)
 }
 
 /* a new disk for unit u: the old one out (written back to its file by fdf_writeback when it came
- * from one), an image buffer filled by fill(buf, arg), name from name(buf, arg, out); 0 = done */
+ * from one), an image buffer (wp bits 8-15: an extended image's, fdrive.ext) filled by fill(buf, arg), name from name(buf, arg, out); 0 = done */
 int fd_insert_from(int u, int (*fill)(u8 *buf, void *arg), void (*name)(const u8 *buf, void *arg, char *out),
                    void *arg, int wp, int src, int srcid)
 {
 	char nm[FD_NAME_LEN];
-	int kept;
+	int kept, ext = wp >> 8;
+	u32 x = 0;
 	u8 *b;
 	if (!tdb || !fd[u].present) return -1;
 	obtain();
 	eject_locked(u);
-	b = alloc_image(&kept);
-	if (!b || fill(b, arg)) { free_image(b, kept); release(); return -1; }
+	b = alloc_image(ext, &kept);
+	if (!b || fill(b, arg) || (ext && !(x = co ? co->rt_check(b, FD_EXT_LEN(b, ext)) : 0))) { free_image(b, ext, kept); release(); return -1; }
 	name(b, arg, nm);
-	fd_insert(u, b, wp, src, srcid, nm, kept);
+	fd_insert(u, b, wp | (int)(x & 1), src, srcid, nm, kept);
 	fd_notify(u);
 	release();
 	logf_("[fd] DF\001: \016 at $\010\n", u, nm, b);
@@ -542,12 +549,12 @@ COLD void td_init(void)
 		u32 fl = fd_handoff_flags(u);
 		char name[FD_NAME_LEN];
 		int i;
-		if (!(fl & 1) || !fd[u].present) { if (fl & 4) { fd_spare = fd_handoff_buf(u); fd_spare_kept = 1; } fd_handoff_write(u); continue; }
+		if (!(fl & 1) || !fd[u].present) { if (fl & 4) { fd_spare = fd_handoff_buf(u); fd_spare_kept = 1; fd_spare_ext = (u8)(fl >> 24); } fd_handoff_write(u); continue; }
 		for (i = 0; i < FD_NAME_LEN - 1 && fd_handoff_name(u)[i]; i++) name[i] = fd_handoff_name(u)[i];
 		name[i] = 0;
 		if (fl & 4) {
 			u32 pl[3] = { fd_handoff_place(u)[0], fd_handoff_place(u)[1], fd_handoff_place(u)[2] };
-			fd_insert(u, fd_handoff_buf(u), (fl >> 1) & 1, (int)((fl >> 8) & 15), (int)((fl >> 16) & 0xFF), name, 1);
+			fd_insert(u, fd_handoff_buf(u), (int)(((fl >> 1) & 1) | (fl >> 24) << 8), (int)((fl >> 8) & 15), (int)((fl >> 16) & 0xFF), name, 1);
 			fd_set_place(u, pl);
 			if (fl & 8) { fd[u].modified = 1; fd_handoff_write(u); }
 			logf_("[fd] DF\001: kept image \016\n", u, name);

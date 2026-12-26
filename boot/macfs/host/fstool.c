@@ -53,7 +53,7 @@ u32 sys_time(void) { return ownclock ? 1514764800 + written / 64 : (u32)(time(0)
 void sys_log(const char *s) { fprintf(stderr, "[fs] %s\n", s); }
 void sys_lognum(const char *s, u32 v) { fprintf(stderr, "[fs] %s %u\n", s, v); }
 /* the back ends that the handler loads from L: are linked in here */
-const struct fsops *be_get(int kind) { return kind == BE_HFSP ? &hfsp_ops : &iso_ops; }
+const struct fsops *be_get(struct vol *v, int kind) { (void)v; return kind == BE_HFSP ? &hfsp_ops : &iso_ops; }
 void be_put(int kind) { (void)kind; }
 
 static struct vol V;

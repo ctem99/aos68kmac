@@ -12,8 +12,8 @@
 #include <string.h>
 #include "hfsplus/libhfs.h"
 #include "macfs.h"
-#ifdef HFSP_WRITE
 #include "hfspw.h"
+#ifdef HFSP_WRITE
 #define WR(f) f
 #else
 #define WR(f) 0
@@ -59,14 +59,12 @@ static u32 amiga_time(struct vol *v, u32 mac, int gmt)
 
 static u32 clamp(uint64_t n) { return n > 0x7FFFFFFF ? 0x7FFFFFFF : (u32)n; }
 
-#ifdef HFSP_WRITE
 /* The Mac's lock as protection bits: the lock flag of a file, and the flags UF_IMMUTABLE and SF_IMMUTABLE of
  * files and folders (TN1150, "HFS Plus Permissions"). A file compressed by the Mac (UF_COMPRESSED) is not written. */
 static u32 lock_bits(const hfs_bsd_data_t *b, int locked)
 {
 	return (locked || ((b->owner_flags | b->admin_flags) & 0x02) ? P_WRITE | P_DELETE : 0) | (b->owner_flags & 0x20 ? P_WRITE : 0);
 }
-#endif
 
 static void to_ent(struct vol *v, hfs_catalog_keyed_record_t *r, const hfs_unistr255_t *name, struct ent *e)
 {
@@ -81,15 +79,11 @@ static void to_ent(struct vol *v, hfs_catalog_keyed_record_t *r, const hfs_unist
 		e->isdir = 1;
 		e->id = r->folder.cnid;
 		e->mtime = amiga_time(v, r->folder.date_content_mod, 1);
-#ifdef HFSP_WRITE
 		e->p1 = e->id;
 		e->prot = lock_bits(&r->folder.bsd, 0);
-#endif
 		return;
 	}
-#ifdef HFSP_WRITE
 	e->p1 = r->file.cnid;                   /* of a hard link the link's own: what is removed or renamed is the link */
-#endif
 	if (r->file.user_info.file_creator == HFS_HFSPLUS_CREATOR && r->file.user_info.file_type == HFS_HARD_LINK_FILE_TYPE) {
 		hfs_catalog_keyed_record_t inode;
 		if (!hfslib_get_hardlink(&p->vol, r->file.bsd.special.inode_num, &inode, &p->cb) && inode.type == HFS_REC_FILE) *r = inode;
@@ -100,8 +94,8 @@ static void to_ent(struct vol *v, hfs_catalog_keyed_record_t *r, const hfs_unist
 	e->mtime = amiga_time(v, r->file.date_content_mod, 1);
 	e->ftype = r->file.user_info.file_type;
 	e->fcreator = r->file.user_info.file_creator;
-#ifdef HFSP_WRITE
 	e->prot = lock_bits(&r->file.bsd, r->file.flags & CRF_LOCKED);
+#ifdef HFSP_WRITE
 	if (p->w) { hw_size(p->w, e->id, 0, &e->size); hw_size(p->w, e->id, 1, &e->rsize); }
 #endif
 }
@@ -389,16 +383,11 @@ static int p_relabel(struct vol *v, const char *name)
 static void open_for_writing(struct vol *v)
 {
 	struct pdata *p = v->fsdata;
-	const char *why;
-	char t[96];
-	int err;
+	if (v->why == RO_DEVICE) return;
 #ifndef HFSP_WRITE_ALWAYS
-	if (!(v->opts & O_WRITE)) return;
+	if (!(v->opts & O_WRITE)) { v->why = RO_OPTION; return; }
 #endif
-	if (!v->dev->writable) return;
-	if (!(err = hw_open(v, &p->vol, &p->w, &why))) { v->rw = 1; return; }
-	snprintf(t, sizeof t, "Not writable: %s (%s)", v->name, why ? why : err == E_NOMEM ? "no memory" : "read error");
-	sys_log(t);
+	v->rw = !hw_open(v, &p->vol, &p->w);
 }
 #endif
 
@@ -433,6 +422,7 @@ static int p_mount(struct vol *v, struct ent *root)
 	if (!v->name[0]) strcpy(v->name, "Untitled");
 	v->cdate = amiga_time(v, p->vol.vh.date_created, 0);
 	v->rw = 0;
+	if (!v->dev->writable) v->why = RO_DEVICE;
 	root->id = HFS_CNID_ROOT_FOLDER;
 #ifdef HFSP_WRITE
 	open_for_writing(v);

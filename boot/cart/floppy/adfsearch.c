@@ -244,8 +244,8 @@ int fdf_stopped(void) { return stop_; }
 const char *fdf_volume(const struct fdfile *f) { return f->kind == FD_SRC_HFS ? "Mac:" : P->ffs_dev; }
 
 /* ---------------- load ---------------- */
-/* the data blocks of file header key in order into img; OFS: 488 data bytes behind a header; 0 = all of an ADF file */
-static int ffs_load(u32 key, u8 *img)
+/* the data blocks of file header key in order into img; OFS: 488 data bytes behind a header; 0 = all of the file's len bytes */
+static int ffs_load(u32 key, u8 *img, u32 len)
 {
 	static u8 hb[512];
 	u32 b, pos = 0, k, n, j;
@@ -254,33 +254,33 @@ static int ffs_load(u32 key, u8 *img)
 		for (k = 0; k < n; k++) {
 			u32 blk = P->ffs_start + fdf_be(hb, 77 - k), m = 512;
 			if (!(P->ffs_dostype & 1)) {
-				if (bmc->fdf_rd(P->ffs_id, blk, blkbuf, 1) || (m = fdf_be(blkbuf, 3)) > 488 || pos + m > FD_ADF_SIZE) return -1;
+				if (bmc->fdf_rd(P->ffs_id, blk, blkbuf, 1) || (m = fdf_be(blkbuf, 3)) > 488 || pos + m > len) return -1;
 				for (j = 0; j < m; j++) img[pos + j] = blkbuf[24 + j];
-			} else if (pos + m > FD_ADF_SIZE || bmc->fdf_rd(P->ffs_id, blk, img + pos, 1)) return -1;
+			} else if (pos >= len || bmc->fdf_rd(P->ffs_id, blk, img + pos, 1)) return -1;
 			pos += m;
 		}
 	}
-	return pos != FD_ADF_SIZE;
+	return pos < len;
 }
 /* the extents of HFS file f that hold its image, into the list behind img (fd.h FD_BUF_SIZE: each takes the image at
  * least a block further, so they have their place there), its sum into hfs_sum; then the image along the list */
 static u32 hfs_sum;
-static int hfs_load(const struct fdfile *f, u8 *img)
+static int hfs_load(const struct fdfile *f, u8 *img, u32 len)
 {
-	u32 *e = (u32 *)(img + FD_ADF_SIZE);
+	u32 *e = FD_LIST(img, len);
 	u32 ext[6], left, a, s, n, k, ab = P->hfs_ab / 512;
 	for (k = 0; k < 6; k++) ext[k] = f->ext[k];
 	hc.rd = hc_rd; hc.ctx = 0; hc.start = P->hfs_start;
 	if (hcat_open(&hc)) return -1;
 	hfs_sum = 0;
-	for (a = 0, left = FD_ADF_SIZE / 512; left; a += n) {
+	for (a = 0, left = (len + 511) / 512; left; a += n) {
 		if (hcat_fork(&hc, f->fid, ext, a, &s, &n)) return -1;
 		*e = s << 16 | n;
 		hfs_sum += *e++;
 		left -= n * ab < left ? n * ab : left;
 	}
 	*e = 0;
-	for (e = (u32 *)(img + FD_ADF_SIZE), left = FD_ADF_SIZE / 512; left; e++)
+	for (e = FD_LIST(img, len), left = (len + 511) / 512; left; e++)
 		for (s = P->hfs_start + P->hfs_abst + (*e >> 16) * ab, n = (u16)*e * ab; n && left; n -= k, s += k, left -= k, img += k * 512) {
 			k = n < left ? n : left;
 			if (k > 128) k = 128;
@@ -312,10 +312,11 @@ static int ff_fill(u8 *b, void *arg)
 {
 	const struct fdfile *f = arg;
 	int e = -1;
-	if (f->size != FD_ADF_SIZE) return -1;
+	if (f->size > FD_EXT_MAX) return -1;
+	if (f->size != FD_ADF_SIZE) FD_EXT_LEN(b, FD_EXT_OF(f->size)) = f->size;
 	if (f->kind == FD_SRC_HFS) {
-		if (bmc->fdf_hfs_part()) e = hfs_load(f, b);
-	} else if (bmc->fdf_ffs_part()) e = ffs_load(f->key, b);
+		if (bmc->fdf_hfs_part()) e = hfs_load(f, b, f->size);
+	} else if (bmc->fdf_ffs_part()) e = ffs_load(f->key, b, f->size);
 	bmc->fdf_done();
 	return e;
 }
@@ -337,6 +338,7 @@ int fdf_load(int u, const struct fdfile *f, int wp)
 {
 	u32 loc[3];
 	int e;
+	if (f->size != FD_ADF_SIZE && f->size <= FD_EXT_MAX) wp |= (int)FD_EXT_OF(f->size) << 8;   /* an extended image, or no image: rt_check */
 	e = fd_insert_from(u, ff_fill, ff_name, (void *)f, wp, f->kind, 0);
 	loc[0] = f->kind == FD_SRC_HFS ? hfs_sum : f->key; loc[1] = loc[2] = 0;
 	if (!e) fd_set_place(u, loc);

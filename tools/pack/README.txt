@@ -1,23 +1,25 @@
-aos68kmac: AmigaOS on a 68040 Macintosh, the image tool
-=======================================================
+aos68kmac: image tool for AmigaOS on a 68040 Macintosh
+======================================================
 
-The tool makes bootable hard drives (image files for a BlueSCSI or qemu, or an attached drive) and installer CDs from files
-that you supply, copies disks block by block, and exports and changes the Kickstart in a file. None of the files you supply is
-part of this folder: no Kickstart, no Workbench, no Picasso96, no Mac ROM.
+Functions      bootable hard drives (image files for a BlueSCSI or qemu, or an attached drive), installer CDs, block copy of
+               disks, export and change of the Kickstart in a file
+Input          files supplied by the user
+Not contained  Kickstart, Workbench, Picasso96, Mac ROM
 
 
 Start of the window
 -------------------
 
-macOS     double-click aos68kmac.command
-Windows   double-click aos68kmac.bat
+macOS     double click on aos68kmac.command
+Windows   double click on aos68kmac.bat
 Linux     sh aos68kmac.command
 
-Needed: Python 3.7 or later with tkinter and Tk 8.6 or later (python.org; on Linux the package python3-tk). The python3 that
-comes with Apple's command line tools has Tk 8.5: it runs the command line below, not the window. A compiler, other Python
-packages and a network are not needed.
+Requirements   Python 3.7 or later with tkinter and Tk 8.6 or later (python.org; on Linux the package python3-tk)
+Not needed     compiler, other Python packages, network
 
-If macOS does not open a downloaded aos68kmac.command, start the window in Terminal:
+Python 3 of Apple's command line tools: Tk 8.5; command line only, not the window.
+
+Start in Terminal, for a downloaded aos68kmac.command that macOS does not open:
 
     sh aos68kmac.command
 
@@ -31,24 +33,26 @@ Command line
     build     an image with one volume
     drive     a hard drive with any number of partitions, in an image file or on an attached disk
     cd        an installer CD
-    copy      a copy of a disk; copy --list shows the disks that may be written to
+    copy      a copy of a disk; copy --list: the disks that may be written to
     qemu      the qemu command of an image or an installer CD
     list, export, edit    the Kickstart in a file
 
-Hard drives are read and written on macOS only; image files on every system.
+Attached hard drives: macOS only. Image files: every host.
 
 
-What it writes
+Files written
+-------------
+
+Destination       the files named by the user
+Settings          the drawer aos68kmac-settings beside aosmac.py, made when the window first saves its settings
+Temporary files   removed at the end
+Removal           deletion of this drawer
+
+
+The drawer lib
 --------------
 
-The files that you name as the destination, and the window's settings: the folder aos68kmac-settings beside aosmac.py, made when
-the window saves them first. Temporary files are removed at the end. To remove the tool, delete this folder.
-
-
-The folder lib
---------------
-
-What aosmac.py needs, nothing in it is started on its own:
+Needed by aosmac.py; no file in it is started separately.
 
     lib/aos68kmac, lib/boot    the modules of the tool and the compiled parts for the Mac
     lib/boot/rom/aros          the AROS ROM, used without a Kickstart, with its licence (LICENSE, NOTICE.md, ACKNOWLEDGEMENTS)

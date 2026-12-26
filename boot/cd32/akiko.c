@@ -868,8 +868,8 @@ static void arm(u32 frame, int w)
 	*c->void_old = MM_NEVER;
 	__asm__ volatile("nop\n\tpflusha" ::: "memory");
 	if (*c->tracing) return;
-	*c->trace_ipl = F16(0) & 0x0700;
-	F16(0) |= 0x8700;
+	*c->trace_ipl = F16(0) & 0xC700;         /* a program's own T1 and T0 too */
+	F16(0) = (F16(0) & 0x3FFF) | 0x8700;
 	*c->tracing = 1;
 }
 /* the write-backs of a write that faulted here (M68040 UM 8.4.6; chip.c complete_wbs), the oldest first: Akiko's

@@ -1,8 +1,8 @@
-/* SAGA's chunky plane (chip set SAGA: AGA and these registers; docs/cartridge.md "Chip set SAGA"): a picture of 8, 15,
+/* the chunky plane (chip set Chunky: AGA and these registers; docs/cartridge.md "Chip set Chunky"): a picture of 8, 15,
  * 16, 24 or 32 bits a pixel from any RAM in front of the Amiga's. A module of the boot disk (cart/bootmenu/bm_calls.h
- * BMOD_SAGA), loaded only for the chip set SAGA; the cartridge calls it through struct sg_ops (saga.h).
+ * BMOD_CHUNKY), loaded only for the chip set Chunky; the cartridge calls it through struct sg_ops (chunky.h).
  *
- * The registers are those of Apollo's SAGA documentation (sagadoc: bplhmod.htm, bplhpth.htm, gfxmode.htm,
+ * The registers are those of Apollo's published documentation (sagadoc: bplhmod.htm, bplhpth.htm, gfxmode.htm,
  * chunkycol.htm; the board number: ApolloKnowledgeBase core/saga-registers/system.md):
  *   $DFF1E6 BPLHMOD  bytes added after each row, signed
  *   $DFF1EC BPLHPT   the picture's address, 32 bits
@@ -23,7 +23,7 @@ typedef unsigned int u32;
 typedef int s32;
 typedef short s16;
 #include "../vsprite.h"
-#include "saga.h"
+#include "chunky.h"
 struct sv_ent { u8 id, flags; u16 bytes; const void *at; };      /* cart/vecs.h */
 
 static const struct bm_calls *c;
@@ -36,8 +36,8 @@ static const struct bm_calls *c;
 #endif
 #define CELL(o) (*(volatile u16 *)(0x00DFE000u + (o)))
 #define RTGINFO ((volatile u32 *)0x00F7F100)      /* cart/vecs.c */
-#define BOARD   0x0501                            /* V4 Standalone; the multiplier says nothing about this CPU */
-#define MBU_SAGA 6                                /* cart/vecs.h */
+#define BOARD   0x0501                            /* a compatibility value, read by programs; the multiplier says nothing about this CPU */
+#define MBU_CHUNKY 6                                /* cart/vecs.h */
 
 enum { F_CLUT8 = 1, F_565, F_1555, F_888, F_8888 };
 static const u8 bpp[6] = { 0, 1, 2, 2, 3, 4 };
@@ -196,7 +196,7 @@ static u32 leave(void)
 	u32 i;
 	if (!shown) return 0;
 	shown = 0;
-	SAY("[saga] chunky plane off\n");
+	SAY("[chunky] chunky plane off\n");
 	if (RTGINFO[6] && was.depth == 8 && q) {
 		for (i = 0; i < 256; i++, q += 3) cur[i] = (u32)q[0] << 16 | (u32)q[1] << 8 | q[2];
 		c->clut_set(cur);
@@ -223,7 +223,7 @@ static u32 sg_render(u32 h)
 	if (!ram) { was = now; return leave(); }
 #ifndef RELEASE
 	if (!shown || now.mode != was.mode) {
-		SAY("[saga] chunky plane "); DEC(g.w); SAY("x"); DEC(g.h); SAY(" format "); DEC(now.mode & 255);
+		SAY("[chunky] chunky plane "); DEC(g.w); SAY("x"); DEC(g.h); SAY(" format "); DEC(now.mode & 255);
 		SAY(" on "); DEC(g.wo); SAY("x"); DEC(g.ho); SAY(" at "); DEC(g.x0); SAY(","); DEC(g.y0); SAY("\n");
 	}
 #endif
@@ -233,7 +233,7 @@ static u32 sg_render(u32 h)
 
 	/* the pages first, then the rows: a write in between marks its page again */
 	take = ((g.hi - 1) >> 12) - (g.lo >> 12) < BM_PAGES;
-	if (take) n = c->mb_take(MBU_SAGA, g.lo, g.hi, bm); else n = 1;
+	if (take) n = c->mb_take(MBU_CHUNKY, g.lo, g.hi, bm); else n = 1;
 	if (!all && !n) return 1 | border << 8;
 	copy = g.xm == 1 && g.step == 1 && (now.depth == 32 ? (now.mode & 255) == F_8888 : now.depth == 16 ? (now.mode & 255) == F_1555
 	       : own && (now.mode & 255) == F_CLUT8);
