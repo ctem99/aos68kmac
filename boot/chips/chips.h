@@ -9,10 +9,18 @@
 #define CHIPS_H
 
 /* a move of the copper (cart/vecs.c copper_run), in the order the beam meets them */
-struct cev { u16 line, reg, val; };     /* reg: bits 8-1 the register, bits 15-9 where on its line (EV_AT), 0: at its start; bit 0: the first behind a WAIT with BFD 0 */
+struct cev { u16 line, reg, val; };     /* reg: bits 8-1 the register, bits 15-9 where on its line (EV_AT), 0: at its start */
 #define EV_REG(e) ((e).reg & 0x1FEu)
-#define EV_AT(e) ((e).reg >> 9)
+/* a WAIT with BFD 0 among the moves, where its comparison is met: a move to NO-OP ([HRM] B, $1FE), with a value to know it by */
+#define BFD_R 0x1FE
+#define BFD_V 0xBFD0
+/* reg bit 0: a late move, made so near its line's end that it counts from the start of the next one, where it stands (copper_run);
+ * EV_PL is its place on the line before */
+#define EV_LATE(e) ((e).reg & 1u)
+#define EV_PL(e) ((u32)(e).reg >> 9)
+#define EV_AT(e) (EV_LATE(e) ? 0 : EV_PL(e))
 #define EV_KEY(e) (((u32)(e).line << 20) ^ ((u32)(e).reg << 16))      /* line, place and register, for the signatures */
+#define EV_BIG 17920                            /* moves of a frame at most (cart/vecs.c rnd_alloc) */
 struct evl { u32 n; struct cev e[1]; };         /* a list of them (ch_ops cw_merge) */
 
 /* a copper list kept (cart/vecs.c "Copper list reuse") */
@@ -26,7 +34,7 @@ struct cslot {
 	u32 nr, lo[CL_RN], hi[CL_RN];               /* the bytes read: nr runs [lo, hi); CL_RN + 1: too many */
 	u32 sig, esig, ssg;                         /* vecs_render's signatures of the moves (sok bit 0), scr_sig's part (bit 1) */
 	u32 top;                                    /* its first moves, made already as the frame began to run it (copper_run) */
-	u8 ok, sok, big, bw;                        /* ok: the moves are those of the list in memory; big: more than half the room; bw: one is behind a WAIT with BFD 0 */
+	u8 ok, sok, big, bw;                        /* ok: the moves are those of the list in memory; big: more than half the room; bw: a WAIT with BFD 0 among them */
 };
 
 /* the frame CLUT (cart/vecs.c, the comment above xm) */
@@ -56,6 +64,14 @@ struct rtab {
 struct fdhw; struct fdrive;                     /* cart/floppy/fd.h */
 struct cop_ln;                                  /* cart/vecs.c line_cop */
 struct cop_j { unsigned short line; unsigned char n, pad; };    /* a strobe of the copper in the picture: expected there in the next n frames */
+/* a colour changed within the line being drawn (vecs_render's list; chips.c "colours within a line"): the colour before and after, the move's
+ * place (EV_PL), the colour's index. A move takes 4 of a line's 227 colour clocks at least */
+#define LCOL_N 64
+struct lcol { u32 rgb, nw, at, n; };
+/* lc_set's kind: bits 0-1 as pal_ehb (EHB, HAM6, HAM8), and */
+#define LC_HB 4                                 /* HAM in bytes (8-bit video with RGB332 colours) */
+#define LC_ES 8                                 /* ECS super-hires, */
+#define LC_DEC 16                               /* shown 2:1 */
 /* the lines without bitplanes that are drawn for their sprites: from line y on n of them; on: 0, the scanned frame has none, whatever
  * its sprites do; dat: 9 when its moves write BPL1DAT, which makes BPLxDAT part of the frame's signature, else 0 */
 struct sp_lines { int y, n; unsigned char on, dat; };
@@ -96,6 +112,8 @@ struct ch_cart {
 	int *idl_left;                                  /* so many idle frames from now one goes through its lines all the same; 0: none */
 
 	/* colours within a line */
+	unsigned int **rgbl;                            /* a line of long pixels, and free for the border when the frame is drawn */
+	unsigned char **spc;                            /* the colour indexes of the line's sprite pixels (rtab's spx: their places) */
 
 	/* CPU writes at their line */
 	void (*beam_live)(void);
@@ -143,7 +161,7 @@ struct ch_ops {
 
 	/* the border: COLOR00 and BRDRBLNK line by line */
 	unsigned int (*row)[2];                         /* each Mac row's border: the pixel left and right of the picture, BD_NONE: not known */
-	int (*bd_runs)(const struct cev *ev, unsigned int nev, const unsigned short *r, int direct);   /* the scanned frame's colours; 1: rows to fill */
+	int (*bd_runs)(const struct cev *ev, unsigned int nev, const unsigned short *r, int direct, unsigned int dm);  /* the scanned frame's colours; 1: rows to fill */
 	void (*bd_rows)(unsigned int y0, unsigned int y1, unsigned int v);      /* rows [y0, y1) were filled with v whole (BD_NONE: with anything) */
 	void (*bd_fill)(const int *map, int full);      /* the frame is drawn: its border, where it differs; its place (dw_line) */
 
@@ -151,6 +169,13 @@ struct ch_ops {
 	const int *(*dw_line)(int at, int wd, int xs, int s);   /* a line's place on the Mac screen: {ox, cx, wd} (chips.c) */
 
 	/* colours within a line */
+	struct lcol *lcol;                              /* the moves of colours on a line, LCOL_N (vecs_render) */
+	int (*lc_set)(int n, unsigned int y, unsigned int e, unsigned int dm, int w, int hs, int res, int kind);
+	                                                /* how many moves show within the line's w pixels, the first at Denise's hs, in pixels of res; */
+	int (*lc_draw)(unsigned char *raw, int skip, int nsp);          /* then: colours for its indexes; 0: in place, a byte each, 1: longs in rgbl */
+	unsigned int (*lc_top)(const struct cev *ev, unsigned int k, const unsigned short *r, unsigned int hs, unsigned short *c);
+	                                                /* the frame's first line with colours changes some within it (its moves end before ev[k]): refpal
+	                                                 * and c, BPLCON2 and 3, as the line begins; its first move + 1, else 0 */
 
 	/* CPU writes at their line */
 	void (*cw_irq)(int b);                          /* the handler of INTREQ bit b is entered now */

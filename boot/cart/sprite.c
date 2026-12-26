@@ -679,9 +679,9 @@ __attribute__((noinline, optimize("Os"))) void cx_work(const struct cx *q)
 }
 /* a line kept for CLXDAT: the sprites m, w to pw as spr_pixels; clx: CLXCON, CLXCON2; fl: CX_ES ECS super-hires, CX_DPF dual
  * playfield, CX_B0 bit 0 looked for; px, am: the line's pixels, XORed with am: worked out now; else 0 and the planes: their
- * pointers + d[plane & 1], how many, and a to lim as struct cx. The record, if it is of planes alone, else 0 */
+ * pointers, how many, and a to lim as struct cx. The record, if it is of planes alone, else 0 */
 __attribute__((optimize("Os"))) struct cx *spr_later(int m, int w, int g0, int g1, int x0, int res, int pw, u32 clx, int fl, const u8 *px, u8 am,
-                                               const u32 *pt, const s32 *d, int planes, int a, int b, int o1, int o2, int lim, int y)
+                                               const u32 *pt, int planes, int a, int b, int o1, int o2, int lim, int y)
 {
 	struct cx *q;
 	u32 *z;
@@ -697,7 +697,7 @@ __attribute__((optimize("Os"))) struct cx *spr_later(int m, int w, int g0, int g
 	if (!px) {
 		for (k = 0; k < 8; k++) {
 			if (!((en >> k) & 1)) continue;
-			if (k < planes) *z++ = (pt[k] + (u32)d[k & 1]) & chip_mask;
+			if (k < planes) *z++ = pt[k] & chip_mask;
 			else { en &= (u8)~(1 << k); if ((mv >> k) & 1) fl |= k & 1 ? CX_EV0 : CX_OD0; }
 		}
 	}
