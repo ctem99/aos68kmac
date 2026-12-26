@@ -1429,7 +1429,7 @@ int vecs_service(int ipl, u32 pc, u32 fv)
 	if (!nest) {
 		if (ipl < 2) wait_did = 0;
 		ev_took = r >= 0;
-		if (wait_on || irq_due() & (r < 0 ? 0x3FFF : ~(1u << r))) wait_for(ipl, r);
+		if (wait_on || (intena & 0x4000 && irq_due() & (r < 0 ? 0x3FFF : ~(1u << r)))) wait_for(ipl, r);
 	}
 	if (nest) rnd_part[RP_NEST] += clk_since(t0);    /* a tick nested in a render (diag.h RP_NEST) */
 	else if (t0) { paula_held += clk_since(t0); paula_t0 = 0; }      /* time the program that feeds Paula by hand did not have */
@@ -1668,7 +1668,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 static __attribute__((noinline, optimize("Os"))) int due_at(int ipl, u16 p)
 {
 	int k, b = -1;
-	if (in_tick || in_render) return -1;
+	if (in_tick || in_render || !(p | wait_on)) return -1;
 	if (p && intena & 0x4000)
 		for (k = 0; k < 14; k++) {
 			int i = disp_order[k];

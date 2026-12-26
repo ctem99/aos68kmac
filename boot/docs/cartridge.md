@@ -718,9 +718,9 @@ table", at address 0 as on a 68000.
   IPL falls below 2, and macirq_hook dispatches what is due and sets the switch again when more is left. The program's stack, frame and
   SR stay as they are, and nothing is written while nothing waits. The same serves a program that lowers its IPL from 7 with a request open.
   Measured with a program of its own handlers (qemu, -icount, 200 frames; colour clocks from the RTE of a level 3 handler of
-  12 lines to the entry of the next): level 2 253 on average, 856 at the most before, now 78 and 114; level 1 behind that 750 and 1,327,
-  now 76 and 181 (one of 200 frames above 77: a tick was due too). A request made at IPL 7: 665 on average after the IPL's fall before,
-  now 114, 141 of 200 within 77. Over 10,000 and more of each level, all six at once: none lost, none doubled.
+  12 lines to the entry of the next): level 2 253 on average, 856 at the most before, now 79 and 114; level 1 behind that 750 and 1,327,
+  now 76 and 181 (one frame of 600 above 77: a tick was due too). A request made at IPL 7: 665 on average after the IPL's fall before,
+  now 117, 143 of 199 within 77. A regular tick costs 0.46 us more for it (24.99 to 25.45). Over 10,000 and more of each level, all six at once: none lost, none doubled.
   The interrupted code gets on: at one place each bit is taken so once until a tick finds code below IPL 2 (wait_did),
   unless a write raised it. Limits: behind a level 1 handler, and over code that itself runs at IPL 2 or more (a level 3 handler in
   which a level 6 handler raises level 4), the tick dispatches as before. On a Mac whose VIA2 timer flag does not come the
