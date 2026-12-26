@@ -351,8 +351,8 @@ table", at address 0 as on a 68000.
   - COP1LC is taken at line 0 ([HRM] hard_2 "About Copper restart": "At the start of each vertical blanking interval, COP1LC is
     automatically used to start the program counter") and at no other time. Written later, by the CPU or by the list, it is the next
     frame's. Before, a write of the CPU's counted at once: the old list's moves to come were lost and the picture came a frame
-    early. graphics.library loses nothing: it writes COP1LC once, at its start (graphics/c/cpwrup.c), and changes COP2LC, which its first list jumps
-    through behind a WAIT for line 14 or so.
+    early. graphics.library loses nothing: it writes COP1LC once, at its start, and its first list jumps through COP2LC behind a WAIT that
+    "will allow the vertical blank routine time to set up cop2ptr" (graphics/c/cpwrup.c, copinit_end).
   - COP2LC keeps what the list wrote, as COP1LC does; a list read again in the same frame begins with the value before it (cop_2).
     Not past the frame in a laced view of the system's: its long field's list ends with a MOVE of the short field's list to COP2LC, LOF is
     held long there, and a vertical blank server that a long redraw made late would leave the short field's in every other frame (HWProbe SPEED, hires
