@@ -3668,7 +3668,19 @@ static __attribute__((noinline, optimize("Os"))) u32 dma_start(void)
 }
 struct cop_ln { u32 ns, lim, plm; int a, ds, nb, blk, f; };
 static struct cop_ln cop_l[2];
-static int cop_vs, cop_ve;
+/* the display window that DIWSTRT ds and DIWSTOP with DIWHIGH in bits 31-16 (DIW_E) give: lines, and lores pixels of Denise's counter;
+ * he: a stop that the line does not meet after the start is its end */
+struct diw { int vs, ve, hs, he; };
+#define DIW_E(dh, de) ((u32)(dh) << 16 | (de))
+static __attribute__((noinline, optimize("Os"))) void diw_at(struct diw *d, u16 ds, u32 e)
+{
+	int vs = ds >> 8, ve = (int)(e >> 8 & 0xFF), hs = ds & 0xFF, he = (int)(e & 0xFF);
+	if (e >> 16 & DIWH_ON) { const u32 h = e >> 16; vs |= (h & 7) << 8; ve |= h & 0x700; hs |= h << 3 & 0x100; he |= h >> 5 & 0x100; }
+	else { he |= 0x100; if (!(e & 0x8000)) ve |= 0x100; }
+	if (he <= hs || he > 455) he = 456;
+	d->vs = vs; d->ve = ve; d->hs = hs; d->he = he;
+}
+static struct diw cop_w;
 static u32 cop_key;                             /* the registers cop_l is made from (line_cop); 0: copper_run's */
 static __attribute__((noinline, optimize("Os"))) int cop_at(const struct cop_ln *l, int s)
 {
@@ -3686,24 +3698,19 @@ static __attribute__((noinline, optimize("Os"))) u32 cop_ix(const struct cop_ln 
 	if (n < l->nb) return (u32)(l->a + n * l->f + ((q - n * l->blk) * l->f + l->blk - 1) / l->blk);
 	return (u32)(l->a + l->nb * l->f + ((q - l->nb * l->blk + 1) >> 1));
 }
-/* we: DIWSTOP, in bits 31-16 DIWHIGH while it counts, else 0 */
-#define DIW_E(dh, de) ((dh) & DIWH_ON ? (u32)(dh) << 16 | (de) : (de))
 static __attribute__((noinline, optimize("Os"))) void cop_lines(u16 c0, u16 fm, u16 ds, u16 de, u16 ws, u32 we, u16 dm)
 {
 	int res = (chip_ecs && (c0 & 0x0040)) ? 2 : (c0 & 0x8000) ? 1 : 0, bw = chip_aga ? bwsh[fm & 3] : 0;
-	int fs = (16 << bw) >> (res + 1), np = PL_DMA(c0, nplanes(c0, fm)) - (fs < 8 ? fs : 8) / 2, d[2], i, nc = beam_hcc >> 1, nb = ddf_n(d, ds, de, c0, res, bw) >> bw, hs = ws & 0xFF, he = we & 0xFF;
+	int fs = (16 << bw) >> (res + 1), np = PL_DMA(c0, nplanes(c0, fm)) - (fs < 8 ? fs : 8) / 2, d[2], i, nc = beam_hcc >> 1, nb = ddf_n(d, ds, de, c0, res, bw) >> bw;
 	cop_key = 0;
-	cop_vs = ws >> 8; cop_ve = (we & 0xFFFF) >> 8;
-	if (we >> 16) { cop_vs |= (we >> 16 & 7) << 8; cop_ve |= we >> 16 & 0x700; hs |= we >> 13 & 0x100; he |= we >> 21 & 0x100; }
-	else { he |= 0x100; if (!(we & 0x8000)) cop_ve |= 0x100; }
-	if (he <= hs || he > 455) he = 456;
+	diw_at(&cop_w, ws, we);
 	for (i = 0; i < 2; i++) {
 		struct cop_ln *l = &cop_l[i];
 		l->ds = d[0]; l->a = (d[0] + 1) >> 1; l->blk = fs; l->nb = 0; l->f = fs >> 1;
 		if (i && (dm & 0x0300) == 0x0300 && nb && np > 0) { l->nb = nb; l->f -= np; }
 		l->ns = (u32)(nc - l->nb * ((fs >> 1) - l->f));
 		if ((int)l->ns < 4) l->ns = 4;
-		l->lim = l->plm = cop_ix(l, (he >> 1) - 8);
+		l->lim = l->plm = cop_ix(l, (cop_w.he >> 1) - 8);
 		if (d[1] > d[0]) l->plm = cop_ix(l, d[1]);
 	}
 }
@@ -3897,7 +3904,7 @@ static u32 copper_run(void)
 	cl_rs = pc;
 	ev = ev_buf;
 	/* sl: copper cycles of the line gone; L: the line's figures (cop_lines) */
-#define COP_L() (L = &cop_l[line >= cop_vs && line < cop_ve])
+#define COP_L() (L = &cop_l[line >= cop_w.vs && line < cop_w.ve])
 	cop_lines(c0, fm, ds, de, ws, we, dm);
 	COP_L();
 	/* the same list as before keeps the frame's progress (its earlier moves were applied already) */
@@ -5249,7 +5256,7 @@ static __attribute__((noinline, optimize("Os"))) const struct cop_ln *line_cop(c
 {
 	u32 k = sig_add(sig_add(sig_add(sig_add(1, (u32)r[0x100 >> 1] << 16 | r[0x1FC >> 1]), (u32)r[0x92 >> 1] << 16 | r[0x94 >> 1]), (u32)r[0x8E >> 1] << 16 | r[0x90 >> 1]), (u32)r[0x1E4 >> 1] << 16 | dm);
 	if (k != cop_key) { cop_lines(r[0x100 >> 1], r[0x1FC >> 1], r[0x92 >> 1], r[0x94 >> 1], r[0x8E >> 1], DIW_E(r[0x1E4 >> 1], r[0x90 >> 1]), dm); cop_key = k; }
-	return &cop_l[(int)y >= cop_vs && (int)y < cop_ve];
+	return &cop_l[(int)y >= cop_w.vs && (int)y < cop_w.ve];
 }
 /* Colours: vecs_render notes the colour that each move within a line replaces (lcol), and the chips' module gives such a line its
  * colours from one move to the next (chips/chips.c "colours within a line"). Without the module a line has its last ones. */
@@ -5331,13 +5338,14 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	struct lrec *lw;
 	u16 *cxr;
 	struct cx *bq;
-	int flip, nd, palok, vfirst = VF_NONE, ys = 1, oy = 0, hfirst = 0, full, direct, dhv, vb, mb, mq = 0, sc, pass, kd, recd = 0, scx, b0, look, vw;
+	int flip, nd, palok, vfirst = VF_NONE, ys = 1, oy = 0, hfirst = 0, full, direct, vb, mb, mq = 0, sc, pass, kd, recd = 0, scx, b0, look, vw;
 	u32 cs = MREC->chip;
 	int lace_frame = 0, shf = 0, firstp, lastp, hl = 1, bd;
 	/* the line layout (worked out again after a copper write; lay 0), kept from line to line: lay 1
 	 * bitplanes, lay 2 none */
-	u16 bplcon0 = 0, diwstrt, diwstop, ddfstrt = 0, c1, dh = 0;
-	int lay, planes = 0, res = 0, mult, bw, words = 0, w = 0, wd = 0, cx = 0, vstart = 0, vstop = 0, hstart = 0, hstop, xs = 1, ox = 0;
+	u16 bplcon0 = 0, ddfstrt = 0, c1;
+	struct diw win;
+	int lay, planes = 0, res = 0, mult, bw, words = 0, w = 0, wd = 0, cx = 0, xs = 1, ox = 0;
 	int skip = 0, skip2 = 0, cut = 0, ham = 0, ehb = 0, dec = 0, hg0 = 0, hg1 = 0, bsc = 0, dbl = 0, wo = 0, over = 0, nf = 0, lf = 0, po = 0;
 	int bs = 0, bs0 = 0, bs1 = 0, pad = 0;             /* sprites in the border (BRDSPRT) */
 	const struct dw_run *dwq = 0;               /* the window of the line (chips/chips.c dw_scan) */
@@ -5455,14 +5463,16 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		u16 c0 = r[0x100 >> 1], c2 = r[0x104 >> 1], c3 = r[0x106 >> 1], c4 = r[0x10C >> 1], ds = r[0x8E >> 1], de = r[0x90 >> 1], d2 = r[0x1E4 >> 1];
 		int yy, chg = -1, ehb0 = 0, ehbm = 0, colev = 0, shr0 = 0, vw = 0;
 		u32 k = 0, bp = dma0, wk = ~0u, wn = 0;       /* the first and the last move of the window */
+		struct diw dv;
 		for (i = 0; i < 32; i++) xum[i] = 0;
 		xm_key = ~0u;
 		last_esig = esig; scan_ssig = ssig;
 		s_firstp = s_lastp = s_c0 = s_c1 = -1; s_early = s_fc0 = 0; s_ham = 0; s_sfm = r[0x1FC >> 1]; s_bg24 = aga_pal[0];
 		dsig = 2166136261u;
 		for (i = 0; i < 256; i++) T->fpal[i] = T->pal0[i] = aga_pal[i];
+		diw_at(&dv, ds, DIW_E(d2, de));
 		for (yy = 0; yy < (int)rnd_nl; yy++) {
-			int vs, ve, np;
+			int vs, np;
 			if (yy == 0x20) { s_bb = chip_ecs && (c0 & 1) && (c3 & 0x20); s_bg24 = s_bb ? 0 : T->fpal[0]; }
 			while (k < nev && ev[k].line <= (u16)yy) {
 				u16 reg = (u16)EV_REG(ev[k]), v = ev[k].val;
@@ -5478,13 +5488,12 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					wn = k + 1;
 					if (reg == 0x8E) ds = v; else if (reg == 0x90) de = v;
 					d2 = reg == 0x1E4 ? DIWH(v) : 0;
+					diw_at(&dv, ds, DIW_E(d2, de));
 				}
 				else if (reg == 0x1FC) s_sfm = v;
 				else if (reg == 0x096) bp = dma_set(bp, v);
 				k++;
 			}
-			vs = (ds >> 8) | (d2 & DIWH_ON ? (d2 & 7) << 8 : 0);
-			ve = (de >> 8) | (d2 & DIWH_ON ? d2 & 0x700 : (de & 0x8000) ? 0 : 0x100);
 			np = nplanes(c0, s_sfm);
 			/* The vertical window is a flip-flop, not a range: set on the line that equals the start, cleared on the
 			 * one that equals the stop (the stop first when both are equal) and at the frame's start (Minimig 375e344
@@ -5493,7 +5502,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			 * frame's end: vAmigaTS Denise/DIW/DIWH/diwsub writes DIWHIGH $2000 from line $30 under DIWSTOP $2C80, the
 			 * stop becomes $02C, and its A1200 photograph shows its bands. The draw pass below
 			 * keeps the same flip-flop. */
-			if (yy == ve) vw = 0; else if (yy == vs) vw = 1;
+			if (yy == dv.ve) vw = 0; else if (yy == dv.vs) vw = 1;
 			vs = vw && np && yy >= vb && (bp & 0x0300) == 0x0300;
 			if (vs) {
 				int eh = is_ehb(c0, c2, np);
@@ -5665,9 +5674,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			npl = 0;
 		relay:
 			/* the line's layout from the registers: it holds until the copper's next write */
-			diwstrt = r[0x8E >> 1]; diwstop = r[0x90 >> 1]; dh = r[0x1E4 >> 1]; dhv = dh & DIWH_ON;
-			vstart = (diwstrt >> 8) | (dhv ? (dh & 7) << 8 : 0);
-			vstop = (diwstop >> 8) | (dhv ? dh & 0x700 : (diwstop & 0x8000) ? 0 : 0x100);
+			diw_at(&win, r[0x8E >> 1], DIW_E(r[0x1E4 >> 1], r[0x90 >> 1]));
 			bplcon0 = r[0x100 >> 1];
 			/* DMACON BPLEN off: no fetch, the plane pointers stand (Guardian: its list switches it off for two lines) */
 			planes = !npl && (dmac & 0x0300) == 0x0300 ? nplanes(bplcon0, r[0x1FC >> 1]) : 0;
@@ -5696,8 +5703,6 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				 * window from $81 with DDFSTRT $38 and scroll 15. po: blank pixels put before the fetch in raw, whole longs
 				 * of the planes. wo: the width that the scale goes by. */
 				int m = 2 - res + bw, lead = m >= 2 ? 16 : m == 1 ? 8 : 4, dl, dl2, b0;
-				hstart = (diwstrt & 0xFF) | (dhv ? ((dh >> 5) & 1) << 8 : 0);
-				hstop = (diwstop & 0xFF) | (dhv ? ((dh >> 13) & 1) << 8 : 0x100);
 				c1 = r[0x102 >> 1];
 				dl = (c1 & 15) << 2; dl2 = ((c1 >> 4) & 15) << 2;
 				if (chip_aga) {                                   /* 16/32/64 lores px */
@@ -5715,7 +5720,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				 * line's end and from the next one's start on to the stop. That first part left out when it ends before the fetch; else
 				 * the closed part is shown as colour 0 without sprites. */
 				{
-					int hs = hstart, he = hstop <= hstart || hstop > 455 ? 456 : hstop, sb, fit;
+					int hs = win.hs, he = win.he, sb, fit;
 					hg0 = hg1 = over = 0;
 					if (dwq) {
 						hs = dwq->hs; he = dwq->he; hg0 = dwq->g0; hg1 = dwq->g1;
@@ -5763,7 +5768,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						if (w > MAXW - skip) { over -= w - (MAXW - skip); w = MAXW - skip; }
 					}
 					hg0 -= cut; hg1 -= cut;                                   /* from the first shown pixel (L[0]) */
-					hstart = hs;                                              /* the sprites' x0 below */
+					win.hs = hs;                                              /* the sprites' x0 below */
 					/* a move before these places (cop_at: up to the fetch copper cycle s is colour clock 2 s) shows from the line's first pixel on */
 					lcm = (u32)hs >> 1 < ddfstrt ? (u32)hs >> 1 : ddfstrt;
 					lcm = ((lcm >> 1) + 1) << 9;
@@ -5785,7 +5790,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		}
 		/* DMACON DMAEN + SPREN: the sprites with DMA. A line's bitplane fetch takes the cycles of those whose slots it reaches
 		 * (sprite n's at $15 + 4n and two behind; WinUAE custom.cpp bprun). Worms: from DDFSTRT $28 sprites 5-7 have none. */
-		if ((int)y == vstop) vw = 0; else if ((int)y == vstart) vw = 1;
+		if ((int)y == win.ve) vw = 0; else if ((int)y == win.vs) vw = 1;
 		if (lay == 2 || (bsc == 2 && lf)) lf = 0; else lf = vw;      /* the line is fetched */
 		sm = !pass ? 0 : spr_dmaq(y, (dmac & 0x0220) != 0x0220 ? 0 : lf && ddfstrt < 0x34 ? (ddfstrt - 0x14) >> 2 : 8);
 		if (nsl) { sm = line_spr(line_cop(r, dmac, y), &ev[nsl - 1], &ev[e]); nsl = 0; }
@@ -5808,7 +5813,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			if (!npl) lay = 3;
 			if (co) {
 				const int o = dec ? over >> 1 : over << dbl, n = wd - o;
-				const int *g = co->dw_line(hstart * 4 + cut * (4 >> res), wd, xs, dec ? 1 : 2 - res, o);
+				const int *g = co->dw_line(win.hs * 4 + cut * (4 >> res), wd, xs, dec ? 1 : 2 - res, o);
 				ox = g[0]; cx = g[1]; wd = g[2];
 				if (over > 0 && !cxr && cx + wd <= n) w -= over;      /* what lies behind the fetch is not on the screen */
 			} else {
@@ -5832,7 +5837,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			 * the width, less a quarter, is C / L >= 7 / 5 of a quarter pixel (m4: Mac pixels on four of them). Interlaced: 2 x the
 			 * field lines; 1:1 and centred when they fit (NTSC 400 in 480), else scaled. */
 			int f = !npl ? (int)y : firstp < 0 ? 0x2C : firstp;       /* the picture's first line, whichever comes first */
-			vfirst = f; hfirst = vstop - vstart;
+			vfirst = f; hfirst = win.ve - win.vs;
 			/* the Amiga's beam: the span of the lines that show bitplanes, not the window's (Gloom: a 5-line bar whose
 			 * DIWHIGH ends it at line $23, then its view from line $2A; Monkey Island: a window on lines $05-$13F, its
 			 * planes on from $2C by BPLCON0) */
@@ -5870,7 +5875,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				if (lay != lastlay) {
 					lastlay = lay;
 					logf_("[vecs] aga line \003 bplcon0 \004 fmode \004 ddf \004/\004 words \002 mod \004 skip \003 w \003 diw \004/\004 diwh \004 con1 \004 con3 \004 con4 \004",
-					      y, bplcon0, r[0x1FC >> 1], ddfstrt, r[0x94 >> 1], words, (u16)mod1, skip, w, diwstrt, diwstop, dhv ? dh : 0xffff, c1, r[0x106 >> 1], r[0x10C >> 1]);
+					      y, bplcon0, r[0x1FC >> 1], ddfstrt, r[0x94 >> 1], words, (u16)mod1, skip, w, r[0x8E >> 1], r[0x90 >> 1], r[0x1E4 >> 1] & DIWH_ON ? r[0x1E4 >> 1] : 0xffff, c1, r[0x106 >> 1], r[0x10C >> 1]);
 					puts_(direct ? " clut direct\n" : clut_own ? " clut rgb332\n" : "\n");
 				}
 			}
@@ -5975,7 +5980,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			 * window position H (HRM "Sprite Hardware", "Horizontal Position": the window from DIWSTRT
 			 * $81 starts at sprite pixel 64 = SPRxPOS bits 7-0 $40, position $80; WinUAE drawing.cpp
 			 * spr_arms "Sprite start always has 1 lores pixel delay") */
-			x0 = (hstart - 1) * 4 + cut * (4 >> res);
+			x0 = (win.hs - 1) * 4 + cut * (4 >> res);
 			if (npl) {
 				/* its pixels; the sprites show from the first BPL1DAT on, with BRDSPRT everywhere */
 				e0 = bs0 = co->sp_fill(raw + skip, bs ? bs0 : g1, bs1, w, x0, res, am, bs);
@@ -6017,7 +6022,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			hb = ham && fbdepth == 8 && clut_mode == 1;
 			/* colours changed within the line's pixels */
 			int lc = out && s_multi && (nlc || (nxe == y + 1 && e < nev && ev[e].line == nxe && EV_LATE(ev[e]))) && co ?
-				co->lc_set(nlc, y, e, dmac, w, (hstart << res) + cut, res, hk | (hb ? LC_HB : 0) | (eshr ? LC_ES : 0) | (dec ? LC_DEC : 0)) : 0;
+				co->lc_set(nlc, y, e, dmac, w, (win.hs << res) + cut, res, hk | (hb ? LC_HB : 0) | (eshr ? LC_ES : 0) | (dec ? LC_DEC : 0)) : 0;
 			lpal = clut_direct || hb || lc ? 0 : T->pal;
 			if (out && ham) {
 				if (!palok || pal_ehb != hk) {
@@ -6153,7 +6158,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		 * scan-doubled (BSCAN2) all by the one the line's V0 chooses */
 		{
 		s32 o = adv1, v = adv2;
-		if (bsc == 1) o = v = ((int)y ^ vstart) & 1 ? adv2 : adv1;
+		if (bsc == 1) o = v = ((int)y ^ win.vs) & 1 ? adv2 : adv1;
 		switch (nf) {
 		case 8: pt[7] += v; /* fall through */
 		case 7: pt[6] += o; /* fall through */
