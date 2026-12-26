@@ -654,7 +654,8 @@ static void rnd_nocache(u32 scr, int nm)
  * a long one ends. Eight frames drawn for eight steps is what the display asks for; more are frames drawn once too often
  * (one drawn while ScrollVPort still wrote the pointers counts too), fewer are steps whose frame did not come. Then the offset (4, 2), then (5, 2) and (5, 3) a frame each (reused: sideways,
  * then down) against a full redraw of (5, 3) (bit 0 of the cell set, the rolling band, which turns the reuse off; the
- * offset moved to (5, 4) and back): the Mac screen's rows whose sums differ, 0 when the reused rows are right. */
+ * offset moved to (5, 4) and back): the Mac screen's rows whose sums differ, 0 when the reused rows are right. An interlaced picture takes a
+ * render for each field: SC_WAIT / 2 vertical blanks before the rows are read. */
 #define SC_ROWS 1024
 #define SC_WAIT 12                                   /* a render of six frames of the beam, with every second frame drawn */
 static u32 sc_sum[SC_ROWS];
@@ -711,15 +712,15 @@ static void rnd_scroll(u32 id, u32 depth, u32 w, u32 h, int nm)
 	if (fb && fbrow && fbh && fbh <= SC_ROWS && band_on(0)) {
 		/* (4, 2), then (5, 2) and (5, 3) a frame each: reused frames, sideways and down */
 		R16(ri + 8) = 4; R16(ri + 10) = 2; GFX(-588, [XA0] = vp);
-		for (i = 0; i < 3; i++) GFX(-270);
+		for (i = 0; i < SC_WAIT / 2; i++) GFX(-270);
 		R16(ri + 8) = 5; GFX(-588, [XA0] = vp); GFX(-270);
 		R16(ri + 10) = 3; GFX(-588, [XA0] = vp);
-		for (i = 0; i < 3; i++) GFX(-270);
+		for (i = 0; i < SC_WAIT / 2; i++) GFX(-270);
 		for (j = 0; j < fbh; j++) sc_sum[j] = fb_sum(fb + j * fbrow, fbrow);
 		band_on(1);
 		R16(ri + 10) = 4; GFX(-588, [XA0] = vp); GFX(-270);
 		R16(ri + 10) = 3; GFX(-588, [XA0] = vp);
-		for (i = 0; i < 3; i++) GFX(-270);
+		for (i = 0; i < SC_WAIT / 2; i++) GFX(-270);
 		for (j = 0, n = 0; j < fbh; j++) if (fb_sum(fb + j * fbrow, fbrow) != sc_sum[j]) n++;
 		band_on(0);
 		P(S_SP_RND, T(nm), T(S_SPK_SCROLLOFF), n, T(S_SPU_ROWS));
