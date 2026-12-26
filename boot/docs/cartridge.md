@@ -774,9 +774,11 @@ table", at address 0 as on a 68000.
   | hires HAM8 | VERTB served | 119 | 499 |
   | | COPER served | 117 | 499 |
   | hires HAM8, sound and a timer besides | AUD0 each 2.89 ms, 3,464 due | 269 | 3,464 |
-  | | CIA-B timer A each 1.0 ms, 10,000 due | 909 | 9,964 |
+  | | CIA-B timer A each 1.0 ms, 10,000 due | 909 | 9,979 |
 
   With the module (started from the Mac ROM) VERTB 187 before and 499 now with hires HAM8. The program's own loop ran 1.8 times as far beside hires pictures.
+  Cost (HWProbe SPEED, qemu -icount): a whole frame 0.5 to 0.8 % (hires, 16 colours: 47.51 to 47.76 ms; with a copper gradient 1.4 %), an unchanged one 1 to 10 us
+  of 215 to 389, of which 7 to 9 in a tick that falls into it, a tick 0.17 us of 26.07. The time a render is left does not count as its own.
 - An interrupt that waits behind a handler is taken at the handler's RTE, as on the chips (cart/vecs.c wait_for, wait_take). A tick or
   a trapped write dispatches only a bit whose level lies above the interrupted code's IPL. For the others a real interrupt is asked
   for: VIA2 interrupts at level 2 of the CPU, the flag of its timer 1 stands always (wait_init: free-running, so that a read of
