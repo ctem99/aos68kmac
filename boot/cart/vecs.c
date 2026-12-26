@@ -4325,8 +4325,8 @@ struct lrec {
 #define SA_STRIP 3                              /* moved sideways by sh shown pixels, the exposed strip drawn; */
 #define SA_WR    0x10                           /* rows written in the first round */
 /* in exec memory (ln_set; the cartridge has no room for it): none, every line drawn each frame. Behind it the tables
- * with an entry a line, for ln_n lines: 2 * LN_PAL from the start (sig_alloc), more from the first beam that has more
- * (ln_fit) to the next start, a takeover's to its end */
+ * with an entry a line, for ln_n lines: LN_PAL from the start (sig_alloc), more from the first beam that has more or the first interlaced
+ * picture, which takes them for each field (ln_fit) to the next start, a takeover's to its end */
 struct rsig {
 	/* the pointers to them, in the order of ln_set's sizes */
 	u32 (*sig)[8];                              /* row signature per line and plane */
@@ -4366,7 +4366,7 @@ static __attribute__((noinline, optimize("Os"))) void ln_set(u32 m, u32 n)
 }
 /* exec's memory lists looked through (nothing may be at work on them), region by region up to the first that does not
  * stand: a program that has the machine for itself may use chip RAM from address 0 on, where the header of its region
- * lies. The region of fast RAM with the piece of sz bytes that lies highest, its MemHeader; without one 1 when all of them
+ * lies. The region (of fast RAM then, else any; fast RAM lies higher) with the piece of sz bytes that lies highest, its MemHeader; without one 1 when all of them
  * stand, else 0. ExecBase +38 ChkBase, +322 MemList; mh_Attributes +14, mh_First +16, mh_Lower +20, mh_Upper +24, mh_Free
  * +28; mc_Next +0, mc_Bytes +4 */
 static __attribute__((noinline, optimize("Os"))) u32 ln_lists(u32 sz)
@@ -4383,7 +4383,7 @@ static __attribute__((noinline, optimize("Os"))) u32 ln_lists(u32 sz)
 			if (p - c >= sz) b = c;
 		}
 		if (n) break;
-		if (b > at && (*(u16 *)(h + 14) & 4)) { at = b; r = h; }
+		if (b > at && (*(u16 *)(h + 14) & 4 || !rec_on)) { at = b; r = h; }
 	}
 	return r;
 }
@@ -4398,8 +4398,8 @@ static __attribute__((noinline, optimize("Os"))) void ln_give(void)
 }
 static u32 ln_s, ln_sn;                         /* a takeover has tables of its own (ln_fit): the ones before, their lines */
 static __attribute__((noinline, optimize("Os"))) void ln_back(void) { ln_give(); ln_set(ln_s, ln_sn); ln_s = 0; }
-/* A beam with more lines than the tables have room for (ln_due, beam_set; asked again at every frame drawn without
- * them): larger ones from exec's fast RAM, the ones before given back. Nothing may be at work on exec's memory lists: it is
+/* A beam or an interlaced picture with more lines than the tables have room for (ln_due, beam_set, fld_take; asked again at every
+ * frame drawn without them): larger ones from exec's fast RAM (without fast RAM from chip RAM, but not while a program has the machine), the ones before given back. Nothing may be at work on exec's memory lists: it is
  * called with pc 0 from the write trap of a program in user mode (chip.c loop_probe, trace_c: the program that sets the beam
  * is at that write, whatever it has forbidden), and from a tick (pc: where it interrupted, sr: the SR there) that interrupted
  * a task or exec's idle loop with neither Forbid nor Disable in effect (graphics' vertical blank server sets the beam of some
@@ -4440,7 +4440,7 @@ static COLD void sig_alloc(void)
 	rnd_copy = (u8 *)exec_alloc(fbw * fbdepth / 8 * fbh + 1024, 0x0001);
 #endif
 	ln_x = *(volatile u32 *)4;
-	ln_set(exec_alloc(LN_MEM(2 * LN_PAL), 0x0001), 2 * LN_PAL);      /* MEMF_PUBLIC: fast RAM first; two fields */
+	ln_set(exec_alloc(LN_MEM(LN_PAL), 0x0001), LN_PAL);      /* MEMF_PUBLIC: fast RAM first */
 	if (!rsm) puts_("[vecs] no memory for the row signatures: every line drawn\n");
 }
 /* The M-bit collector's regions (chip.c mb_take): a byte per page, a bit per user, in
