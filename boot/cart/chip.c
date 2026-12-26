@@ -1600,7 +1600,7 @@ extern u32 crash_loop_pc, crash_loop_n;   /* crash.c */
 u32 loop_test;                      /* development builds: a fault at this address is taken doing nothing, so that it
                                      * comes back (bench/crashtest; diag.h D_LOOP_TEST); cleared when given up */
 #endif
-void trace_c(u32 frame);
+void trace_c(u32 frame), trace_off(u32 frame);
 /* 1: the fault is the one before, the LOOP_N-th time in a row under the trace */
 static int __attribute__((noinline)) loop_seen(u32 frame)
 {
@@ -1611,10 +1611,11 @@ static int __attribute__((noinline)) loop_seen(u32 frame)
 	lp_pc = pc; lp_fa = fa; lp_ssw = ssw; lp_n = 1;
 	return 0;
 }
-static void __attribute__((noinline)) loop_probe(u32 frame)
+static void __attribute__((noinline)) loop_probe(u32 frame, int r)
 {
 	u32 pc = F32(2), fa = F32(0x14);
 	u16 ssw = F16(0x0C);
+	if (!r) { trace_off(frame); return; }                /* not the cartridge's: on to the old vector */
 	if (ln_due) ln_fit(F16(0), 0);                       /* a beam with more lines set by a program (vecs.c) */
 	if (pc == lq_pc && fa == lq_fa && ssw == lq_ssw) {
 		if (++lq_n >= LOOP_PROBE) { lq_n = 0; trace_one(frame); }
@@ -1654,8 +1655,7 @@ int acc_fault_c(u32 frame)
 	else
 #endif
 	r = acc_take(frame);
-	if (!r) trace_off(frame);
-	else if (!tracing) loop_probe(frame);
+	if (!r || !tracing) loop_probe(frame, r);
 	return r;
 }
 

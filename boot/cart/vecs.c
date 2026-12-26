@@ -741,8 +741,8 @@ static u16 t2_now(void)
 	return (u16)((h2 << 8) | l);
 }
 __attribute__((noinline)) u16 vecs_t2(void) { return t2_now(); }
-/* The VIA clock now, at any IPL: the ticks' sum and what T2 has run since the last one. Right over any time in which a tick comes
- * at least every 65536 clocks (84 ms, T2's wrap) */
+/* The VIA clock now, at any IPL: the ticks' sum and what T2 has run since the last one. Right over any time in which a tick comes,
+ * or at IPL 6 or 7 a read of the chips (cus_late), at least every 65536 clocks (84 ms, T2's wrap) */
 __attribute__((noinline, optimize("Os"))) u32 clk_now(void)
 {
 	u32 c, t;
