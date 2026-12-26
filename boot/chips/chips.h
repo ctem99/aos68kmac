@@ -20,6 +20,9 @@ struct cev { u16 line, reg, val; };     /* reg: bits 8-1 the register, bits 15-9
 #define EV_BIG 17920                            /* moves of a frame at most (cart/vecs.c rnd_alloc) */
 struct evl { u32 n; struct cev e[1]; };         /* a list of them (ch_ops cw_merge) */
 
+/* the display window from a line on, in lores pixels of Denise's counter: [hs, he) but for [g0, g1); hs = he: closed (ch_ops dw_run) */
+struct dw_run { short line, hs, he, g0, g1; };
+
 /* a copper list kept (cart/vecs.c "Copper list reuse") */
 #define CL_K 9                                  /* words of the key */
 #define CL_RN 8                                 /* runs of the list kept (more: the list is not kept) */
@@ -156,7 +159,10 @@ struct ch_ops {
 	void (*bd_fill)(const int *map, int full);      /* the frame is drawn: its border, where it differs; its place (dw_line) */
 
 	/* the display window */
-	const int *(*dw_line)(int at, int wd, int xs, int s);   /* a line's place on the Mac screen: {ox, cx, wd} (chips.c) */
+	const int *(*dw_line)(int at, int wd, int xs, int s, int over);         /* a line's place on the Mac screen: {ox, cx, wd} (chips.c) */
+	void (*dw_scan)(const struct cev *ev, unsigned int a, unsigned int b, const unsigned short *r, unsigned int dm);
+	                                                /* the scanned frame's windows; ev[a, b): from the first move of DIWSTRT, DIWSTOP or DIWHIGH to the last */
+	const struct dw_run *dw_run;                    /* they: from line to line, behind the last one a line that no frame has */
 
 	/* colours within a line */
 	struct lcol *lcol;                              /* the moves of colours on a line, LCOL_N (vecs_render) */
