@@ -409,6 +409,30 @@ static __attribute__((noinline)) void cw_start(int l3)
 	}
 	cw_tt = (f << 11 | ln) + 1; cw_bb = (u8)bad;
 }
+/* for a strobe of the copper (cart/vecs.c cop_go), by the same corrections: a VERTB handler that comes late, after a long redraw, starts
+ * the frame's list all the same, not one from the middle of the picture on, which would be drawn anew at length in its turn. A line hidden by a
+ * redraw is the one expected. Above line 20 there is no picture and no sprite is fetched (HRM 4): the frame's top, so that the list is
+ * the same whatever line of the blank a handler comes to. One that comes twice at about the same line, some frames between
+ * them at most, is expected there again; it is forgotten after 4 frames without, for a long redraw can keep the program from its line so long */
+#define CJ_TOP 20
+static u32 cw_line(void)
+{
+	static u32 at;                                  /* the frame of the last one */
+	struct cop_j *const j = cc->cop_j;
+	u32 ln = CW_BEAM, t = 0, f = *cc->ci_frame;
+	int known = 1;
+	if ((*(const u16 *)*cc->trap_fr & 0x0700) == 0x0300 && (cw_own || cw_l0 == CW_NOLN)) {
+		if (cw_l0 == CW_NOLN) known = 0;
+		else t = cw_l0 + (u16)(cw_t0 - bmc->t2()) / CW_LCK;
+		ln = t <= ln + CW_NEAR ? t : 0;
+	} else if (cw_b1 - cw_b0 > CW_NEAR && CW_LINES - cw_b1 < CW_NEAR + 4) known = 0;
+	if (!known) ln = *cc->cop_jl;
+	if (ln < CJ_TOP) return 0;
+	j->n = f - at <= 4 && cw_dist(ln, j->line) <= CW_NEAR ? 4 : 0;
+	if (!j->n) j->line = (u16)ln;
+	at = f;
+	return ln;
+}
 static void cw_write(u32 off, u16 v)
 {
 	u32 k = off >> 1;
@@ -1324,7 +1348,7 @@ static const struct ch_ops ops = {
 	/* colours within a line */
 
 	/* CPU writes at their line */
-	.cw_write = cw_write, .cw_irq = cw_irq, .cw_merge = cw_merge, .cw_back = cw_back,
+	.cw_write = cw_write, .cw_irq = cw_irq, .cw_merge = cw_merge, .cw_line = cw_line, .cw_back = cw_back,
 
 	/* sprites */
 	.sp_line = sp_line, .sp_fill = sp_fill,

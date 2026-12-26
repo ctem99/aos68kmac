@@ -1086,7 +1086,8 @@ aline_hook:
 /* void cpu_write(u32 off, u16 v): custom_write for a write of the CPU, trapped or at a Line-A site. With the chips' module a
  * write to a display register while the beam is in the picture shows from its line on (chips/chips.c "CPU writes at their
  * line"); the blitter's, the interrupts' and the sound's registers, below $08E and $096-$0DF, are told apart here. The
- * copper's own moves and a loaded state go to custom_write: they have their line, or none. */
+ * copper's own moves and a loaded state go to custom_write: they have their line, or none. The strobes $088 and $08A are the
+ * CPU's alone. */
 	.globl	cpu_write
 cpu_write:
 	move.w	6(%sp), %d0
@@ -1101,7 +1102,12 @@ cpu_write:
 	move.l	%d0, %a0
 	move.l	(%a0), %a0			/* struct ch_ops, the first entry: cw_write */
 	jmp	(%a0)
-1:	jra	custom_write
+1:	addq.w	#6, %d0				/* COPJMP1, COPJMP2: vecs.c cop_go(offset) */
+	beq.s	3f
+	subq.w	#2, %d0
+	beq.s	3f
+	jra	custom_write
+3:	jra	cop_go
 .Lal_c2p:					/* vecs.c c2p_call(stacked SR, r[0-15], PC), then the routine's RTS */
 	btst	#5, (%a0)			/* r[15], the program's a7, as .Lal_take sets it */
 	bne.s	1f

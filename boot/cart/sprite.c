@@ -83,7 +83,7 @@ struct spr {
 static int fwb;                       /* bytes per DMA data word (FMODE bits 3-2) from the copper's last FMODE on */
 u8 spr_arm;                           /* chip.c: sprites armed by CPU writes (bit n = sprite n) */
 u32 *spr_ent;                         /* S and behind it cxw (Collisions on demand): in exec memory, with spr_sv */
-typedef char spr_ent_size[sizeof(struct spr) * SPR_NP + CX_N * 16 == (SPR_ENT - SPR_CQ0) * 4 ? 1 : -1];
+typedef char spr_ent_size[sizeof(struct spr) * SPR_NP + CX_N * 16 == SPR_ENT * 4 ? 1 : -1];
 u8 *spr_cq;                           /* the lines kept (Collisions on demand), spr_cqm bytes (vecs.c rnd_alloc) */
 int spr_cqm;
 static int spr_np = 8;                /* entries in use while a line's moves are gone through */

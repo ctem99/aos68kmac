@@ -240,8 +240,8 @@ table", at address 0 as on a 68000.
   Specification, revision 1.6, 1992-10-28, 2.5.1). Which field a non-laced display gets is the software's: 3.1
   graphics keeps it long, c/cpwrup.c MakeLongFrame ("This code ensures that the frame is Long ... leaving the system
   in a permanent ShortFrame mode") and the vertical blank server, c/misc.asm ("So make sure it's Long": VPOSW with
-  LOF set when the view is not laced and LOF is clear). The port keeps LOF set outside a laced takeover (vecs.c lof),
-  so its non-laced fields are long, as WinUAE 6.1.0's (custom.cpp: a field ends at maxvpos + lof_store; log "PAL mode
+  LOF set when the view is not laced and LOF is clear). LOF is set from the start and stays as VPOSW writes it (vecs.c lof); a
+  laced takeover toggles it, a laced view of the system's keeps it set. So the non-laced fields are long, as WinUAE 6.1.0's (custom.cpp: a field ends at maxvpos + lof_store; log "PAL mode
   V=49,9204Hz ... (227x312+1)"; highest line 312 under pal.monitor, 262 under rtg.library's BeamCon0 $0000, VPOSR
   $A300). With VARBEAMEN a non-laced field has VTOTAL + 1 lines whatever LOF is (hard_c VTOTAL: "the number of lines
   in a field(+1)", laced "the long field (+2)"; the 8375 specification, BEAMCON0 VARVSYEN: "short fields (all field
@@ -250,7 +250,7 @@ table", at address 0 as on a 68000.
   Position", hard_3: "PAL has 312 lines normally") gives the short field; its VPOSR entry "PAL line counts (313)"
   (hard_7). MAME 0.289 settles nothing here: it toggles LOF with LACE only (amiga_v.cpp 498-500) and raises VERTB
   once per 625 rows of 908 pixels at 28.375 MHz (amiga.h 489, 504-505; amiga_m.cpp 234-239), 312.5 lines a field.
-  VPOSW's LOF is not taken (a program that clears it gets no short fields; none known). The documents: from
+  The documents: from
   amiga.serveftp.net the 390544 specification, from github.com/MiSTer-devel/Minimig-AGA_MiSTer the A1200 one
   (doc/amiga/aga/A1200FuncSpec.txt; from
   github.com/nonarkitten/amiga_replacement_project Commodore's AA chip set specification of 06/07/91, 31 scanned pages, a
@@ -346,14 +346,37 @@ table", at address 0 as on a 68000.
   - SPRxDATA and SPRxDATB written by the CPU or the copper with a wide FMODE (AGA) fill the sprite's 32 or 64 pixels with the
     word (sprite.c spr_put; WinUAE custom.cpp, the Commodore papers say nothing). What bit 3 of FMODE adds there is not
     modelled.
-  - A copper list is read again when the copper's DMA comes on, before a move of it is carried out: while the DMA is off
-    its memory need not hold one (Brian the Lion unpacks its next part over it; ci_off). Only the list's last MOVE to
-    COP1LC and to COP2LC is kept (it moves COP1LC on every line). Test copdma.
-    From the second frame with the DMA off there is no list at all (cop_idle, cop_lc): the copper stands ([HRM] hard_2
-    "Stopping the Copper"), and the renderer neither reads what COP1LC names nor draws by it. WHDLoad has the DMA off and
-    fills the memory with $CC as it takes over: read as a list that was 10880 moves, read twice, and one render of 100 ms
-    as a program starts; the renders until the program's own list take 1.3 to 2.8 ms now. In the first frame the list is
-    read as before, for a program that has the DMA off for some lines while it changes its list.
+  - Only the list's last MOVE to COP1LC and to COP2LC is kept (Brian the Lion moves COP1LC on every line).
+- Which list the copper runs, and from where (cart/vecs.c cop_st, cop_sl, ci_end, cop_go):
+  - COP1LC is taken at line 0 ([HRM] hard_2 "About Copper restart": "At the start of each vertical blanking interval, COP1LC is
+    automatically used to start the program counter") and at no other time. Written later, by the CPU or by the list, it is the next
+    frame's. Before, a write of the CPU's counted at once: the old list's moves to come were lost and the picture came a frame
+    early. graphics.library loses nothing: it writes COP1LC once, at its start, and its first list jumps through COP2LC behind a WAIT that
+    "will allow the vertical blank routine time to set up cop2ptr" (graphics/c/cpwrup.c, copinit_end).
+  - COP2LC keeps what the list wrote, as COP1LC does; a list read again in the same frame begins with the value before it (cop_2).
+    Not past the frame in a laced view of the system's: its long field's list ends with a MOVE of the short field's list to COP2LC, LOF is
+    held long there, and a vertical blank server that a long redraw made late would leave the short field's in every other frame (HWProbe SPEED, hires
+    interlace unchanged: 93 ms a render for 0.38).
+  - A write or a read of COPJMP1 and COPJMP2 by the CPU (hard_a: "any register which responds to either a read or a write, (for example
+    copjmp2)"; hard_2 starts the copper with a read) starts the list at COP1LC or COP2LC on the beam's line, and the old list's moves to
+    come are not made (Worms' ends with the bitplane DMA off; its loader starts another list and writes DMACON behind it). The line is the
+    handler's own where a long redraw made it late (chips/chips.c cw_line). A line above 20 (no picture there, no sprite fetched) counts as the frame's top: a program whose
+    vertical blank handler strobes has the same list in each frame, whatever line it comes to.
+  - A strobe in the picture in each frame comes behind the redraw. One that came in two frames at the same line, 8 at most between them, is
+    expected there in the next: the list drawn goes on from that line with the second one (cop_jl); its moves that act wait for the strobe.
+    After 4 frames without one it is forgotten; fewer do not count, a long redraw can keep the program from its line for some frames. Without the module a strobe always counts from the top.
+  - With the copper's DMA off a start, by a frame's line 0 or by a strobe, waits for the DMA and is made with what the location
+    register holds then; a DMA that was off and on again within the frame lets the copper go on where it stood (the photographs of
+    vAmigaTS Agnus/Copper/lc lc1 to lc4, an A500 with ECS). From the start that waits on there is no list (cop_idle, cop_lc): the copper stands ([HRM] hard_2
+    "Stopping the Copper"), and the renderer neither reads what COP1LC names nor draws by it. Brian the Lion unpacks its next part
+    over the list, WHDLoad fills the memory with $CC as it takes over (read as a list that was 10880 moves, read twice, and a render of
+    100 ms). In the frame the DMA goes off the picture waits for it (render_ok), for a program that has it off for some lines while it changes its list.
+  - The renderer reads a list at one moment, mostly some 40 lines into the frame. A list the frame begins with, or that a strobe
+    starts, is read then too, and its first moves, which the beam has passed already, keep the values they had (struct cslot, top):
+    a program with two lists in turn changes the one on screen as soon as its top is done.
+  - Cost (HWProbe SPEED, qemu, 32 ns an instruction, 2026-12-26): a tick 25.06 -> 25.28 us, a read of VHPOSR 11.23 -> 11.41, a write of INTREQ at
+    a Line-A site 5.96 -> 6.09; an unchanged frame 215 -> 217 us (lores 32 colours), 377 -> 381 (hires interlace), of it copper and signatures 136 -> 137
+    to 140.
 - WAIT and SKIP compare the bits their second word enables (cart/vecs.c cop_meet; V7 always, [HRM] hard_2 "Copper"). With the
   "blitter finished disable" bit clear the copper waits for the blitter as well: what the list shows after such a WAIT comes at
   the end of the list's own last blit (cop_be, by the cycles below, as the list is read), and the moves that act wait for
@@ -379,10 +402,10 @@ table", at address 0 as on a 68000.
   the flasks), the first lines of the display (chip RAM dump in play, 2026-12-21). WinUAE shows no sprite on a line before
   BPL1DAT is written there (drawing.cpp hstart_new, bpl1dat_enable_sprites), so lines above $2C would not show.
 - The copper's moves that act (cart/vecs.c ci_apply): the display model reads the list once a frame (copper_run) and
-  keeps the moves to INTREQ, INTENA, DMACON, the blitter ($040-$07E) and Paula's audio channels ($0A0-$0DA), up to 256
-  a frame (32 without fast RAM: rnd_alloc), each with the address of its move in the list. They are carried out as CPU writes (custom_write) when the
-  beam reaches their line, in the tick or at a read of the custom page, with the list's words of that moment (a move
-  whose instruction word changed meanwhile is left out); so a BLTSIZE or BLTSIZH there starts the blit at that line, whose end
+  keeps the moves to INTREQ, INTENA, DMACON, the blitter ($040-$07E) and Paula's audio channels ($0A0-$0DA), up to 4,092
+  a frame (508 without fast RAM: rnd_alloc), each with the address of its move in the list. They are carried out as CPU writes (custom_write) when the
+  beam reaches their line, in the tick or at a read of the custom page, with the list's words of that moment (where
+  another instruction stands meanwhile, the list is read again, once, and gone on with behind the moves made: ci_again); so a BLTSIZE or BLTSIZH there starts the blit at that line, whose end
   counts from the line's start (ci_clk),
   and AUDxLC/LEN/PER/VOL with a DMACON move start a channel. The blitter's range goes by COPCON CDANG: OCS only with
   it set ([HRM] hard_2 "Control Register"), ECS and AGA also with it clear ([HRM] hard_c 663-668); WinUAE and MAME
@@ -406,30 +429,26 @@ table", at address 0 as on a 68000.
   with a MOVE of the SHF list to COP2LC, and compared with that value a still picture stood a line too low with a
   foreign line on top (until 2026-12-24).
   A frame that starts with another COP1LC reads the new list in the tick. bench/copdma checks it.
-  A MOVE to COP1LC in the list is kept with them too: carried out at its line, it sets the register, and the frame
-  goes on with the list it began with while the next frame starts at the new one (vecs.c ci_cw, cop_lc; [HRM] hard_2
-  "About Copper restart": "At the start of each vertical blanking interval, COP1LC is automatically used to start the
-  program counter"). A CPU write of COP1LC is read at once, as before.
+  A MOVE to COP1LC or COP2LC in the list is kept with them too and sets the register at its line.
   Turrican 2 starts its display through a list of MOVE COP1LC, MOVE COLOR00 and the end; read again at once, every
-  frame ran that list, its display list's COPER never came and the game waited on a black screen (test whdload). A
-  MOVE to COP2LC serves the list's own COPJMP2 and is not kept past the frame.
+  frame ran that list, its display list's COPER never came and the game waited on a black screen.
   A list read again within its frame (its page written, another key) goes on behind the line of the last move carried out
   (vecs.c ci_done, ci_go). Before, it went on at the same place in the row of moves: with a move put in or taken out by the
   program meanwhile one was left out or carried out twice. The Secret of Monkey Island goes from list to list with MOVE
   COP1LC and COPJMP1 and at the end sets COP1LC back; with the pair's first half left out COP1LC pointed into nothing, the
   garbage there switched VERTB off, and about one start in four hung (test copdma, phase changed).
 - Copper list reuse (cart/vecs.c "Copper list reuse"): copper_run keeps the moves and ci moves of the last two lists it
-  read, each with its key (COP1LC, COP2LC, BPLCON0, FMODE, DDFSTRT/STOP, DIWSTRT/STOP, DMACON's bitplane DMA bits, the
+  read, each with its key (its address, COP2LC, the line it was started on, the strobe expected, BPLCON0, FMODE, DDFSTRT/STOP, DIWSTRT/STOP, DMACON's bitplane DMA bits, the
   chip set, COPCON's CDANG, the frame's lines and colour clocks) and the runs of bytes the copper read (up to 8: its start and each
   jump), and the renderer keeps its signatures of those moves with them. At every read the M-bit collector's user
   MBU_COP looks at the pages of the runs of the list with that key (below 2 MB of chip RAM also their mirrors), of both
   lists when none has it: a page written since drops every kept list that reads it, and one that is not looked at stays
   marked until the key of its list comes; a list with the same key and no page written gives its moves and signatures again,
-  and its ci moves are carried out each frame as before. The two share the buffer of 10,880 moves in fast RAM: the first
-  list's from its start, the second's from its half on; the ci moves of both and their records, 2 x 132 bytes, lie behind it. The
-  one not used last is replaced. A list with more than 5,440 moves is always the first and leaves no room for a second: of two
+  and its ci moves are carried out each frame as before. The two share the buffer of 17,920 moves in fast RAM (a PAL frame has time for 17,684 instructions; the block with all that lies in it is 174,432 bytes): the first
+  list's from its start, the second's from its half on; the ci moves of both and their records, 2 x 144 bytes, lie before it. The
+  one not used last is replaced. A list with more than 8,960 moves, or 2,048 that act, is always the first and leaves no room for a second: of two
   lists shown in turn, one of them that long, each is read every frame. Without
-  fast RAM, without the collector or M bits, for a list that reads page 0 (written through an alias while it is
+  the collector or M bits, for a list that reads page 0 (written through an alias while it is
   write-protected) and while bit 2 of the diagnostic cell D_RND_BAND is set (A/B), every frame reads the list as
   before. The suite's test windows rewrites a list in place with COP1LC kept, and two lists in one page switched
   every frame (bench/wintest).
@@ -453,8 +472,6 @@ table", at address 0 as on a 68000.
   The copper's cycles start from it too (planes whose DMA is off take none), and when the frame starts with it off, the rows span the
   lines from the first shown one to the last: Worms: The Director's Cut opens its window over the whole frame (DIWSTRT
   $0081, DIWSTOP $70C1) and has the DMA on lines $2C-$12B, in play in bands from line $1E on. Test windows, "copper loop".
-- COPJMP1 written by the CPU after a new COP1LC (cart/vecs.c cop_jump): the old list's moves still to come are not made. Worms' ends
-  with the bitplane DMA off, which a DMACON write right after the new list lost. Test windows, "idle" after "copper loop".
 - Border blank: with BPLCON3 bit 5 and BPLCON0 bit 0 on an ECS or AGA chip set the border is black, not
   COLOR00 (Rise of the Robots), from the line on where the copper sets them (chips/chips.c bd_runs; without the chips' module as
   they stand at line $20, cart/vecs.c s_bb).
@@ -467,8 +484,7 @@ table", at address 0 as on a 68000.
 - Collisions on demand (cart/sprite.c "Collisions on demand"): no pixel is gone through for CLXDAT while a frame is
   rendered. Each shown line that can add to it, drawn or not, is kept: per sprite that takes part in CLXDAT (the even
   ones, the odd ones CLXCON's ENSPx enables) with a pixel set, its position, control word and data, and with planes
-  enabled in CLXCON where those planes' bits lie. They are kept in 24 KB behind the copper's moves in their fast RAM block, in 1 KB
-  of the renderer's tables without fast RAM; a line that finds no room has the kept ones worked out first. The program's
+  enabled in CLXCON where those planes' bits lie. They are kept in 24 KB behind the copper's moves (rnd_alloc); a line that finds no room has the kept ones worked out first. The program's
   first read of CLXDAT after the render (the custom page traps every read; an access that covers $DFF00E or $DFF00F)
   works them out, the planes read as they stand then; a frame whose CLXDAT nobody reads before the next render does not pay
   for them. A program that has read CLXDAT once since the takeover may read it again after it has drawn over the planes: from then
@@ -489,8 +505,7 @@ table", at address 0 as on a 68000.
   and its tables (struct rtab, 31,004 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
   holds, the line's sprite pixels, its line of chunky pixels and registers, the CLUT's colours, the ECS super-hires table, Paula's ring; MEMF_PUBLIC and cleared,
   fast RAM first) with the frame CLUT behind them (3,104 bytes; 34,108 in all). Without fast RAM (Memory Options Chip
-  Only) the moves (458 of them, with the line of pixels at their end) take the frame CLUT's place: 43,292 bytes of chip
-  RAM, and no frame CLUT. The
+  Only) the moves' block is 62,816 bytes of chip RAM with room for 4,096 moves; until 2026-12-26 it was 458 moves, and no frame CLUT. The
   cartridge holds none of these (cart/link.ld cart_room); before the allocation at resident init (and when it fails,
   "no memory for the renderer's tables") the renderer draws nothing. A new
   layout makes every signature unknown: a written page then draws its lines once. A full redraw takes no
@@ -1358,7 +1373,7 @@ takes effect at its line, by a tick set for it when INTENA has the bit (COPER in
 instruction's time (vecs.c cop_lines, after WinUAE custom.cpp: 113 copper cycles a line, less the
 bitplane fetches that take copper cycles), so a list without WAITs, such as Alien Breed 3D's copper
 chunky display (about 14,000 colour moves a frame), puts each move on the line it is made on; up to
-10,880 moves a frame (64 KB of fast RAM, else 2048). A trapped read costs an access fault and a trace exception, as does a write into
+17,920 moves a frame, more than a PAL frame has time for (4,096 without fast RAM). A trapped read costs an access fault and a trace exception, as does a write into
 page 0 on qemu; on a 68040 the handler completes a write from the write-back buffer.
 
 The CIAs' registers (chip.c cia_rd_regs, cia_wrote; vecs.c cia_live, cia_icr_read). Every access of a program to the two
@@ -1581,7 +1596,7 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $20-$26 | cart/sav.c sv_chip: INTENA, INTREQ, DMACON, ADKCON as the port keeps them; the AGA palette (256 colours, 24-bit, every bank: the colour cells hold the last bank written); the chip set presented; the sprites armed by CPU writes | |
 | $27-$2B | cart/sav.c sv_chip: the disk hardware (cart/floppy/fd.h struct fdhw: lines, rotation, disk DMA), 30 bytes; for each drive motor, cylinder, head and /CHNG, 4 bytes. The disks in the drives are in no state | |
 | $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
-| $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
+| $48-$5D | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, the list the copper runs, $5A: the line a strobe started it on, $5B: COP1LC as it began, $5C: COP2LC before the list's own move to it, $5D: a start that waits for the copper's DMA; the moves are parsed again from the list) | |
 | $43, $44 | cart/m68k.c sv_m68k: the stubs of rewritten interrupt handlers ("68000 compatibility" below), 288 bytes, and their number: a program that has jumps to them, loaded after a restart, finds them | |
 | $60-$62 | cart/paula.c sv_paula: the four channels (DMA place and fraction, the buffer latched for after it, period, volume, the word in hand, the output sample each has come to), the ring of output samples, the output clock with its servo and the filters | |
 
