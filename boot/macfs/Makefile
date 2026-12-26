@@ -1,4 +1,4 @@
-# Filesystem handler for Mac and CD volumes (README.md "Filesystem handler"): ../out/macfs/MacFileSystem and its
+# Filesystem handler for Mac and CD volumes (../docs/cd-hfs.md "Filesystem handler"): ../out/macfs/MacFileSystem and its
 # back ends in load files of their own, MacFileSystem.hfsplus, MacFileSystem.hfspluswrite (the same with writing)
 # and MacFileSystem.iso (becalls.h), each one hunk with RELOC32 (macfs.ld, p96/elf2hunk.py). "make host":
 # ../out/macfs/host-<arch>/fstool, the same volume layer and back ends on disk images of the host (tests).
