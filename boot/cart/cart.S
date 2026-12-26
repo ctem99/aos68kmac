@@ -1365,8 +1365,8 @@ scc_irq:
 	move.l	(%sp), %sp
 	rte
 
-/* Mac device interrupts at levels 2-5 (GLUE A/UX mapping; vecs.c macirq_report): the sound chip's (5) acknowledged, the
- * others counted, silenced */
+/* Mac device interrupts at levels 2-5 (GLUE A/UX mapping; vecs.c macirq_report): VIA2's (2) is the Amiga interrupt that waited behind a handler
+ * (vecs.c wait_take), dispatched as scc_irq's; the sound chip's (5) acknowledged, the others counted, silenced */
 	.globl	macirq_hook
 macirq_hook:
 	btst	#0, 7(%sp)			/* a frame of .Lprog */
@@ -1378,8 +1378,16 @@ macirq_hook:
 	moveq	#0, %d0
 	move.w	6(%a1), %d0
 	move.l	%d0, -(%sp)
-	jsr	macirq_report
-	addq.l	#4, %sp
+	moveq	#7, %d0				/* IPL of the interrupted code */
+	and.b	(%a1), %d0
+	move.l	2(%a1), %d1
+	FIRSTINSN %d1, %d0
+	move.l	%d1, -(%sp)
+	move.l	%d0, -(%sp)
+	jsr	macirq_report			/* (ipl, pc, vector offset): d0 = the bit, or -1 */
+	lea	12(%sp), %sp
+	tst.l	%d0
+	bpl.w	l6_disp
 	bra.w	.Ldone
 
 /* Joystick layer (adb.c joy_hook): exec AddLibrary wrapper and lowlevel.library ReadJoyPort.
