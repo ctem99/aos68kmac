@@ -955,7 +955,7 @@ static __attribute__((noinline, optimize("Os"))) void ci_turn(void)
 }
 /* The list goes on under the same COP1LC: the moves of its first line are made as the frame begins, with the values they have then. A program that
  * changes them behind the beam has its change shown a frame later; read at the render alone (copper_run: top), it was shown in this one */
-static u8 cop_tp;                            /* a frame has begun, cop_top is due: at the tick that finds no render under way */
+static u8 cop_tp;                            /* a frame has begun in a render, which draws the one before: cop_top is due behind it */
 static __attribute__((noinline, optimize("Os"))) void cop_top(void)
 {
 	struct cslot *s = cl_s;
@@ -964,9 +964,8 @@ static __attribute__((noinline, optimize("Os"))) void cop_top(void)
 	if (s) for (i = 0; i < 2; i++, s++) {
 		struct cev *e = s->ev;
 		const volatile u16 *p = (const volatile u16 *)(cop_st & chip_mask);
-		u32 n;
-		if (s->key[0] != cop_st || s->key[8]) continue;
-		for (n = 0; n < s->n && !e->line && EV_REG(*e) == (*p & 0x1FFu); n++, e++, p += 2)
+		u32 n = 0;
+		if (s->key[0] == cop_st && !s->key[8]) for (; n < s->n && !e->line && EV_REG(*e) == (*p & 0x1FFu); n++, e++, p += 2)
 			if (e->val != p[1]) { e->val = p[1]; s->ok = s->sok = 0; }
 		s->top = n;
 	}
@@ -982,8 +981,7 @@ static __attribute__((noinline, optimize("Os"))) void ci_end(u32 f)
 	cop_jl = cop_j.n ? cop_j.n--, cop_j.line : 0;
 	cop_st = cop_1 = CRL(0x080); cop_2 = 0;
 	cop_sl = 0;
-	if (cl_s) cl_s[0].top = cl_s[1].top = 0;
-	cop_tp = 1;
+	if (in_render || cl_rd != 0xFF) cop_tp = 1; else cop_top();
 	ci_turn();
 }
 /* The time of a write to a sound register, or of a blit's start (b): the clock; for the copper's the start of its move's line
@@ -1728,8 +1726,8 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		}
 		beam_on(d, lines);
 		/* a frame begun with another list: its moves from the frame's start, not the last list's */
+		if (cop_tp && !in_render && cl_rd == 0xFF) cop_top();
 		if (ci_lc != cop_st && ci_lc != COP_LC() && !in_render) copper_run();
-		if (cop_tp && cl_rd == 0xFF) cop_top();
 		ci_apply(vpos_c);
 		if (paula_tick(clk_c)) ev_new |= 1 << EV_AUD;       /* Paula up to now (paula.c) */
 		/* Draw after graphics' VBlank server has run, not in the frame's first tick: for an
