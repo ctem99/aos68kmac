@@ -134,7 +134,8 @@ table", at address 0 as on a 68000.
   cartridge's. The trace ends there (cart/chip.c trace_off, called by exc_report and by acc_fault_c for a fault that goes on to the old
   vector): the page is closed again, the frame gets the program's own SR. Without it the page stayed readable, the frame held T1 and IPL 7,
   and a wait for the beam in the handler had no end (WHDLoad's at IPL 7, before its message). A 68040 takes the trace behind the forced exception (M68040 UM
-  8.2.6), before the handler's first instruction; trace_c leaves it to exc_hook then. qemu gives none: that path has not run.
+  8.2.6), before the handler's first instruction; trace_c leaves it to exc_hook then. qemu gives none: that path has not run. Cost (HWProbe SPEED, qemu,
+  32 ns an instruction, one run each): a read of VHPOSR 11.39 -> 11.50 us, an A-line exception with RTE 6.91 -> 6.98 us, the tick 26.07 us as before.
 - While a restarted instruction writes the vector table itself, the CPU's VBR points to a copy of it (chip.c vbr_cpu): the
   instruction may write slot 9, and its trace has to come to the cartridge.
 - The access fault slot's contract (cart/chip.c acc_fault_c): what it does not take
