@@ -86,7 +86,7 @@ extern unsigned int mb_take(unsigned int id, unsigned int lo, unsigned int hi, u
 extern unsigned int pix24(unsigned int c);                /* vecs.c */
 extern void row_move(unsigned int d, unsigned int s, unsigned int n), clut_set(const unsigned int *rgb);
 extern int clut_own;
-extern const struct sv_ent *sv_tabs[5];                   /* sav.c, up to sav_req */
+extern const struct sv_ent *sv_tabs[6];                   /* sav.c, up to sav_req */
 extern void own_add(ULONG lo, ULONG size), own_del(ULONG lo);
 extern unsigned int own[];
 extern UBYTE own_n;
@@ -98,6 +98,9 @@ extern UBYTE chip_ntsc;                                   /* chip.c, from here o
 extern void custom_write(unsigned int off, UWORD v);
 extern struct mb_set *mb_set;
 extern struct mb_reg mb_xr;
+extern volatile UBYTE in_render;                          /* vecs.c, as t2_last */
+extern volatile UWORD t2_last;
+extern unsigned int rec_key(char *k, unsigned int anchor, unsigned int task, unsigned int args);   /* vbr.c */
 extern int spr_cqn;                                       /* sprite.c */
 extern void spr_late(void);
 extern void crash_super(void (*fn)(void));                /* crash.c */
@@ -186,6 +189,7 @@ static const struct bm_calls calls = {
 	cart_data, own, &own_n, (void (*)(unsigned int, unsigned int))own_add, (void (*)(unsigned int))own_del, sv_tabs, &sav_req,
 	sav_c2p, sav_follow, &chip_mask, &chip_ntsc, custom_write, &spr_cqn, spr_late, istack, &mb_set, &mb_xr,
 	&ch_cart,
+	&in_render, &t2_last, rec_key,
 };
 
 static ULONG sum(const ULONG *l, ULONG n)

@@ -205,6 +205,8 @@ int m68k_compat(u32 frame, u32 vec)
 #define MAXPATCH 16
 static u16 stubs[MAXPATCH][9];
 static int npatch;
+/* save states: a program that has jumps to them goes on after a restart too */
+const struct sv_ent sv_m68k[] = { { 0x43, 0, sizeof stubs, stubs }, { 0x44, 0, sizeof npatch, &npatch }, { 0 } };
 
 SMALL void m68k_patch_handler(u32 h)
 {

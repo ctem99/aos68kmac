@@ -22,8 +22,8 @@ Test machine, totals of the test suite removed on 2026-12-24, speed and memory f
 
 ## Quadra 800: specifications
 
-The machine that the port is made for, as built by Apple. Source: Apple's developer note for the Macintosh Centris 610,
-Centris 650 and Quadra 800, chapter 1 (Tables 1-1 and 1-4) and chapter 2.
+Machine of the port, as built by Apple. Source: Apple's developer note for the Macintosh Centris 610, Centris 650 and Quadra 800, chapter 1 (Tables 1-1
+and 1-4) and chapter 2.
 
 | Part | Quadra 800 |
 |---|---|
@@ -40,13 +40,12 @@ Centris 650 and Quadra 800, chapter 1 (Tables 1-1 and 1-4) and chapter 2.
 | Ports | 2 ADB, 2 serial |
 | Expansion | 3 NuBus slots, 1 processor-direct slot |
 
-Differences of the emulated machine that concern the tests: qemu has no model of the caches and of the bus timing, and
-offers 8 and 32 bits per pixel, not 16.
+Differences of the emulated machine that concern the tests: no model of the caches and of the bus timing; 8 and 32 bits per pixel, not 16.
 
 ## Suite totals
 
-In order of time, up to the removal of the suite. The number of tests grew with the port. "Second run": a test that failed in the whole run and passed
-when repeated.
+Order: by time, up to the removal of the suite. The number of tests grew with the port. "Second run": a test that failed in the whole run and
+passed when repeated. Contents: totals on record; later runs, without a recorded total, in "Runs since 2026-12-17" below.
 
 | Date | Conditions | Passed | Failures and repeats |
 |---|---|---|---|
@@ -55,30 +54,28 @@ when repeated.
 | 2026-12-01 | | 25 of 25 | paula on its second run |
 | 2026-12-01 | installer of the CD added | 21 of 21 | |
 | 2026-12-01 | MIDI and serial added | 30 of 31 | paula, timing of a qemu without the patch qemu-darwin-poll |
-| 2026-12-01 | disk driver and install CD added | 33 of 33 | |
+| 2026-12-01 | disk driver and installer CD added | 33 of 33 | |
 | 2026-12-05 | | 41 of 41 | |
-| 2026-12-05 | two further systems for the test sysfolder | 44 of 44 | |
+| 2026-12-05 | two further volume images for the test sysfolder (ClassicWB ADVSP, OS 3.9) | 44 of 44 | |
 | 2026-12-07 | | 41 of 42 | hwtest, a fault of the tone measurement; passed after its correction |
 | 2026-12-10 | first run on arm64 | 39 of 43 | faults of the test harness and one of the cartridge: midi, xfer and macvol passed after correction, paula failed |
 | 2026-12-11 | 4 MB of chip RAM | 40 of 49 | faults and outdated references, corrected afterwards |
 | 2026-12-11 | host load 33 to 123 | 40 of 44 | release, paula, hwtest, sound |
 | 2026-12-11 | 4 MB of chip RAM | 48 of 49 | paula |
-| 2026-12-11 | two further systems for the test sysfolder | 52 of 53 | ramfree, 16 bytes below the reference |
+| 2026-12-11 | two further volume images for the test sysfolder (ClassicWB ADVSP, OS 3.9) | 52 of 53 | ramfree, 16 bytes below the reference |
 | 2026-12-11 | | 49 of 49 | |
 | 2026-12-17 | | 52 of 52 | |
 | 2026-12-17 | 4 MB of chip RAM | 52 of 52 | 50 in the whole run; auto and ramfree after correction of the tests |
 | 2026-12-17 | 8 MB of chip RAM | 50 of 52 | hwtest under a host load of 55; ramfree |
 | 2026-12-17 | 8 MB of chip RAM | 57 of 57 | 53 in the whole run; netlog, eclock and windows after a build of their programs, ramfree against a new reference |
 | 2026-12-17 | 8 MB of chip RAM | 58 of 58 | 57 in the whole run, sprites, seriallink and dmahigh on their second run; ramfree against a new reference |
-| 2026-12-22 | other runs beside it | 82 of 83 | 78 in the whole run; sound and hwprobe, which the load of the host had failed, on repeats; traps and macmonitor after corrections of the tests: a program's line in the log split by a line of the cartridge, the field bit read while the system's vertical blank server sets it, and a wait for the tick that ended without one. ramfree fails: see below |
-| 2026-12-22 | host load 23 to 92 | 82 of 83 | 80 in the whole run; hwprobe and hwtest, which timed against the host's clock, after they were put on qemu's instruction counter. ramfree fails: the same free fast RAM as in the row before, see below. Its repeat ended early, as the test took the desktop of AROS in NTSC for one with a window open; corrected |
-
-Totals on record. Later runs, without a recorded total: next section.
+| 2026-12-22 | other runs at the same time | 82 of 83 | 78 in the whole run; sound and hwprobe, failed by the load of the host, on repeats; traps and macmonitor after corrections of the tests: a program's line in the log split by a line of the cartridge, the field bit read while the system's vertical blank server sets it, and a wait for the tick that ended without one. ramfree fails: "Runs since 2026-12-17" below |
+| 2026-12-22 | host load 23 to 92 | 82 of 83 | 80 in the whole run; hwprobe and hwtest, timed against the host's clock, after their change to qemu's instruction counter. ramfree fails: the same free fast RAM as in the row before, "Runs since 2026-12-17" below. Its repeat ended early: the test identified the desktop of AROS in NTSC as one with a window open; corrected |
 
 ## Runs since 2026-12-17
 
-Runs of the whole suite, and runs of the tests that a change concerns. The date is that of the record. "Layouts": `make
-layouttest`, tests of the suite on 9 perturbed memory layouts.
+Contents: runs of the whole suite, and runs of the tests that a change concerns. Date: that of the record. "Layouts": `make layouttest`, tests of the
+suite on 9 perturbed memory layouts. Not listed: tests of work that is not merged.
 
 | Date | Run | Result |
 |---|---|---|
@@ -92,31 +89,32 @@ layouttest`, tests of the suite on 9 perturbed memory layouts.
 | 2026-12-17 | lines of a field: beam (PAL 50.05 Hz, NTSC 59.57 Hz), wb_bench | passed |
 | 2026-12-17 | c2p shortcut in games: wb_bench, speed, sprites, records; layouts | passed; 9 of 9 |
 | 2026-12-17 | NTSC chip set: ntsc, menu, profiles, traps, sound, paula, wb_bench, auto, records, hwprobe, eclock, beam, speed; layouts | passed; 9 of 9 |
-| 2026-12-19 | whole suite, 8 MB of chip RAM | passed but for ramfree, which was short of its reference by the same amount at the default size; layouts 9 of 9 |
+| 2026-12-19 | whole suite, 8 MB of chip RAM | passed except ramfree, short of its reference by the same amount at the default size; layouts 9 of 9 |
 | 2026-12-19 | speed after that change, 216 values | 211 equal, the others within +1.0 % |
-| 2026-12-19 | whole suite with two further systems, for the drives and folders | carried out before the merge; result not recorded in figures |
+| 2026-12-19 | whole suite with two further volume images (ClassicWB ADVSP, OS 3.9), for the drives and folders | carried out before the merge; result not recorded in figures |
 | 2026-12-19 | installer, Mac volumes: profile, cdfs, macvol | passed |
 | 2026-12-21 | disc changer: cdchange, cdfs, cdinstall, toolbox, extras, macvol; layouts | passed; 9 of 9 |
 | 2026-12-21 | window of the image tools: gui, aosmac, cdinstall | passed |
 | 2026-12-22 | speed on 40.068 A1200, 223 values within 15 % of the reference | passed on the second run; in the first one value was outside the limit, SCSI reads of 512 bytes, 11,276 a second against 14,348 |
-| 2026-12-22 | supplied images driven through their own installers by hand, beside the test media: a set of 6 floppy disks with version 3.0 of the system, the CD of version 3.5 | both start from the hard drive alone. The CD's installer updates an installed 3.1 and refuses an empty partition; with the CD out its desktop asks for the CD's volume, as the background picture's setting that the installer leaves names a file on it |
-| 2026-12-22 | the Litil Divil CD32 disc started on a loaded host: 20 at once in real time, 16 at once in guest time (-icount) | 6 and 16 went past the logos: the program waits for one exact count of frames, which a slow round misses |
-| 2026-12-22 | layouts, chip set CD32, new renderer paths and the chip register fixes in | 9 of 9 |
-| 2026-12-22 | ramfree on 40.068 A1200 against the state before the day's changes | free fast RAM 8,632 bytes less (images rom and bench: 62,047,456 and 62,047,488), 8,296 less (release: 62,111,472); both states are below the reference, the one before by 1,632 to 2,144 bytes |
-| 2026-12-22 | speed on 40.068 A1200 in turn with the state before the day's changes, two runs each, one core of the host busy with other work; 223 values, 40 of them zero in every run | 152 of the 183 others within 2 %. Shorter: a scrolling frame without reuse in 32 colours 55,487 to 12,155 us, hires 16 colours 47,985 to 12,959, hires interlace 97,144 to 22,423; full frame in lores 256 colours 38,406 to 34,358, super-hires 57,281 to 51,205. Longer: at most 3.4 %, among them full frame in lores 32 colours 29,196 to 30,187 us and scrolling frames 2.0 to 3.4 %; two counts of 1 to 5 grew by one. All values are equal in both runs of a state but the SCSI reads of 512 bytes, 13,441 and 13,228 a second before, 11,885 and 13,214 after; that value alone was outside the limit of 15 % in one of the two runs |
-| 2026-12-23 | E-clock readings up to now, chip set SAGA, CD music, the chips against Minimig and WinUAE: eclock, traps, paula, vbr0, windows, sprites, shres, ham, regs, copdma, hwtest, saga, savestate, akiko, cdda, menu, profiles; layouts; tests/chipref | 17 of 17, paula on the third run (twice a log line read in pieces on a loaded host; the test reads whole lines now); 9 of 9; no case differs, 20 of 20 faults put in found |
+| 2026-12-22 | supplied images installed by hand with their own installers, in addition to the test media: a set of 6 floppy disks with AmigaOS 3.0, the CD of AmigaOS 3.5 | both start from the hard drive alone. The CD's installer updates an installed 3.1 and refuses an empty partition. With the CD removed the desktop asks for the CD's volume: the background picture's setting left by the installer names a file on it |
+| 2026-12-22 | the Litil Divil CD32 disc started on a loaded host: 20 at once in real time, 16 at once in guest time (-icount) | 6 and 16 passed the logos: the program waits for one exact count of frames, and a slow round misses it |
+| 2026-12-22 | layouts, with chip set CD32, new renderer paths and the chip register corrections | 9 of 9 |
+| 2026-12-22 | ramfree on 40.068 A1200 against the state before the day's changes | free fast RAM 8,632 bytes less (images rom and bench: 62,047,456 and 62,047,488), 8,296 less (release: 62,111,472); both states are below the reference, the earlier one by 1,632 to 2,144 bytes |
+| 2026-12-22 | speed on 40.068 A1200 in turn with the state before the day's changes, two runs each, one core of the host in use by other work; 223 values, 40 of them zero in every run | 152 of the 183 others within 2 %. Shorter: a scrolling frame without reuse in 32 colours 55,487 to 12,155 us, hires 16 colours 47,985 to 12,959, hires interlace 97,144 to 22,423; full frame in lores 256 colours 38,406 to 34,358, super-hires 57,281 to 51,205. Longer: at most 3.4 %, among them full frame in lores 32 colours 29,196 to 30,187 us and scrolling frames 2.0 to 3.4 %; two counts of 1 to 5 grew by one. All values are equal in both runs of a state except the SCSI reads of 512 bytes, 13,441 and 13,228 a second before, 11,885 and 13,214 after; only that value was outside the limit of 15 % in one of the two runs |
+| 2026-12-23 | E-clock readings up to the present time, chip set SAGA, CD music, the chips against Minimig and WinUAE: eclock, traps, paula, vbr0, windows, sprites, shres, ham, regs, copdma, hwtest, saga, savestate, akiko, cdda, menu, profiles; layouts; tests/chipref | 17 of 17, paula on the third run (twice a log line read in pieces on a loaded host; test corrected to read whole lines); 9 of 9; no case differs, 20 of 20 inserted faults found |
 | 2026-12-23 | speed on 40.068 A1200 against the state before, one run each | 223 values within 15 % of the reference; of 153 not zero 136 within 2 %. Longer: hires 16 colours scrolled sideways 24,287 to 27,323 us, the 256-colour c2p frame 25,970 to 27,410, a pointer move 235 to 255; shorter: lores 32 colours sideways 29,124 to 26,044, HAM6 without reuse 80,390 to 70,373 |
-| 2026-12-23 | the whole suite on 40.068 A4000, host load 36 to 46; layouts | 86 of 86: 78 in the whole run; aosmac, gui and the four of the install CD on a second run with their images given, paula on a repeat (attached channels, timed on a loaded host), regs after a correction of the test: it compared the beam's line in VPOSR with WinUAE's. 9 of 9. ramfree and speed against the references of this ROM, taken the same day |
-
-Tests of work not yet merged are not listed.
+| 2026-12-23 | the whole suite on 40.068 A4000, host load 36 to 46; layouts | 86 of 86: 78 in the whole run; aosmac, gui and the four of the installer CD on a second run with their images given, paula on a repeat (attached channels, timed on a loaded host), regs after a correction of the test: it compared the beam's line in VPOSR with WinUAE's. 9 of 9. ramfree and speed against the references of this ROM, taken the same day |
 
 ## Speed
 
-Measured by HWProbe SPEED (diagnostics.md "Speed set"), Kickstart 40.063. With `qemu -icount` the time is counted from
-the instructions carried out: the figures hold for a comparison of two builds in qemu and are no measure of a Quadra
-800, whose bus and caches are not modelled.
+| Subject | Data |
+|---|---|
+| Program | HWProbe SPEED (diagnostics.md "Speed set") |
+| Kickstart | 40.063 |
+| Time | `qemu -icount`: counted from the instructions carried out |
+| Validity | comparison of two builds in qemu; no measure of a Quadra 800, whose bus and caches are not modelled |
 
-First recorded and present reference values, a selection. Lower is faster, but for KB/s.
+First recorded and last reference values, a selection. Lower is faster, except for KB/s.
 
 | Quantity | Unit | First | 2026-12-21 |
 |---|---|---|---|
@@ -141,9 +139,9 @@ First recorded and present reference values, a selection. Lower is faster, but f
 | SCSI read 64 KB | KB/s | 32504 (2026-12-05) | 67476 |
 | SCSI write 64 KB | KB/s | 35467 (2026-12-05) | 65707 |
 
-The scrolling frames are measured anew since 2026-12-25: us per drawn frame. Before, a group's time was divided by its eight steps,
-however many frames had been drawn in them, so the "scrolling frame" values above and older ones are not comparable with these
-(bugs at c17ae1d2, Kickstart 40.068, qemu 11.1.2 with -icount shift=5,sleep=off, 640 x 480 in 256 colours):
+Scrolling frames since 2026-12-25: us per drawn frame. Before, a group's time was divided by its eight steps, whatever the number of frames drawn in
+them, so the "scrolling frame" values above and older ones are not comparable with these (bugs at c17ae1d2, Kickstart 40.068, qemu 11.1.2 with
+-icount shift=5,sleep=off, 640 x 480 in 256 colours):
 
 | Quantity | A line a step | A pixel sideways | Drawn whole ("no reuse") |
 |---|---|---|---|
@@ -151,7 +149,7 @@ however many frames had been drawn in them, so the "scrolling frame" values abov
 | Renderer, lores 256 colours, scrolling frame | 20940 | 34459 | 58769 |
 | Renderer, hires HAM8, scrolling frame | 23474 | 114359 | 110484 |
 
-The full frames are measured anew since 2026-12-26: whole frames alone, us per drawn frame (diagnostics.md "Hardware probe", Whole frames). The
+Full frames since 2026-12-26: whole frames alone, us per drawn frame (diagnostics.md "Hardware probe", Whole frames). The
 "full frame" values above and older ones are not comparable with these (bugs at 7132fe3f, Kickstart 40.068 A1200, qemu 11.1.2 with
 -icount shift=5,sleep=off, 640 x 480 in 256 colours; four starts within 0.5 %):
 
@@ -167,16 +165,20 @@ The full frames are measured anew since 2026-12-26: whole frames alone, us per d
 | Renderer, lores 256 colours, c2p frame | 63110 | - |
 | Renderer, lores 256 colours, c2p frame, shortcut | 37222 | - |
 
-Five runs of one build lay within 0.5 % in each of the 24 scrolling lines, and so did a build with 16 KB more in the renderer's
-tables; every group drew 8 frames in 8 steps. Taken anew by `HWProbe SPEED RENDER`, on both builds of a comparison with the same qemu.
+Scatter: five runs of one build within 0.5 % in each of the 24 scrolling lines, a build with 16 KB more in the renderer's tables likewise; every group
+drew 8 frames in 8 steps. New measurement: `HWProbe SPEED RENDER`, on both builds of a comparison with the same qemu.
 
-All values: boot/tests/history/speed.csv in git (bench.md, opening), 46 reference sets from 2026-12-05 to
-2026-12-21. A column is one set, named by its date and its number on that day. A set may hold values
-carried over from the set before. An empty field: not measured in that set, or no qemu build recorded.
-References of the suite, those for Kickstart 40.068 A1200 included: boot/tests/ref/, likewise in git.
+| Record | Data |
+|---|---|
+| All values | boot/tests/history/speed.csv in git (bench.md, opening), 46 reference sets from 2026-12-05 to 2026-12-21 |
+| Column | one set, named by its date and its number on that day; it may hold values carried over from the set before |
+| Empty field | not measured in that set, or no qemu build recorded |
+| References of the suite, those for Kickstart 40.068 A1200 included | boot/tests/ref/, likewise in git |
 
 ## Free memory
 
-Free chip and fast RAM at the desktop with 64 MB, measured by the test ramfree:
-boot/tests/history/ram.csv in git (bench.md, opening), 11 reference sets from 2026-12-11 to 2026-12-17, in the form of
-speed.csv. The names rom, bench, release, aros and macfs are those of the images in memory.md "Free at the desktop".
+| Subject | Data |
+|---|---|
+| Quantity | free chip and fast RAM at the desktop with 64 MB, measured by the test ramfree |
+| Record | boot/tests/history/ram.csv in git (bench.md, opening), 11 reference sets from 2026-12-11 to 2026-12-17, in the form of speed.csv |
+| Names rom, bench, release, aros and macfs | those of the images in memory.md "Free at the desktop" |

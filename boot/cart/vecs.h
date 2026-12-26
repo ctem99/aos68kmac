@@ -115,9 +115,8 @@ void spr_frame(const u16 *r);
 void spr_fmode(u16 f);
 void spr_move(u16 reg, u16 v);
 #define SPR_NP 31                        /* sprite.c: entries of a line, the 8 sprites and pieces */
-#define SPR_CQ 24576                     /* bytes of the lines kept for CLXDAT in fast RAM (spr_cq); without it the last SPR_CQ0 longs of SPR_ENT */
-#define SPR_CQ0 256
-#define SPR_ENT (SPR_NP * 9 + 82 * 4 + SPR_CQ0)   /* longs of the entries, of a line's sprites by groups and of SPR_CQ0 */
+#define SPR_CQ 24576                     /* bytes of the lines kept for CLXDAT (spr_cq) */
+#define SPR_ENT (SPR_NP * 9 + 82 * 4)     /* longs of the entries and of a line's sprites by groups */
 extern u8 *spr_cq;                       /* sprite.c Collisions on demand */
 extern int spr_cqm;
 extern u32 *spr_ent;                     /* in exec memory (vecs.c rnd_alloc) */
@@ -261,8 +260,8 @@ void c2p_rec(struct rc_c2p *c);                  /* vecs.c: a record's c2p routi
 struct sv_ent { u8 id, flags; u16 bytes; const void *at; };
 #define SVF_LIVE 1
 #define SVF_PTR  2                               /* at: the address of a pointer to it */
-extern const struct sv_ent sv_vecs[], sv_paula[];
-void paula_follow(void);                         /* a state was loaded: Paula's time goes on from now */
+extern const struct sv_ent sv_vecs[], sv_paula[], sv_m68k[];
+void paula_follow(u32 clk);                         /* a state was loaded: Paula's time goes on from now */
 void paula_mem(u16 *q);                          /* paula.c: the output ring's memory (vecs.c rnd_alloc) */
 extern volatile u8 sav_req;                      /* adb.c: 1 the save key, 2 the load key, + 16 * file slot */
 void sav_c2p(void), sav_follow(void);            /* vecs.c: before a save or load; after a load's cells */
@@ -284,8 +283,9 @@ extern u16 irq_late;                                    /* vecs.c vecs_enable: a
 extern signed char irq_new;                              /* chip.c custom_write: INTENA or INTREQ written with SET */
 int  vecs_disp(int ipl, int bit);                /* vecs.c: INTREQ bit set up for cart.S l6_disp from another interrupt, or -1 */
 void beam_live(void);                            /* vecs.c: VPOSR/VHPOSR cells from the VIA clock now */
-void cop_stop(void);                             /* vecs.c: DMACON written, the copper's DMA goes off */
-void cop_jump(void);                             /* vecs.c: COPJMP1 written by the CPU */
+void cop_stop(u16 v);                       /* vecs.c: DMACON is written with v: the copper's DMA goes on or off (before dmacon changes) */
+void cop_go(u32 off);                       /* vecs.c: COPJMP1, COPJMP2 (off) strobed; 0: DMACON written while cop_idle is set */
+extern u8 cop_idle;                         /* vecs.c: the copper was started with its DMA off */
 void beam_set(void);                             /* vecs.c: the beam's lines and line time from BEAMCON0, HTOTAL, VTOTAL */
 void beam_vposw(u16 v);                          /* vecs.c: VPOSW written by the CPU (LOF) */
 void joy_test(u16 v);                            /* vecs.c: JOYTEST written by the CPU (the four counters' bits 7-2) */
