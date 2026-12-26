@@ -374,6 +374,9 @@ table", at address 0 as on a 68000.
   - The renderer reads a list at one moment, mostly some 40 lines into the frame. A list the frame begins with, or that a strobe
     starts, is read then too, and its first moves, which the beam has passed already, keep the values they had (struct cslot, top):
     a program with two lists in turn changes the one on screen as soon as its top is done.
+  - Cost (HWProbe SPEED, qemu, 32 ns an instruction, 2026-12-26): a tick 25.06 -> 25.28 us, a read of VHPOSR 11.23 -> 11.41, a write of INTREQ at
+    a Line-A site 5.96 -> 6.09; an unchanged frame 215 -> 217 us (lores 32 colours), 377 -> 381 (hires interlace), of it copper and signatures 136 -> 137
+    to 140.
 - WAIT and SKIP compare the bits their second word enables (cart/vecs.c cop_meet; V7 always, [HRM] hard_2 "Copper"). With the
   "blitter finished disable" bit clear the copper waits for the blitter as well: what the list shows after such a WAIT comes at
   the end of the list's own last blit (cop_be, by the cycles below, as the list is read), and the moves that act wait for
