@@ -450,8 +450,8 @@ bench/fstest on CD0: (ISO 9660 with Joliet, the five mounts of cdfs/install.py) 
 - Mounted with the WRITE option: the volume is made whole (macfs/libhfs/mend.c: what a power cut explains is mended from the leaves of the two
   trees; console line "hfs: volume was not unmounted, it was made whole and stays marked in use") and is then writable. It keeps that mark
   through every flush and unmount, so a Mac still sees that it needs a check.
-- Mounted with the WRITE option, with a fault that no cut explains: left unchanged, and read only until something else has repaired it (console line "hfs: volume was not unmounted
-  and has faults that are not mended here, it is read only", and the fault).
+- Mounted with the WRITE option, with a fault that no cut explains: left unchanged, and read only until something else has repaired it (console line
+  "hfs: volume was not unmounted and has faults that are not mended here, it is read only", and the fault).
 - Marked clean again by a Mac or a check program: treated as clean at the next mount.
 - Mounted without WRITE: nothing on it is changed.
 
@@ -465,7 +465,7 @@ information block is no part of a cycle: it is written after one, by the flush o
 | 1 | file data, into blocks that nothing on the medium names |
 | 2 | the bitmap with the blocks newly used |
 | 3 | the nodes of the extents tree, then those of the catalog; in each tree a new leaf before the one that hands records to it; a thread before its folder when it is made and after it when it goes; a renamed object under its new name before the old one goes |
-| | in each tree after its leaves: the index from below, then the header (at a flush, and in a cycle in which a node was split or freed or got another first key) |
+| 3, in each tree after its leaves | the index from below, then the header (at a flush, and in a cycle in which a node was split or freed or got another first key) |
 | 4 | last, the bitmap with the blocks freed, which are given out again only from there on |
 
 A cycle ends early when a second node would split, when changes of opposite order meet, or when they fill the cache. The leaves, read by their
@@ -508,8 +508,8 @@ the next start on.
   same build, and adds none where there is none.
 - Written: files with their resource forks, type and creator, folders, names, dates, and the metadata files with protection bits and comments, as
   on HFS.
-- Order: before the first write the header without the mark "cleanly unmounted"; file data goes to the medium at once; the catalog and the counts within a second of a write and at Flush, Inhibit and ShutDown; the
-  header with the mark last (hfspw.c, comment at its head).
+- Order: before the first write the header without the mark "cleanly unmounted"; file data goes to the medium at once; the catalog and the counts
+  within a second of a write and at Flush, Inhibit and ShutDown; the header with the mark last (hfspw.c, comment at its head).
 - Read only: a volume that is locked, was not unmounted cleanly, has an unknown version, has used up its file numbers, has a journal with pending
   changes or one not set up, has a damaged header or a second header that differs from the first, or has a catalog of an unknown format.
   Console line "[fs] Not writable: <volume> (<reason>)", and the requester of "Volumes that take no changes" above. Release builds have no console
