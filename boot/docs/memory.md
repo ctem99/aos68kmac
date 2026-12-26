@@ -259,7 +259,7 @@ the cartridge's room given to fast RAM.
 |---|---|---|---|
 | idle cartridge pages that code took: 6, RELEASE=1 4 (2 and 17 are left, link map of 2026-12-25) | 24,576 | 16,384 | ReadEClock, the serial link, the virtual sprite, the c2p shortcut and others; a page comes back when cart_room reaches the next multiple of 4,096 |
 | the lines kept for CLXDAT (cart/vecs.h SPR_CQ) and their fields in struct rtab | 25,888 | 25,888 | collisions are worked out only when a program reads CLXDAT, not at every line of every frame; such programs run where exec cannot be called, so the memory is taken at the start |
-| per-line tables, 312 lines (43,208 against 40,664) | 2,544 | 2,544 | the line records' second key and the sprite signatures of the lines |
+| per-line tables, 312 lines (43,208 against 40,664; 42,256 since 2026-12-26) | 2,544 | 2,544 | the line records' second key and the sprite signatures of the lines |
 | the second kept copper list: its ci moves, two records | 2,312 | 2,312 | programs that switch between two lists (interlace, double buffering) have neither read again |
 | the copper interrupt moves (ci, 256 of 8 bytes) | 2,048 | 2,048 | moved out of the cartridge, which has no room for them |
 | Paula's output ring, 2048 stereo samples | 8,192 | 8,192 | the same |
@@ -507,10 +507,10 @@ Runs of the removed suite (bench.md, opening) in qemu, 64 MB of RAM; bytes:
   chip RAM). The desktop's fast allocations that no longer fit there come out of the largest block. ramfree compares it with its reference less at most
   the chip RAM added.
 
-The renderer's lines past 311 (a programmed beam, cartridge.md "The beam") take fast RAM only once a beam has them: 1,088
-bytes and 135 a line, 43,208 for the 312 lines of the start, 72,100 for 526 lines, 139,328 for 1,024 (cart/vecs.c ln_set, ln_fit).
+The renderer's lines past 311 (a programmed beam, an interlaced picture's second field; cartridge.md "The beam", "Interlace") take RAM only once a picture has them: 2,632
+bytes and 127 a line, 42,256 for the 312 lines of the start, 69,436 for 526 lines, 81,880 for an interlaced picture of 312 a field, 132,680 for 1,024 (cart/vecs.c ln_set, ln_fit).
 Nothing is set aside for a program that has the machine for itself: its larger tables come from exec's lists when its beam
-has the lines, beside the start's 43,208 bytes, and go back when it ends. Set aside at every start they would be 28,892 bytes for 526 lines, 96,120 for 1,024.
+has the lines, beside the start's 42,256 bytes, and go back when it ends. Set aside at every start they would be 27,180 bytes for 526 lines, 90,424 for 1,024.
 The lines kept for CLXDAT (cartridge.md "Collisions on demand") take 24,576 bytes behind the copper's moves and 288 in struct rtab. The
 chips' module has 2,048 bytes for the collisions of each line (chips/chips.c cx_hit).
 

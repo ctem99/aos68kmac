@@ -133,7 +133,7 @@ extern u8 clx_rd, spr_cqp;           /* the program has read CLXDAT since the ta
 #define CX_ES 4
 struct cx;                               /* chips/chips.h */
 struct cx *spr_later(int m, int w, int g0, int g1, int x0, int res, int pw, u32 clx, int fl, const u8 *px, u8 am,
-               const u32 *pt, const s32 *d, int planes, int a, int b, int o1, int o2, int lim, int y);
+               const u32 *pt, int planes, int a, int b, int o1, int o2, int lim, int y);
 void spr_late(void);
 struct ch_ops;                           /* chips/chips.h */
 extern const struct ch_ops *co;          /* vecs.c: the chips' module, or 0 */
@@ -233,7 +233,7 @@ void low_open(void);                             /* chip.c: page 0 writable (the
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) written since the last call (M bits) */
 /* chip.c: the M-bit collector: users (bits of a byte per page) over regions, in exec
  * memory (vecs.c mb_alloc); mb_take: the pages of [lo, hi) written since user id took them last */
-enum { MBU_RND, MBU_DX, MBU_RTG, MBU_COP, MBU_SPR, MBU_SAV, MBU_CHUNKY };   /* renderer, diagnostic table (chip_mod_pages), rtg_shadow,
+enum { MBU_RND, MBU_DX, MBU_RTG, MBU_COP, MBU_RND2, MBU_SAV, MBU_CHUNKY };   /* renderer, diagnostic table (chip_mod_pages), rtg_shadow,
                                                        * copper list reuse, idle frames (sprite pages), save states
                                                        * (sav.c); 6-7 free */
 #define MB_REGIONS 2                             /* chip RAM with its mirrors below 2 MB; Picasso96 board memory in RAM */
