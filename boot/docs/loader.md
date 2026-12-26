@@ -40,8 +40,8 @@ Keys:
 | D | the same | hardware test (diagnostics.md "Hardware test") |
 | M | at the Mac startup only: read once, at the start of stage 2, not in the countdown; goes before P, D and F | the Mac's next startup disk (Mac OS); neither the disk nor the startup disk chosen in PRAM is written, and the next startup without the key is AmigaOS again |
 
-Countdown picture (s2boing.c; stage2.c splash_*): the ball of Commodore's demo Boing! (1984) in its room, drawn by stage 2 on the startup disk alone,
-while the Mac ROM still runs.
+Countdown picture (s2boing.c; stage2.c splash_*): the ball of Commodore's demo Boing! (1984), bouncing in its room. Code: in stage 2 on the startup
+disk alone. Drawn while the Mac ROM still runs.
 
 | Subject | Data |
 |---|---|
