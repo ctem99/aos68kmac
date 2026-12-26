@@ -50,7 +50,7 @@ AMIGA_PART ?= $(HOME)/Documents/WinUAE/HDF/WB31-CLEAN.hdf
 SINGLE  = $(O)/HD0_512-single.hda
 
 all: $(OUT) $(O)/vecs.elf
-	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(O)/pad.mod $(FOLDERFS) $(MACFS) $(HWT) $(OUT)
+	$(SCAN) $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/chunky.mod $(O)/savestate.mod $(O)/chips.mod $(O)/pad.mod $(FOLDERFS) $(MACFS) $(HWT) $(OUT)
 
 ocs:
 	$(MAKE) O=out/ocs CHIPSET=ocs all
@@ -63,7 +63,7 @@ ocs:
 # "make RELEASE=1 parts": the shipped parts (docs/release.md), in out/release, scanned. What the image tool takes of them stands in hosttool.py PARTS:
 # a part made here and missing there reaches no image.
 PARTS = $(O)/macdrv.bin $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/hwtest/hwtest.img \
-        $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(O)/pad.mod $(O)/folderfs/FolderFileSystem $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
+        $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/chunky.mod $(O)/savestate.mod $(O)/chips.mod $(O)/pad.mod $(O)/folderfs/FolderFileSystem $(O)/ShutDown $(O)/Floppy $(O)/LoadRecords
 parts: $(PARTS)
 	$(MAKE) -C p96 O=$(abspath $(O))/p96 RELEASE=$(RELEASE)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
@@ -269,15 +269,15 @@ $(O)/akiko.mod: $(O)/ak_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
 	$(CHKBIN) $(O)/akiko.elf
 	$(PY) p96/elf2hunk.py --bss $(O)/akiko.elf $@ > /dev/null
 
-# SAGA module (saga/saga.c, docs/cartridge.md "Chip set SAGA"): SAGA's chunky plane, loaded only for that chip set; a load
-# file like Akiko's (mkimage.py --saga)
-$(O)/sg_mod.o: CF = -fno-auto-inc-dec -fomit-frame-pointer
-$(O)/sg_mod.o: saga/saga.c $(O)/sg_mod.o.cmd | $(O)
+# Chunky module (chunky/chunky.c, docs/cartridge.md "Chip set Chunky"): the chunky plane, loaded only for that chip set; a load
+# file like Akiko's (mkimage.py --chunky)
+$(O)/chunky_mod.o: CF = -fno-auto-inc-dec -fomit-frame-pointer
+$(O)/chunky_mod.o: chunky/chunky.c $(O)/chunky_mod.o.cmd | $(O)
 	$(CCMD) $(DEP) -c $< -o $@
-$(O)/saga.mod: $(O)/sg_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
-	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/saga.elf $(O)/sg_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
-	$(CHKBIN) $(O)/saga.elf
-	$(PY) p96/elf2hunk.py $(O)/saga.elf $@ > /dev/null
+$(O)/chunky.mod: $(O)/chunky_mod.o cart/bootmenu/bm_mod.ld p96/elf2hunk.py
+	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/chunky.elf $(O)/chunky_mod.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	$(CHKBIN) $(O)/chunky.elf
+	$(PY) p96/elf2hunk.py $(O)/chunky.elf $@ > /dev/null
 
 # Game pad's module (pad/pad.c, docs/devices.md "Game pads (ADB)"): loaded only when stage 2 found an ADB game pad; a load
 # file like Akiko's (mkimage.py --pad)
@@ -399,8 +399,8 @@ MACFS = $(O)/macfs/MacFileSystem.boot
 $(MACFS): $(shell find macfs -type f -not -path 'macfs/host/*') cd32/cdd.S cd32/cdd.c cd32/cdda.h cd32/freeanim.S p96/elf2hunk.py net/chkops.py deps.mk | $(O)
 	$(MAKE) -C macfs O=$(abspath $(O))/macfs RELEASE=$(RELEASE)
 
-MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS) --macfs $(MACFS) --kick $(O)/kickfile.mod --akiko $(O)/akiko.mod --saga $(O)/saga.mod --save $(O)/savestate.mod --chips $(O)/chips.mod --pad $(O)/pad.mod
-IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(O)/pad.mod $(FOLDERFS) $(MACFS) $(DRIVER) \
+MODS = --menu $(O)/bootmenu.mod --drives $(O)/drives.mod --folder $(FOLDERFS) --macfs $(MACFS) --kick $(O)/kickfile.mod --akiko $(O)/akiko.mod --chunky $(O)/chunky.mod --save $(O)/savestate.mod --chips $(O)/chips.mod --pad $(O)/pad.mod
+IMGDEPS = $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/chunky.mod $(O)/savestate.mod $(O)/chips.mod $(O)/pad.mod $(FOLDERFS) $(MACFS) $(DRIVER) \
           $(KSROM) $(KSEXT) $(KSSEL) mkimage.py hfswrite.py $(ROMDATA) $(HWT)
 $(OUT): $(IMGDEPS)
 	$(PY) mkimage.py $(DRIVER) $(O)/stage1.bin $(O)/stage2.bin $(O)/cart.bin $(KSROM) $$(cat $(O)/alloc.txt) $@ $(MODS) --hwtest $(HWT) $(KSEXTARG)
@@ -451,7 +451,7 @@ $(O)/MacChipset: monitor/macchipset.c monitor/macchipset.h p96/macmodes.h cart/d
 release: all p96 macfs toolboxfs
 	$(MAKE) scan
 scan:
-	$(PY) scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/saga.mod $(O)/savestate.mod $(O)/chips.mod $(O)/pad.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
+	$(PY) scan.py $(O)/macdrv.bin $(O)/stage2.bin $(O)/cart.bin $(O)/bootmenu.mod $(O)/drives.mod $(O)/kickfile.mod $(O)/akiko.mod $(O)/chunky.mod $(O)/savestate.mod $(O)/chips.mod $(O)/pad.mod $(O)/folderfs/FolderFileSystem $(O)/hwtest/hwtest.img $(O)/HD00_512.hda $(O)/p96/Mac.card \
 	  $(wildcard $(O)/macfs/MacFileSystem $(O)/macfs/MacFileSystem.boot $(O)/macfs/MacFileSystem.hfsplus $(O)/macfs/MacFileSystem.hfspluswrite $(O)/macfs/MacFileSystem.iso $(O)/toolboxfs/ToolboxFileSystem $(O)/macfloppy/macfloppy.device $(O)/macfloppy/EjectFloppy) $(wildcard $(O)/HD0_512-single.hda) $(wildcard $(O)/Install) $(SCAN_EXTRA)
 .PHONY: release scan
 
@@ -950,16 +950,16 @@ out/akitest: bench/akitest.c cart/diag.h bench/mkhunk.py stage2.ld out/akitest.c
 	$(PY) bench/mkhunk.py out/akitest.bin $@
 .PHONY: akitest
 
-# bench/sagatest: the chunky plane of the chip set SAGA (saga/saga.c): formats, resolutions, modulo, colours
-sagatest: out/sagatest
-out/sagatest: CF = -mpcrel -fomit-frame-pointer
-out/sagatest: bench/sagatest.c bench/mkhunk.py stage2.ld out/sagatest.cmd | out
-	$(CCMD) $(DEP) -c bench/sagatest.c -o out/sagatest.o
-	$(LD) --defsym BASE=0 -T stage2.ld -o out/sagatest.elf out/sagatest.o
-	$(CHKBIN) out/sagatest.elf
-	$(OBJCOPY) -O binary out/sagatest.elf out/sagatest.bin
-	$(PY) bench/mkhunk.py out/sagatest.bin $@
-.PHONY: sagatest
+# bench/chunkytest: the chunky plane of the chip set Chunky (chunky/chunky.c): formats, resolutions, modulo, colours
+chunkytest: out/chunkytest
+out/chunkytest: CF = -mpcrel -fomit-frame-pointer
+out/chunkytest: bench/chunkytest.c bench/mkhunk.py stage2.ld out/chunkytest.cmd | out
+	$(CCMD) $(DEP) -c bench/chunkytest.c -o out/chunkytest.o
+	$(LD) --defsym BASE=0 -T stage2.ld -o out/chunkytest.elf out/chunkytest.o
+	$(CHKBIN) out/chunkytest.elf
+	$(OBJCOPY) -O binary out/chunkytest.elf out/chunkytest.bin
+	$(PY) bench/mkhunk.py out/chunkytest.bin $@
+.PHONY: chunkytest
 
 # bench/ntsctest: the Agnus presented (VPOSR id, graphics' and exec's PAL/NTSC, the E-clock, VERTB, a timer.device delay,
 # a program record's Agnus at the takeover)

@@ -270,12 +270,14 @@ static struct Gadget *serGad;  /* aos68kmac: main page, Serial Options... */
 static BOOL capVideo(VOID), capSerial(VOID);
 
 #define WIDTH    640        /* HIRESLACE: fits the beam of every chip set, PAL and NTSC */
-#define HEIGHT   400
+#define HEIGHT   (400 - low)
 
 /* aos68kmac: the places every page is made with (docs/bootmenu.md "Layout"). Those that depend on the columns in sight
  * are variables, set by Places when the menu opens; the values here are those of a Mac screen 640 or more pixels wide */
 static UWORD bodyX = 20, bodyW = 600, pad = 10, colGap = 16, labelGap = 10;
 static BOOL  narrow;        /* the Mac's screen is narrower than the menu's: it shows its middle */
+#define LOW      16
+static UWORD low;           /* LOW on a Mac screen of fewer than 400 rows: the menu's screen has 384, each a row of the Mac's; else 0 */
 static VOID  Places(VOID);
 
 #define TITLE_Y  18                             /* baselines: the page's title, the line below it */
@@ -283,7 +285,7 @@ static VOID  Places(VOID);
 #define BODY_X   bodyX                          /* the body: boxes, centred between BODY_T and BODY_B */
 #define BODY_W   bodyW
 #define BODY_T   40
-#define BODY_B   354
+#define BODY_B   (354 - low)
 #define COL_W    ((BODY_W - colGap) / 2)        /* two half columns, at BODY_X and COL2_X */
 #define COL2_X   (BODY_X + BODY_W - COL_W)
 #define PAD      pad                            /* from a box's edge to its entries */
@@ -299,11 +301,11 @@ static VOID  Places(VOID);
 #define LIST_X   (BODY_X + 4)                   /* the text in a list at BODY_X; its head's baseline, its top and height */
 #define HEAD_Y   48
 #define LIST_Y   52
-#define LIST_H   212
-#define INFO3_Y  344                            /* baselines of the lines above the buttons */
-#define INFO2_Y  356
-#define INFO_Y   368
-#define BTN_Y    378                            /* the page's buttons */
+#define LIST_H   (212 - low)
+#define INFO3_Y  (344 - low)                            /* baselines of the lines above the buttons */
+#define INFO2_Y  (356 - low)
+#define INFO_Y   (368 - low)
+#define BTN_Y    (378 - low)                            /* the page's buttons */
 #define BTN_W    87
 #define BTN_H    14
 #define USE_X    68
@@ -388,7 +390,7 @@ static VOID  Places(VOID);
 #define MSG_HW_ECS             "ECS"
 #define MSG_HW_AGA             "AGA"
 #define MSG_HW_CD32            "CD32"
-#define MSG_HW_SAGA            "SAGA"
+#define MSG_HW_CHUNKY          "Chunky"
 #define MSG_HW_MEMORY          "Memory"
 #define MSG_HW_MAXIMUM         "Maximum"
 #define MSG_HW_CHIPONLY        "Chip Only"
@@ -737,6 +739,7 @@ static VOID InitGlobalData(struct GlobalData *gd)
 {
 UWORD            pens = (UWORD)~0;
 struct TagItem   taglist[2];
+struct Rectangle clip;
 struct BMConfig *config;
 
     config                                = AllocMem(sizeof(struct BMConfig),MEMF_CLEAR|MEMF_CHIP|MEMF_REVERSE);
@@ -794,11 +797,18 @@ struct BMConfig *config;
     taglist[1].ti_Tag  = TAG_DONE;
 
     Places();
+    /* the columns in sight; intuition keeps the pointer in them */
+    clip.MinX = narrow ? (WIDTH - HWINFO[5]) / 2 : 0;
+    clip.MinY = 0;
+    clip.MaxX = WIDTH - 1 - clip.MinX;
+    clip.MaxY = HEIGHT - 1;
     screen = OpenScreenTags(NULL,SA_Depth,        2,
                                  SA_Font,         &topazAttr,
                                  SA_Type,         CUSTOMSCREEN,
                                  SA_DisplayID,    HIRESLACE_KEY,
                                  SA_Height,       HEIGHT,
+                                 narrow ? SA_Width : TAG_IGNORE, WIDTH,
+                                 narrow ? SA_DClip : TAG_IGNORE, &clip,
                                  SA_Interleaved,  TRUE,
                                  SA_Draggable,    FALSE,
                                  SA_Quiet,        TRUE,
@@ -1022,10 +1032,14 @@ static BOOL hwValid(void);
 
 /* the body in the columns in sight: a Mac screen (HWINFO[5] wide) narrower than the menu's shows its middle. The body
  * then begins and ends two pixels inside it, and what lies between the entries is narrower, so that the fields lose
- * less: 239 pixels in a half column at 512 */
+ * less: 239 pixels in a half column at 512. On one lower than the menu's (HWINFO[6] rows) the menu's screen, the lists
+ * and the body are LOW rows shorter, and what stands below them moves up as much */
 static VOID Places(VOID)
 {
-ULONG w = hwValid() ? HWINFO[5] : 0;
+ULONG w = hwValid() ? HWINFO[5] : 0, h = hwValid() ? HWINFO[6] : 0;
+
+    if (h && h < HEIGHT)
+        low = LOW;
 
     if (w && w < WIDTH)
     {
@@ -1544,7 +1558,7 @@ ULONG             tag;
                                                  (ULONG)cd->cd_Rom.er_Product,
                                                  (cd->cd_Flags & CDF_BADMEMORY)?MSG_DEFECTIVE:MSG_WORKING);
 
-        PutText(gd,buf,82,cnt*10+55,-1,1);
+        PutText(gd,buf,82,cnt*(low ? 9 : 10)+55,-1,1);
 
         if (!(cd->cd_Rom.er_Type & ERTF_CHAINEDCONFIG))
             board++;
@@ -1559,13 +1573,15 @@ ULONG             tag;
     for (i = 0; i < 9; i++)
     {
         /* in the body: on a narrow screen the outer box and the first and the last column are a little narrower */
-        UWORD in = i ? 2 : 0, x0 = Max(boxes[i].MinX,BODY_X + in), x1 = boxes[i].MaxX;
+        UWORD in = i ? 2 : 0, x0 = Max(boxes[i].MinX,BODY_X + in), x1 = boxes[i].MaxX, y1 = boxes[i].MaxY;
 
         if (x1 > BODY_X + BODY_W - 1 - in)
             x1 = BODY_X + BODY_W - 1 - in;
+        if (y1 > BODY_B - 2)
+            y1 -= low;
         DrawBevelBox(&screen->RastPort,x0,boxes[i].MinY,
                                        x1-x0+1,
-                                       boxes[i].MaxY-boxes[i].MinY+1,
+                                       y1-boxes[i].MinY+1,
                                        GT_VisualInfo,  visualInfo,
                                        tag,            TRUE,
                                        TAG_DONE);
@@ -1763,7 +1779,7 @@ volatile ULONG *rec = (volatile ULONG *)MM_REC_ADDR;
 #define DM_D(m) ((m) & 0xFF)
 #define HW_DM_SLOT(i) ((i) < 4 ? 44 + (i) : 56 + (i) - 4)
 
-static STRPTR chipLabels[]    = { MSG_HW_ORIGINAL, MSG_HW_ECS, MSG_HW_AGA, MSG_HW_CD32, MSG_HW_SAGA, NULL };
+static STRPTR chipLabels[]    = { MSG_HW_ORIGINAL, MSG_HW_ECS, MSG_HW_AGA, MSG_HW_CD32, MSG_HW_CHUNKY, NULL };
 static STRPTR chipAuto[7], p96Auto[4], drivesAuto[6], layerAuto[4], layoutAuto[5], consoleAuto[4], baudAuto[14];
 static char   autoText[12][AUTO_TEXT], serAutoText[AUTO_TEXT], midiAutoText[AUTO_TEXT], portAutoText[AUTO_TEXT];
 static STRPTR paulaLabels[]   = { MSG_DISABLED, MSG_HW_MINIMUM, MSG_HW_STANDARD, MSG_HW_MAXIMUM, NULL };
@@ -2207,16 +2223,25 @@ ULONG dact, pact, lact, lghost, cact;
 BOOL  two = hwxValid() && HWX[BRD_COUNT];                  /* stage 2 found a further display (boards.h) */
 UWORD h1 = Max(BoxH(0,1,6,0),LTITLE + BoxH(0,two ? 3 : 2,3,0));   /* Chip Set, Display */
 UWORD h2 = Max(LTITLE + BoxH(0,1,5,0),BoxH(3,0,0,1));      /* Sound, Memory and Drives */
-UWORD gap = two ? 6 : GAP;                                 /* the row of Chip Set Display fills the page's height */
-UWORD y = PageTop(h1 + gap + h2);
+UWORD gap = two && !low ? 6 : GAP;                         /* the row of Chip Set Display fills the page's height */
+UWORD hl = h1, y;                                          /* the left column's upper box */
 char  sum[AUTO_TEXT];
+
+    if (two && low)                                        /* no room for two rows of boxes: each column its own heights */
+    {
+        hl  = BoxH(0,1,6,0);
+        h2 += hl;                                          /* the body less a gap */
+    }
+    else
+        h2 += h1;
+    y = PageTop(h2 + gap);
 
     dact = hwDisplay();
     cact = hwKept ? hwKeep[0] : AutoActive(AUTO_CHIPSET,hwChip());
     PreparePage(gd,&ng,MSG_HW_TITLE);
     OurButtons(gd,HW_USE_ID);
 
-    Box(gd,BODY_X,y,COL_W,h1,MSG_HW_CHIPSET);
+    Box(gd,BODY_X,y,COL_W,hl,MSG_HW_CHIPSET);
     AutoLabels(chipAuto,chipLabels,chipLabels[BMC_HAS(chip_default) && bmc->chip_default <= 2 ? bmc->chip_default : 2],autoText[0]);
     MxAt(gd,chipAuto,NULL);
     ng.ng_GadgetText = MSG_HW_CHIPSET;
@@ -2284,8 +2309,7 @@ char  sum[AUTO_TEXT];
     }
 
     /* Paula (cart/paula.c levels; autocfg.h): the levels the sound chip or the CPU cannot take ghosted */
-    y += h1 + gap;
-    Box(gd,BODY_X,y,COL_W,h2,MSG_BOX_SOUND);
+    Box(gd,BODY_X,y + hl + gap,COL_W,h2 - hl,MSG_BOX_SOUND);
     lghost = paula_ghost((const volatile unsigned int *)Caps()) << 1;
     lact   = hwKept ? hwKeep[3] : AutoActive(AUTO_PAULA,hwxValid() && HWX[3] < PAULA_LEVELS ? HWX[3] : PAULA_MINIMUM);
     if (lghost & (1 << lact))
@@ -2312,7 +2336,7 @@ char  sum[AUTO_TEXT];
                                       TAG_DONE);
 
     /* the memory setting in effect and the button of its page; Floppy Options, Hard Disk Options */
-    Box(gd,COL2_X,y,COL_W,h2,MSG_BOX_MEMORY);
+    Box(gd,COL2_X,y + h1 + gap,COL_W,h2 - h1,MSG_BOX_MEMORY);
     MemSummary(sum);
     PutText(gd,sum,curX,curY + 7,-1,1);
     curY += LINE;
@@ -3517,7 +3541,7 @@ LONG  v;
     if ((v = AutoTake(AUTO_DISPLAY,d)) >= 0 && HWINFO[1] >= 4 && d <= DM_MAX + 1 && dmLabels[d])
         HWINFO[41] = dmModes[d];
     if ((v = AutoTake(AUTO_CHIPSET,c)) >= 0)
-        HWINFO[17] = (HWINFO[17] & ~27) | (v == 4 ? 19 : v == 3 ? 11 : v + 1);      /* CD32, SAGA: AGA and bit 3, 4 (bootcfg.h) */
+        HWINFO[17] = (HWINFO[17] & ~27) | (v == 4 ? 19 : v == 3 ? 11 : v + 1);      /* CD32, Chunky: AGA and bit 3, 4 (bootcfg.h) */
     if ((v = AutoTake(AUTO_P96,p)) >= 0)
         HWINFO[17] = (HWINFO[17] & ~0x100) | (v ? 0x100 : 0);
     GT_GetGadgetAttrs(ourGad[5],window,NULL,GTCY_Active,&u,TAG_DONE);
@@ -3973,7 +3997,7 @@ struct PickRec   *pr;
           | (HWINFO[17] & 0x40 ? 0x200000 : 0) /* Chip Set Display: Second, */
           | ((HWINFO[17] >> 10) & 3) << 22 | ((HWINFO[17] >> 14) & 3) << 24   /* the game pad's and the second keys' places, */
           | (hwChip() == 3 ? 0x40000 : 0)      /* the chip set CD32 (version 10), */
-          | (hwChip() == 4 ? 0x80000 : 0);     /* SAGA (version 11) */
+          | (hwChip() == 4 ? 0x80000 : 0);     /* Chunky (version 11) */
     for (s2 = 0, i = 0; i < 15; i++)
         s2 += b[i];
     b[15] = ~s2;

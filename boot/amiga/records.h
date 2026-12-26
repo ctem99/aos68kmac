@@ -16,7 +16,7 @@ struct rc_name { unsigned short id, n; const char *name; struct rc_word w[RC_WOR
 static const struct rc_name rc_names[] = {
 	{ D_RENDER_DIV, 2, "Display Updates", { { 1, "Every Frame" }, { 2, "Every Second Frame" } } },
 	{ D_PAULA_LEVEL, 4, "Paula", { { 0, "Disabled" }, { 1, "Minimum" }, { 2, "Standard" }, { 3, "Maximum" } } },
-	{ D_CHIPSET, 5, "Chip Set", { { 0, "OCS" }, { 1, "ECS" }, { 2, "AGA" }, { 3, "CD32" }, { 4, "SAGA" } } },
+	{ D_CHIPSET, 5, "Chip Set", { { 0, "OCS" }, { 1, "ECS" }, { 2, "AGA" }, { 3, "CD32" }, { 4, "Chunky" } } },
 	{ D_NTSC, 2, "Agnus", { { 0, "PAL" }, { 1, "NTSC" } } },
 	{ D_MOVE16, 2, "MOVE16", { { 0, "Enabled" }, { 1, "Disabled" } } },
 	{ D_JOY_ON, 2, "Joystick Layer", { { 0, "Disabled" }, { 1, "Enabled" } } },

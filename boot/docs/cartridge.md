@@ -39,7 +39,7 @@ VIA1 tick, a caller that sits in Disable() most of the time (ReadEClock called b
 nearly every tick, and timer.device's E-clock went back (tests.md eclock). A write of INTENA or INTREQ with SET that
 traps or is a Line-A site does the same (cart/chip.c irq_new; cart.S trap_irq, aline_hook): the interrupt comes before the next
 instruction. trap_irq makes the level's format 0 frame of the end of the trap's own (format 7, or format 2 after a
-traced instruction), so a handler finds the stack an Amiga gives it; an access fault frame whose SSW has CP, CU, CT or
+traced instruction, or the one that enters a program's trace handler), so a handler finds the stack an Amiga gives it; an access fault frame whose SSW has CP, CU, CT or
 CM set stays, and the tick dispatches. Alien Breed II asks for its COPER handler by INTREQ and turns COPER off in INTENA two
 instructions on; with the tick alone the handler, which copies the drawn map into both display buffers by blits,
 mostly never ran, and a level began with garbage in half the map (test traps, soft_ints).
@@ -119,6 +119,18 @@ table", at address 0 as on a 68000.
 - An instruction that the CPU restarts after a fault on the custom page writes the cells itself, traced, and its writes are
   then replayed through cart.S cpu_write: for a MOVEM the whole page where the SSW has CM (a 68040), the cells
   of its registers on qemu, which sets no CM (cart/chip.c movem_range; Xenon 2 loads COLOR00-15 with one MOVEM.L: test traps).
+- A program that traces itself (T1; a loader that decodes itself in its trace handler) gets its own trace of every instruction, trapped or
+  not, in order, as the CPU gives it: "The execution of a traced instruction is not complete until trace exception processing is
+  complete" (M68040 UM 8.2.6). The cartridge's trace keeps the program's T1 and T0 beside its IPL (trace_one: T0 off meanwhile, both set
+  is undefined), and at its end the program's vector 9 is entered with the trace's frame (format 2) at the program's IPL,
+  supervisor, no trace (cart/chip.c trace_give: a second frame on it, left by RTE). The same after a write that a Line-A site
+  carried out, whose frame becomes one of format 2, and after an instruction that exc_report carried out (MOVEC, MOVE from SR).
+  With T0 alone the instructions that change the flow are traced (JSR, BSR, returns, MOVE to SR, CAS, MOVES). An interrupt that the write
+  let through comes behind the trace, before the first instruction of the trace handler. A blit by a traced instruction moves its rows at
+  once. Cost: a trace of a program's own with a handler of 12 instructions 5 us in qemu's speed set-up (2.6 before, entered at IPL 7); a trapped write without T1 is no slower, a
+  Line-A site takes one instruction more (3,096 to 3,130 ns).
+- While a restarted instruction writes the vector table itself, the CPU's VBR points to a copy of it (chip.c vbr_cpu): the
+  instruction may write slot 9, and its trace has to come to the cartridge.
 - The access fault slot's contract (cart/chip.c acc_fault_c): what it does not take
   goes on to the Amiga table's handler, and so does a fault that comes back 16 times in a row with the same PC,
   address and SSW while the instruction it restarted is still traced (the instruction never completes; a fault
@@ -388,7 +400,8 @@ table", at address 0 as on a 68000.
   never two in a row. HWProbe SPEED, hires interlace "full frame" (qemu -icount, 40.068 A1200, 2026-12-24) is the mean of
   the renders counted, and a move of the screen gives two: the full redraw, about 93 ms, and one behind it that draws a few
   rows. With the freed list followed it was 51.2 ms (12,104 rows in 48 renders for 24 moves, some frames blank), with every such frame
-  left undrawn, and so not counted, 92.8 (11,090 in 25), and it is 50.1 now (11,920 in 48): 102, 97 and 100 ms of drawing a move.
+  left undrawn, and so not counted, 92.8 (11,090 in 25), and it is 50.1 now (11,920 in 48): 102, 97 and 100 ms of drawing a move. Since
+  2026-12-26 the line counts the full redraws alone (diagnostics.md "Hardware probe", Whole frames): 93.4 ms.
   The field of an interlaced frame (short_field) is told by COP1LC or COP2LC as the frame began: graphics' LOF list ends
   with a MOVE of the SHF list to COP2LC, and compared with that value a still picture stood a line too low with a
   foreign line on top (until 2026-12-24).
@@ -1018,7 +1031,7 @@ Line-A forms above), so a call of the routine lands in the extension instead of 
 Akiko at $B80000-$B8003F, for every program, under AmigaOS and after a takeover: with the chip set AGA on a Mac that has a
 CD-ROM drive, so that a CD32 program finds it on the default settings, and with the chip set CD32 (the choice beside OCS, ECS and
 AGA in the Hardware Options and in a program record's Chip Set), which is AGA with Akiko whether there is a drive or not. Else, and
-with OCS, ECS and SAGA, the module is not loaded and the page reads as one with nothing behind it.
+with OCS, ECS and Chunky, the module is not loaded and the page reads as one with nothing behind it.
 
 A program that does not touch the page pays nothing for it: acc_fault has no instruction for Akiko. The module stands behind the
 handler, at the vector its unclaimed faults go to (cart.S acc_orig, cd32/akiko.c ak_first); the first fault on the page puts a branch to
@@ -1078,36 +1091,36 @@ every tick it cost a program without Akiko 1,050 ns of a tick's 24,000 and 500 n
   nibbles).
 - Tests akiko and cdda (bench/akitest, bench/cdtest).
 
-### Chip set SAGA
+### Chip set Chunky
 
-The fifth choice (Hardware Options, a program record's Chip Set): AGA's chips and the chunky plane of Apollo's SAGA, a
+The fifth choice (Hardware Options, a program record's Chip Set): AGA's chips and a chunky plane, a
 picture of a byte or more a pixel from any RAM, fast RAM too, in front of the Amiga's. Only what a 68040 can serve: a program that
 uses the 68080's own instructions does not run. With another chip set its registers read and write as on AGA, and
 the module is not loaded.
 
-- Module saga/saga.c (out/saga.mod, index BMOD_SAGA), loaded and kept as Akiko's is (cart/bootmenu/bm_stub.c cs_load);
-  without it the chip set is AGA. The cartridge calls it through struct sg_ops (saga/saga.h): a write from $DFF200 on (chip.c
+- Module chunky/chunky.c (out/chunky.mod, index BMOD_CHUNKY), loaded and kept as Akiko's is (cart/bootmenu/bm_stub.c cs_load);
+  without it the chip set is AGA. The cartridge calls it through struct sg_ops (chunky/chunky.h): a write from $DFF200 on (chip.c
   custom_write, and at the end of a traced instruction), a frame (vecs.c vecs_render), the chip set coming or going
   (chip_live), its state for the save states (sav.c, entry $48).
-- Registers (Apollo's sagadoc and knowledge base, named in saga.c): BPLHMOD $DFF1E6, BPLHPT $DFF1EC and GFXMODE $DFF1F4, plain
+- Registers, compatible with those of Apollo's published documentation (named in chunky.c): BPLHMOD $DFF1E6, BPLHPT $DFF1EC and GFXMODE $DFF1F4, plain
   cells read once a frame and read back at $DFE1xx, the page's alias; the colours through $DFF388; the board number at
-  $DFF3FC, $05 (V4 Standalone): programs take 1, 2 and 6 for a V2, whose GFXMODE has no resolution.
+  $DFF3FC, $05, a compatibility value: programs take 1, 2 and 6 for a V2, whose GFXMODE has no resolution.
 - GFXMODE: the 21 resolutions of its table and the formats 1 to 5 (8 bits with a palette, R5G6B5, 1R5G5B5, R8G8B8,
   A8R8G8B8). Another value shows no chunky plane. Not there: the YUV formats, GFXMODE's planar ones, picture in picture, the 16
   audio channels. A program that finds the board number and plays through those channels is silent.
-- On the screen: in the middle, black around it. The resolutions SAGA doubles are doubled where they fit; a larger one
+- On the screen: in the middle, black around it. The resolutions listed as doubled are doubled where they fit; a larger one
   shows every second (third, ...) pixel and row. Up to an eighth of the rows is left out before that: 256 lines twice on 480.
 - A row goes into the video RAM as it is where the formats agree: 8 bits on an 8-bit screen whose CLUT the cartridge
   loads (it then holds the program's palette), 1R5G5B5 on 16 bits, A8R8G8B8 on 24 and 32. Any other is converted, on 8 bits to
   RGB332, below that to greys.
-- Drawn are the rows in pages written since the last frame, found by the M bits (chip.c mb_take, user MBU_SAGA), all
+- Drawn are the rows in pages written since the last frame, found by the M bits (chip.c mb_take, user MBU_CHUNKY), all
   of them after a change of address, modulo or mode.
-- Cost (test saga, qemu -icount, 8 bits): a 320x256 picture shown twice as large takes 6.9 ms a render when all of it was written,
+- Cost (test chunky, qemu -icount, 8 bits): a 320x256 picture shown twice as large takes 6.9 ms a render when all of it was written,
   0.09 ms unchanged; the Amiga's own 32-colour lores picture takes 28.5 and 0.21 ms (tests/ref/40.068-A1200/speed.txt), after
   the program's conversion to planes.
 - It covers an RTG screen that Picasso96 keeps in system RAM. An RTG screen in the video RAM itself stays in front, since the
   picture would destroy it.
-- Test saga (bench/sagatest). qemu's Quadra 800 has no 16-bit screen, and the settings choose none below 8 bits: the rows for 16, 4
+- Test chunky (bench/chunkytest). qemu's Quadra 800 has no 16-bit screen, and the settings choose none below 8 bits: the rows for 16, 4
   and 1 bits were compared once, with a module that wrote them into the 8-bit video RAM (2026-12-23), and are in no
   test. Not yet run on a real Mac.
 
@@ -1214,6 +1227,11 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   first match only by the read that needs them, with the planes as they are then. The first read of all gives the last drawn
   frame's whole, and has the next frame drawn once from end to end. A frame that is not drawn has the last drawn one's collisions.
   What nobody has read yet is in no save state.
+- The floppy disk's tracks (chips.c; HRM 8, "Disk Controller"): what cart/floppy/drive.c does by the word for an 880 KB image, by the bit for an
+  extended one (floppy.md "Extended images"). drive.c and trackdisk.c call it where the drive's fdrive.ext is set: rt_check an image is
+  put in, rt_dma and rt_spin at a tick, rt_byte a read of DSKBYTR, rt_commit a track was written, rt_raw TD_RAWREAD and TD_RAWWRITE,
+  rt_rw sectors. rt_rw works on a stack of its own: the ROM's filesystem calls the device from a coroutine with 512 bytes.
+  Without the module Floppy and Floppy Options refuse an extended image.
 - Its cost: nothing for a program that does not read CLXDAT. For one that does (qemu, 32 ns an instruction, sprites on eleven lines
   of a window of 256) a frame's first read takes 3 lines of the beam (0.2 ms), each further one less than one, and a frame drawn whole
   ends where it did before.
@@ -1258,7 +1276,7 @@ The handlers on istack (cart/vecs.c install_diag and vecs_init, cart/chip.c; vec
 | Exceptions 3-8, 10 (from aline_hook), 11, 14, 24 (spurious), 31 (level 7) | exc_hook, exc_hook2 | unchanged; 7 from its first instruction | exc_sp | an interrupt before the first instruction; after the push an exception of exc_report itself |
 
 The other slots of vbr_tab lead to the Amiga table (cart.S vbr_stubs) without touching istack. The stub of a guarded
-slot, which the bus error and trace hooks pass on to, takes the program's handler from the slot's cell in page 0 once the
+slot, which the bus error hook passes on to, takes the program's handler from the slot's cell in page 0 once the
 program has written one there, else the kept value (vbr_low).
 
 An exception of the handlers' own code (its frame lies on istack; cart/vecs.c exc_report) ends the system, whoever's
@@ -1273,7 +1291,7 @@ the cartridge's data below it. So does a program's exception whose handler canno
   .Ldisp). A chip write of the handler is an access fault with a frame of 60 bytes.
 
 What the CPU cannot stack stays a halt, as on an Amiga with a 68040 (UM 7.6.3): the frame itself, a chip write of the program with less
-than 60 bytes left; and an exception that goes through a stub of vbr_tab (TRAP, trace) with less than 12 bytes below its frame.
+than 60 bytes left; and an exception that goes through a stub of vbr_tab (TRAP) with less than 12 bytes below its frame.
 
 It is written to the console and into the crash report as one that comes to exec's handler,
 then the reset follows with exec's alert, number $8000 0000 + vector, and the frame's address in the place of the task
@@ -1506,7 +1524,7 @@ The format (all values big-endian; offsets from the block's start, which is page
   then the runs, a long pair each (first page's address, pages); the bitmap of the pages written since the takeover, bit i of long i / 32 for the baseline's page i (pages
   in run order); the zero bitmap the same way (bit set: a page of zeros, not copied); the collector's bytes; from the
   pages' offset the pages not zero, in run order.
-- The RAM slot: 'AOSS', version 1, size (bytes to the end of the last page it holds), saves since the takeover, the
+- The RAM slot: 'AOSS', version 2 (since the floppy drives' parts; a file of version 1 is refused), size (bytes to the end of the last page it holds), saves since the takeover, the
   VIA1 tick count (diag.h D_TICKS) and the 50 Hz count at this save, the first part's offset, the number of parts,
   the page table's offset, pages held, the pages' offset (page aligned), pages it can hold, the baseline's key,
   in a file the long that makes the longs of size bytes add up to 0, 2 longs reserved (64 bytes); size 0: no whole state; then the parts; the page table, a long per page held (its
@@ -1522,6 +1540,7 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $10 | the custom chip cells $DFF000-$DFF1FF: every register as last written (write-only ones included) or set by the port | 512 |
 | $11, $12 | CIA-A and CIA-B registers 0-15, as their cells hold them | 16 each |
 | $20-$26 | cart/sav.c sv_chip: INTENA, INTREQ, DMACON, ADKCON as the port keeps them; the AGA palette (256 colours, 24-bit, every bank: the colour cells hold the last bank written); the chip set presented; the sprites armed by CPU writes | |
+| $27-$2B | cart/sav.c sv_chip: the disk hardware (cart/floppy/fd.h struct fdhw: lines, rotation, disk DMA), 30 bytes; for each drive motor, cylinder, head and /CHNG, 4 bytes. The disks in the drives are in no state | |
 | $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
 | $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
 | $60-$62 | cart/paula.c sv_paula: the four channels (DMA place and fraction, the buffer latched for after it, period, volume, the word in hand, the output sample each has come to), the ring of output samples, the output clock with its servo and the filters | |
