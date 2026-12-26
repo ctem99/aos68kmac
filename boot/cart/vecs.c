@@ -337,10 +337,13 @@ static void scc_init(void)
  *    and the next reading below it (WolfPac divides by the frames a second worked out from it).
  *  - ICR writes set or clear mask bits (bit 7 SET/CLR) at once; the cell keeps the read value.
  *  - CIA-A PRA/DDRA writes: the input bits read the pins at once (pra_apply).
+ *  - SDR with SPMODE (CRA bit 6) set: the byte goes out at half of timer A's underflow rate, and ICR's SP flag comes after
+ *    the 8th pulse of CNT, 16 underflows (HRM appendix F, "Serial Shift Register (SDR)", Output Mode). One written before
+ *    that flag follows without a gap. SPMODE cleared ends both.
  * The timers count the E-clock (709379 Hz) from VIA T2 time, at most CIA_STEP counts at a time
  * (cia_count). */
-struct ciat { u8 run; u16 last, lat; };
-static struct ciat ta_a = { 0, 0, 0xffff }, tb_a = { 0, 0, 0xffff }, ta_b = { 0, 0, 0xffff }, tb_b = { 0, 0, 0xffff };
+struct ciat { u8 run, ser; u16 last, lat; };      /* ser (timer A): underflows to the end of the bytes in SDR's shift register and in SDR */
+static struct ciat ta_a = { 0, 0, 0, 0xffff }, tb_a = { 0, 0, 0, 0xffff }, ta_b = { 0, 0, 0, 0xffff }, tb_b = { 0, 0, 0, 0xffff };
 
 /* A timer whose count v is passed by dec counts. One-shot: reload and stop. Continuous: its period is lat + 1, one count
  * of it at 0. The underflows << 16 | the count. Not inlined: rare, and tick_timer is in the cartridge eight times */
@@ -350,6 +353,11 @@ static __attribute__((noinline, optimize("Os"))) u32 tick_under(volatile u8 *cr,
 	if (*cr & 0x08) { t->run = 0; *cr &= (u8)~1; v = t->lat; }
 	else { un = over / p + 1; v = t->lat - over % p; }
 	*pend |= flag;
+	if (t->ser) {                                               /* a byte's end, SP: ser passes 16 or comes to 0 */
+		u32 s = t->ser > un ? t->ser - un : 0;
+		if (!s || (t->ser > 16 && s <= 16)) *pend |= 0x08;
+		t->ser = (u8)s;
+	}
 	return un << 16 | v;
 }
 /* Timer B on timer A's underflows, ua of them: it stands at 0 until the next one, which is its own underflow; the first comes
@@ -543,6 +551,7 @@ __attribute__((optimize("Os"))) void cia_write(int b, u32 reg, u8 v)
 	case 5: timer_write(&c[0x400], &c[0x500], &c[0xE00], ta, 1, v); break;
 	case 6: timer_write(&c[0x600], &c[0x700], &c[0xF00], tb, 0, v); break;
 	case 7: timer_write(&c[0x600], &c[0x700], &c[0xF00], tb, 1, v); break;
+	case 12: if (c[0xE00] & 0x40 && ta->ser <= 16) ta->ser += 16; break;     /* sent, or next behind the byte on its way */
 	case 13:
 		if (v & 0x80) *mask |= (u8)(v & 0x1f); else *mask &= (u8)~(v & 0x1f);
 		icr_out(6);                              /* reads give the flags, not the mask; one enabled now raises its interrupt */
@@ -555,11 +564,12 @@ __attribute__((optimize("Os"))) void cia_write(int b, u32 reg, u8 v)
 			c[reg * 0x100] = (u8)(v & ~0x10);
 		}
 		if (!(v & 0x01)) (reg == 14 ? ta : tb)->run = 0;
+		if (reg == 14 && !(v & 0x40)) ta->ser = 0;
 		if (reg == 14 && !b && (v & 0x40) && !key_ack) { key_ack = 1; key_wait = KEY_CODE; }   /* the keyboard's handshake begun */
 		break;
 	}
 	/* a timer's latch while it stands still sets no event */
-	if (reg > 3 && reg != 12 && intena & (b ? 0x2000 : 0x0008) && (reg > 7 || c[reg < 6 ? 0xE00 : 0xF00] & 1)) ev_cia(reg == 13);
+	if (reg > 3 && intena & (b ? 0x2000 : 0x0008) && (reg > 7 || c[reg < 6 ? 0xE00 : 0xF00] & 1)) ev_cia(reg == 13);
 }
 
 void vecs_render(void);
@@ -741,8 +751,8 @@ static u16 t2_now(void)
 	return (u16)((h2 << 8) | l);
 }
 __attribute__((noinline)) u16 vecs_t2(void) { return t2_now(); }
-/* The VIA clock now, at any IPL: the ticks' sum and what T2 has run since the last one. Right over any time in which a tick comes
- * at least every 65536 clocks (84 ms, T2's wrap) */
+/* The VIA clock now, at any IPL: the ticks' sum and what T2 has run since the last one. Right over any time in which a tick comes,
+ * or at IPL 6 or 7 a read of the chips (cus_late), at least every 65536 clocks (84 ms, T2's wrap) */
 __attribute__((noinline, optimize("Os"))) u32 clk_now(void)
 {
 	u32 c, t;
@@ -1043,6 +1053,10 @@ static u8 beam_hold;
 static u16 beam_see;                 /* the sixteenths of the frame, a bit each */
 static u16 render_wait;
 static u32 render_gap, render_line;  /* render_ok; vecs_render: the last frame's first display line (0: none) */
+/* Where the last VERTB came in (1: asked). A tick just behind the handler's RTE finds the program there still: one tick more before a
+ * picture, which may last into the next blank, whose handler would come before the program has seen this one. Agony waits for its count of
+ * blanks to be 1, not 1 or more: 5 of 180 passes stood before its title, 0 of 270 since. */
+static u32 vb_pc = 1;
 /* pc: where a tick interrupted the Amiga's code. That code waits in STOP ($4E72 #imm, 4 bytes: exec's
  * idle loop, $F81472 in 40.063 and 40.068 A1200, $F8147A in A4000) when the stacked pc follows one; read only within pc's own page, which held the
  * instruction before it. */
@@ -1053,8 +1067,11 @@ static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 line
 {
 	if ((intreq & intena & 0x0020) && (intena & 0x4000)) ipl = 3;      /* VERTB not taken yet: not now */
 	else render_gap += lines;
-	return render_due && !in_render && (cop_idle & 1 || (dmacon & 0x0280) == 0x0280) && ((ipl < 3 && (render_late || render_gap >= render_line
-	        || in_stop(pc))) || (render_wait = (u16)(render_wait + lines)) > 320);
+	if (!(render_due && !in_render && (cop_idle & 1 || (dmacon & 0x0280) == 0x0280) && ((ipl < 3 && (render_late || render_gap >= render_line
+	        || in_stop(pc))) || (render_wait = (u16)(render_wait + lines)) > 320))) return 0;
+	if (pc != vb_pc || in_stop(pc)) return 1;
+	vb_pc = 1;
+	return 0;
 }
 
 /* Amiga levels (HRM): 0-2 -> 1, 3 -> 2, 4-6 -> 3, 7-10 -> 4, 11-12 -> 5, 13 (EXTER) -> 6 (alev: the handler's IPL and its slot
@@ -1126,11 +1143,13 @@ static __attribute__((noinline, optimize("Os"))) void disp_say(void)
 /* INTREQ bit b into the Amiga side from another interrupt (serial.device's SCC interrupt, IPL 7, cart.S
  * l6_disp): pending and enabled, its level above the interrupted ipl, not inside a tick (a tick
  * dispatches at its end, and a redraw takes none) */
+u16 irq_late;                       /* vecs_enable */
+static u32 late_pc;                 /* the instruction it waits for */
 /* the order the tick dispatches pending bits in (vecs_service1, vecs_enable) */
 static const u8 disp_order[14] = { 13, 12, 11, 10, 9, 8, 7, 5, 6, 4, 3, 2, 1, 0 };
 /* bit b dispatched (disp_set): taken for the CIA flags pending, if any (PORTS is also raised for the Mac-native devices'
  * replies, romdev.c) */
-static inline __attribute__((always_inline)) int disp_take(int b)
+static __attribute__((noinline)) int disp_take(int b)
 {
 	if (b == 3 && pend_a) deliv_a = 1;
 	if (b == 13 && pend_b) deliv_b = 1;
@@ -1184,11 +1203,25 @@ __attribute__((optimize("Os"))) int vecs_disp(int ipl, int b)
  * than that at once (a long redraw with ticks nested in it, console output from the tick, a
  * stalled host) took the counter past 0, the one-shot timer stopped at $FFFF, and the loop never
  * ended. The counts not taken stay owed (cia_owed) and later ticks and reads take them, so the
- * timers lose no time. CIA-A's TOD counts the counts taken, not the clock: counted at once, it stood still while a timer
+ * timers lose no time. The loop reads TODLO and TAHI, a step each: with counts owed, three ticks between two of its reads of
+ * TAHI passed the window (a loaded host: the processor runs now and then, each time with a tick due). So the ticks between two accesses
+ * of a program to a timer, a TOD or a control register (cia_poll) take one step together. The limit ends after CIA_QUIET ticks with
+ * counts owed and no such access (cia_pay). ICR is left out: music on a CIA timer has to catch up after a redraw.
+ * CIA-A's TOD counts the counts taken, not the clock: counted at once, it stood still while a timer
  * started after a redraw or a stall took what was owed, 32768 counts in about a millisecond. Kickstart 1.3's timer.device waits for TODLO to
  * change with CIA-B's timer B run from $FFFF and gives alert $15000002 (AN_TMBadSupply) when TBHI falls below $80 first ($FE8F8E-$FE8FAC). */
 #define CIA_STEP 0x2000
-static u32 cia_owed;
+#define CIA_SMALL 512                            /* up to here nothing is owed: a tick's own counts are 183 */
+#define CIA_QUIET 24
+static u32 cia_owed, cia_room = CIA_STEP;       /* cia_room: the counts that may be taken at once */
+static u8 cia_seen;                              /* calls of cia_pay left to the end of a program's poll */
+/* the counts to take now of those owed */
+static __attribute__((noinline, optimize("Os"))) u32 cia_pay(void)
+{
+	u32 n = cia_owed > cia_room ? cia_room : cia_owed;
+	if (cia_seen) cia_room = --cia_seen ? cia_room - n : CIA_STEP;
+	return n;
+}
 static u16 eclk_k = 59347;          /* the E-clock in VIA clocks x 65536 (agnus_live) */
 static u8 tod_k = 50;               /* CIA-A TOD in Hz, and the E-clock's: a count every eclk_hz / tod_k E-clocks */
 static u32 eclk_hz = 709379;
@@ -1201,7 +1234,7 @@ static inline __attribute__((always_inline)) void cia_count(u32 d, u32 lines)
 {
 	u32 cdec, n;
 	cia_acc += d * eclk_k; cia_owed += cia_acc >> 16; cia_acc &= 0xffff;
-	cdec = in_render ? 0 : cia_owed > CIA_STEP ? CIA_STEP : cia_owed;
+	cdec = in_render ? 0 : cia_owed > CIA_SMALL ? cia_pay() : cia_owed;
 	cia_owed -= cdec;
 	n = tick_timer(&CIAA(4), &CIAA(5), &CIAA(0xE), &ta_a, &pend_a, 0x01, 0x20, (u16)cdec, 0);
 	tick_timer(&CIAA(6), &CIAA(7), &CIAA(0xF), &tb_a, &pend_a, 0x02, 0x60, (u16)cdec, n);
@@ -1255,6 +1288,13 @@ __attribute__((optimize("Os"))) void cia_live(void)
 	if (fd_tick) pend_b |= fd_tick(d, -1);
 	icr_out(6);
 }
+/* before a program's access to the CIA register at a, TALO on (chip.c); of a timer, a TOD, a control register: it sees one CIA_STEP pass at most
+ * until the next (cia_count) */
+__attribute__((noinline, optimize("Os"))) void cia_poll(u32 a)
+{
+	cia_live();
+	if ((a & 0xE00) != 0xC00) { cia_room = CIA_STEP; cia_seen = CIA_QUIET; }
+}
 /* timer.device's ReadEClock and GetSysTime (cart.S clk_al), at any IPL: at least one count past the last. Each reads CIA-A's timer B
  * three times ([V40] kickstart/timer/micro.asm ReadEClockTime), so on an Amiga no two calls find the same count; a program divides
  * by the difference (WolfPac's frame limiter). Two VIA clocks are 1.8 counts. */
@@ -1262,6 +1302,7 @@ void cia_now(void)
 {
 	u16 t = live_d ? live_t2 : t2_last;
 	while ((u16)(t - t2_now()) < 2) ;
+	cia_room = CIA_STEP;                         /* none left: the same count as the call before */
 	cia_live();
 }
 /* ---- Events: the tick at the time an interrupt is due ----
@@ -1300,19 +1341,21 @@ static __attribute__((noinline, optimize("Os"))) u32 ev_line(u32 n)
 	return clk_c + ((n * beam_lq - t2_acc + 0xFFFF) >> 16);
 }
 /* E-clocks to the next flag of CIA b that its mask lets through: a timer is at its underflow one count after 0, timer B
- * cascaded on timer A at that one's; the alarm of CIA-A's TOD. CIA-B's counts lines: *ln */
+ * cascaded on timer A at that one's, SDR's byte at timer A's 16th; the alarm of CIA-A's TOD. CIA-B's counts lines: *ln */
 static __attribute__((noinline, optimize("Os"))) u32 ev_ciat(int b, u32 *ln)
 {
 	volatile u8 *c = b ? ciab_p : ciaa_p;
 	const struct ciatod *t = &tod[b];
+	const struct ciat *ta = b ? &ta_b : &ta_a;
 	u32 m = b ? mask_b : mask_a, ca = c[0xE00], cb = c[0xF00], a = EV_FAR, n = EV_FAR, x;
 	if ((ca & 0x21) == 0x01) a = ((u32)c[0x500] << 8 | c[0x400]) + 1;
 	if (m & 1) n = a;
+	if (m & 8 && ta->ser && (x = a + ((ta->ser - 1) & 15) * (ta->lat + 1u)) < n) n = x;       /* SDR's byte sent */
 	if (m & 2 && cb & 1 && (cb & 0x60) != 0x20) {
 		x = (u32)c[0x700] << 8 | c[0x600];
 		if (!(cb & 0x60)) x++;
 		else if (x && ca & 8) x = EV_FAR;       /* a one-shot timer A underflows once */
-		else if ((x *= (u32)(b ? &ta_b : &ta_a)->lat + 1) < EV_FAR) x += a;
+		else if ((x *= ta->lat + 1u) < EV_FAR) x += a;
 		if (x < n) n = x;
 	}
 	if (m & 4 && !t->halt) {
@@ -1482,6 +1525,7 @@ int vecs_service(int ipl, u32 pc, u32 fv)
 	in_tick++;
 	if (!nest) paula_t0 = t0;
 	r = vecs_service1(ipl, pc, fv);
+	if (r == 5) vb_pc = pc;
 	in_tick--;
 	if (!nest) {
 		if (ipl < 2) wait_did = 0;
@@ -1498,6 +1542,56 @@ static __attribute__((noinline, optimize("Os"))) void beam_at(u32 pc)
 {
 	beam_see |= (u16)(1u << (vpos_c * 16 / frame_lines & 15));
 	if (!beam_n || beam_see == 0xFFFF || ((pc >> 20) != 0xF && pc - beam_pc + 64 >= 128)) beam_hold = 0;
+}
+/* The beam's frame has ended: VERTB, and the render of the new one is due */
+static __attribute__((noinline, optimize("Os"))) void frame_end(void)
+{
+	int render = 0;
+	while (vpos_c >= frame_lines) {
+		if (ci_frame == vbl_n) ci_end(vbl_n + 1);  /* the rest of the frame's moves, unless a read did it */
+		vpos_c -= frame_lines;
+		if (beam_pal) frames_c++;
+		if (CR(0x100) & 4) lof = vbr_virt0 ? (u16)(lof ^ 0x8000) : 0x8000;
+		frame_lines = frame_len(lof);
+		vbl_pend = 1;
+		intreq |= 0x0020;                          /* VERTB */
+		if (render_div != UPD_AUTO) { render_cur = render_div == 2 ? 2 : 1; au_n = 0; au_clk = 0; }
+		if (++vbl_n % render_cur == 0) render = 1;
+	}
+	if (!render) return;
+	if (render_due && !in_render && render_gap >= render_line) render_late = 1;     /* its window passed undrawn */
+	render_due = beam_n < 16; render_wait = 0; render_gap = 0;
+	if (!render_due) beam_n = 0;                   /* a frame whose every line a beam poll sees */
+	if (beam_hold) { beam_hold--; render_due = 0; }
+}
+/* d VIA clocks and so many lines have gone by (the tick, cus_late) */
+static inline __attribute__((always_inline)) void beam_on(u32 d, u32 lines)
+{
+	if (key_wait) {                                      /* the keyboard */
+		if (pend_a & 0x08 && !key_ack) key_wait = KEY_SYNC;
+		else if (!(CIAA(0xE) & 0x40)) key_wait = key_wait > d ? key_wait - d : 0;
+	}
+	vpos_c += lines;
+	/* frames_c counts 50 Hz of real time (crash records, the heartbeat, the overlay's rates, time-outs):
+	 * the frames of the fixed PAL beam, else VIA time (313 x 50.135 = 15692 VIA clocks) */
+	if (!beam_pal) { static u32 rt_acc; rt_acc += d; while (rt_acc >= 15692) { rt_acc -= 15692; frames_c++; } }
+	if (vpos_c >= frame_lines) frame_end();
+}
+/* A read of the custom page or of a CIA by code at IPL 6 or 7, where no tick comes (chip.c): the CIAs up to now; at the end of the beam's
+ * frame, and long before T2 wraps, the time since the last tick is taken over as a tick takes it. So VERTB shows in INTREQR at the
+ * frame's end (Battle Command waits for it there), LOF changes, the beam goes on for as long as the program polls, and an interrupt that is
+ * due comes when the IPL falls. */
+__attribute__((optimize("Os"))) void cus_late(void)
+{
+	u32 d, l;
+	cia_live();
+	d = live_d; l = live_l;
+	if (in_tick || in_render || (vpos_c + l < frame_lines && d < 0x8000)) return;
+	t2_last = live_t2; clk_c += d; t2_acc = live_frac;
+	live_d = live_l = 0;
+	beam_on(d, l);
+	ir_show();
+	(void)wait_for(7, -1);
 }
 static int vecs_service1(int ipl, u32 pc, u32 fv)
 {
@@ -1560,7 +1654,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	icr_gone();
 
 	{
-		u32 lines, render = 0;
+		u32 lines;
 		/* T2 is 16 bits (83.7 ms): deltas up to 60000 (76 ms) are real time. The old 25 ms clamp
 		 * dropped time whenever a tick was held off longer (e.g. a full redraw in the tick). */
 		if (d > 60000) d = 60000;                 /* clamp catch-up after a long stall */
@@ -1577,36 +1671,11 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		if (hk) {
 		if (dev_tick) dev_tick(hk);                          /* Mac-native devices (cart/devices/): periodic work, IPL 6 */
 		}
-		if (key_wait) {                                      /* the keyboard (below) */
-			if (pend_a & 0x08 && !key_ack) key_wait = KEY_SYNC;
-			else if (!(CIAA(0xE) & 0x40)) key_wait = key_wait > d ? key_wait - d : 0;
-		}
-
-			vpos_c += lines;
-		/* frames_c counts 50 Hz of real time (crash records, the heartbeat, the overlay's rates, time-outs):
-		 * the frames of the fixed PAL beam, else VIA time (313 x 50.135 = 15692 VIA clocks) */
-		if (!beam_pal) { static u32 rt_acc; rt_acc += d; while (rt_acc >= 15692) { rt_acc -= 15692; frames_c++; } }
-		while (vpos_c >= frame_lines) {
-			if (ci_frame == vbl_n) ci_end(vbl_n + 1);  /* the rest of the frame's moves, unless a read did it */
-			vpos_c -= frame_lines;
-			if (beam_pal) frames_c++;
-			if (CR(0x100) & 4) lof = vbr_virt0 ? (u16)(lof ^ 0x8000) : 0x8000;
-			frame_lines = frame_len(lof);
-			vbl_pend = 1;
-			intreq |= 0x0020;                          /* VERTB */
-			if (render_div != UPD_AUTO) { render_cur = render_div == 2 ? 2 : 1; au_n = 0; au_clk = 0; }
-			if (++vbl_n % render_cur == 0) render = 1;
-		}
+		beam_on(d, lines);
 		/* a frame begun with another list: its moves from the frame's start, not the last list's */
 		if (ci_lc != cop_st && ci_lc != COP_LC() && !in_render) copper_run();
 		ci_apply(vpos_c);
 		if (paula_tick(clk_c)) ev_new |= 1 << EV_AUD;       /* Paula up to now (paula.c) */
-		if (render) {
-			if (render_due && !in_render && render_gap >= render_line) render_late = 1;     /* its window passed undrawn */
-			render_due = beam_n < 16; render_wait = 0; render_gap = 0;
-			if (!render_due) beam_n = 0;                   /* a frame whose every line a beam poll sees */
-			if (beam_hold) { beam_hold--; render_due = 0; }
-		}
 		/* Draw after graphics' VBlank server has run, not in the frame's first tick: for an
 		 * interlaced view it loads COP2LC (LOF/SHF list) only while the beam is still above the
 		 * display's top line (graphics/c/misc.asm _vbasm, "too far?": ~21 lines, 1.3 ms), and a
@@ -1691,6 +1760,10 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	if (in_render) return -1;                           /* nested in a redraw (IPL 3): after it */
 	if (ev_new || intena & 0x3FFF & ~ev_ie || (s32)(ev_first - clk_c) < 240) ev_due(pc, late);
 	if (!(intena & 0x4000)) return -1;
+	if (irq_late) {                                      /* it comes behind the instruction at late_pc (vecs_enable) */
+		if (pc == late_pc) return -1;
+		irq_late = 0;                                    /* that one went elsewhere */
+	}
 	{
 		static int last_bit = -1;
 		static u32 same_c;
@@ -1717,20 +1790,25 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 }
 
 /* An ENABLE (cart.S intena_on) or an INTENA or INTREQ write with SET, trapped (cart.S trap_irq) or at a Line-A site
- * (aline_hook), by code at ipl: the INTREQ bit the tick would dispatch, pending, enabled and above ipl, dispatched now
- * (cart.S l6_disp), or -1. On an Amiga the CPU takes such an interrupt after the write; left to the next VIA1 tick, a
+ * (aline_hook), by the code whose SR is at f, its PC behind it: the INTREQ bit the tick would dispatch, pending, enabled and above
+ * the code's IPL, dispatched now (cart.S l6_disp), or -1. Left to the next VIA1 tick, a
  * caller that re-disables at once (ReadEClock back to back) was found disabled by nearly every tick (cart.S intena_on).
  * Not inside a tick (it dispatches at its end, a redraw takes none). */
+static __attribute__((noinline, optimize("Os"))) int due_bit(int ipl, u16 p)
+{
+	int k;
+	if (p) for (k = 0; k < 14; k++) {
+		int b = disp_order[k];
+		if ((p >> b) & 1 && lev[b] > ipl) return b;
+	}
+	return -1;
+}
 static __attribute__((noinline, optimize("Os"))) int due_at(int ipl, u16 p)
 {
-	int k, b = -1;
+	int b;
 	if (in_tick || in_render || !(p | wait_on)) return -1;
-	if (p && intena & 0x4000)
-		for (k = 0; k < 14; k++) {
-			int i = disp_order[k];
-			if ((p >> i) & 1 && lev[i] > ipl) { b = disp_take(i); break; }
-		}
-	return wait_for(ipl, b);
+	b = intena & 0x4000 ? due_bit(ipl, p) : -1;
+	return wait_for(ipl, b < 0 ? b : disp_take(b));
 }
 /* The end of a trap whose write started a long blit (go 1, chip.c blit_start), or the Line-A word of a program that waits for its rows (go 2,
  * blit_back), code at ipl: the bit of a handler to enter between two rows, or -1 when all are moved. Rows are moved between
@@ -1752,9 +1830,43 @@ static __attribute__((noinline, optimize("Os"))) int blit_gaps(int ipl)
 		return r;
 	}
 }
-int vecs_enable(int ipl)
+/* A program's own write: the chips' request reaches the CPU only after the write has ended (WinUAE 6.1.0 custom.cpp doint_delay_intena: the
+ * IPL lines change half a colour clock after it, and a 68000 needs one clock more; a 68040 wants them for two clocks, UM 7.5, and goes on
+ * with the next instructions before a write is over, UM 7.7), so the instruction behind the write is still carried out. Agony counts on it:
+ * DMACON is written there, and its handler, entered with a vertical blank that was pending, does not go back there while fire is held.
+ * That instruction is let through as one of a trap is (chip.c trace_one); at its end (trace_c, or a Line-A site's end) the interrupt comes, also when the
+ * instruction took the bits away: irq_late, the INTREQ bits due at the write. At once, as before, where the trace would show or could go astray:
+ * before an instruction with SR or CCR, TRAP, STOP, RTE, CHK, a division, the FPU's, one in another page, in the ROM, and in a program that traces. */
+extern void trace_late(u32 frame);
+static __attribute__((noinline, optimize("Os"))) int late_set(u16 *f, int ipl, u16 p)
 {
+	u32 pc = *(u32 *)(f + 1);
+	u16 op;
+	if (in_tick || in_render || f[0] & 0xC000 || f[3] == 0x0024 || pc - 0x00F00000u < 0x100000u || !(pc & 0xFFE) || pc & 1) return 0;
+	if (!(intena & 0x4000) || due_bit(ipl, p) < 0) return 0;
+	op = *(volatile u16 *)pc;
+	switch (op >> 12) {
+	case 0: if ((op & 0x3F) == 0x3C) return 0; break;
+	case 4:
+		if ((op & 0xF9C0) == 0x40C0 || (op & 0xF140) == 0x4100 || (op & 0xFFC0) == 0x4C40) return 0;
+		if (op - 0x4E40u < 0x40 && op != 0x4E71 && op != 0x4E75) return 0;
+		break;
+	case 5: if ((op & 0xF8) == 0xF8) return 0; break;
+	case 8: case 15: return 0;
+	}
+	late_pc = pc;
+	irq_late = p;
+	if (op >> 12 != 10) { irq_late |= LATE_T1; trace_late((u32)f); }  /* a Line-A site looks at irq_new itself */
+	irq_new = -1;
+	return 1;
+}
+int vecs_enable(u16 *f)
+{
+	int ipl = f[0] >> 8 & 7, wr = irq_new == -128;
+	u16 p, l = irq_late;
+	if (l & LATE_T1) return -1;                                     /* that instruction is not over */
 	irq_new = 0;
+	irq_late = 0;
 	if (blt.go > 0) return blit_gaps(ipl);
 	if (intena & 0x3FFF & ~ev_ie && !in_tick && !in_render) {       /* a source enabled now: when it interrupts */
 		u16 s;
@@ -1762,7 +1874,14 @@ int vecs_enable(int ipl)
 		ev_next();
 		__asm__ volatile("move.w %0,%%sr" :: "d"(s) : "memory");
 	}
-	return due_at(ipl, irq_due());
+	if (l && !in_tick && !in_render) {
+		int b = due_bit(ipl, l | irq_due());
+		return wait_for(ipl, b < 0 ? b : disp_take(b));
+	}
+	p = irq_due();
+	if (!(p | wait_on)) return -1;
+	if (wr && p && late_set(f, ipl, p)) return -1;
+	return due_at(ipl, p);
 }
 /* the end of a handler entered as exec enters it (cart.S .Lexit), of code at ipl: the bit to dispatch of those a write set */
 __attribute__((optimize("Os"))) int vecs_exit(int ipl)
@@ -1778,10 +1897,11 @@ static __attribute__((noinline, optimize("Os"))) int wait_take(int ipl, u32 pc)
 {
 	int b;
 	wait_set(0);
-	if (ipl > 1) return -1;
+	if (ipl > 1 || (irq_late && pc == late_pc)) return -1;       /* the latter: it comes behind this instruction (vecs_enable) */
 	if (pc != wait_pc) { wait_pc = pc; wait_did = 0; }
 	b = due_at(ipl, (u16)(irq_due() & (~wait_did | irq_soft) & (blt.on == 3 ? 0x3FBF : 0x3FFF)));
 	if (b >= 0) wait_did |= (u16)(1u << b);
+	if (b == 5) vb_pc = pc;
 	return b;
 }
 /* at the start: timer 1 free-running, so that a read of its counter (HWProbe's REGS) takes the flag for 84 ms at the most */
@@ -2612,10 +2732,14 @@ u32 own_alert[2];                       /* the alert's number (0 none), the fram
 extern u32 m68k_regs[];                 /* m68k.c: d0-d7, a0-a6 of the program */
 #define EXC_ROOM 60                     /* cart.S */
 extern u32 m68k_sp, trace_give(u32 frame, u32 at);  /* m68k.c, chip.c */
+extern int tracing; extern void trace_off(u32 frame);       /* chip.c */
 __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 {
-	u16 sr = *(volatile u16 *)frame, fv = *(volatile u16 *)(frame + 6);
-	u32 pc = *(volatile u32 *)(frame + 2), v = (fv & 0xfff) >> 2, h;	/* the level 7 autovector (the interrupt button, or a source without a documented level): counted, passed on */
+	u16 sr, fv = *(volatile u16 *)(frame + 6);
+	u32 pc = *(volatile u32 *)(frame + 2), v = (fv & 0xfff) >> 2, h;
+	if (tracing) trace_off(frame);
+	sr = *(volatile u16 *)frame;
+	/* the level 7 autovector (the interrupt button, or a source without a documented level): counted, passed on */
 	if (v == 31) { irq_unexp[7]++; return m68k_handler(31); }
 	if (v == 24) irq_unexp[0]++;
 	if (v < 16 && frame - (u32)istack < IST_SIZE) {

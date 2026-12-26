@@ -278,6 +278,8 @@ void chip_live(int set);                         /* vecs.c: chip set changed whi
 void agnus_live(int ntsc);                       /* vecs.c: Agnus PAL or NTSC, its clocks (boot settings, program records) */
 int vbr_search(u32 at);                          /* vbr.c: a program's MOVEC VBR and MMU instructions near at rerouted */
 extern u16 irq_soft;
+extern u16 irq_late;                                    /* vecs.c vecs_enable: an interrupt that waits for one instruction, its INTREQ bits */
+#define LATE_T1   0x4000                                /* that one is let through and traced, its trace has not come */
 extern signed char irq_new;                              /* chip.c custom_write: INTENA or INTREQ written with SET */
 int  vecs_disp(int ipl, int bit);                /* vecs.c: INTREQ bit set up for cart.S l6_disp from another interrupt, or -1 */
 void beam_live(void);                            /* vecs.c: VPOSR/VHPOSR cells from the VIA clock now */
@@ -287,7 +289,9 @@ extern u8 cop_idle;                         /* vecs.c: the copper was started wi
 void beam_set(void);                             /* vecs.c: the beam's lines and line time from BEAMCON0, HTOTAL, VTOTAL */
 void beam_vposw(u16 v);                          /* vecs.c: VPOSW written by the CPU (LOF) */
 void joy_test(u16 v);                            /* vecs.c: JOYTEST written by the CPU (the four counters' bits 7-2) */
+void cus_late(void);                             /* vecs.c: cia_live for a read at IPL 6 or 7; at a frame's end the frame's too */
 void cia_live(void);                             /* vecs.c: CIA timers, TODs, ICR cells, INTREQ now */
+void cia_poll(u32 a);                            /* vecs.c: the same before a program's access to a CIA from TALO on */
 void clk_hook(void);                             /* vecs.c: timer.device's ReadEClock and GetSysTime through cia_now */
 
 /* 68000 compatibility and CPU Options (m68k.c) */
