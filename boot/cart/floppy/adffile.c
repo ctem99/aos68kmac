@@ -114,12 +114,12 @@ static int ffs_blocks(u32 key, int (*f)(u32 i, u32 blk, void *arg), void *arg)
 	}
 	return 0;
 }
-struct ffsio { const u8 *img; u32 pos; };
+struct ffsio { const u8 *img; u32 pos, len; };
 static int ffs_write(u32 i, u32 blk, void *arg)             /* FFS data blocks (OFS ones carry headers and sums) */
 {
 	struct ffsio *x = arg;
 	(void)i;
-	if (x->pos + 512 > FD_ADF_SIZE || wr(fp->ffs_id, fp->ffs_start + blk, x->img + x->pos, 1)) return -1;
+	if (x->pos >= x->len || wr(fp->ffs_id, fp->ffs_start + blk, x->img + x->pos, 1)) return -1;
 	x->pos += 512;
 	return 0;
 }
@@ -186,7 +186,7 @@ out:
 /* ---------------- write back ---------------- */
 /* the image along the list behind it (fd.h FD_BUF_SIZE). The first walk writes nothing: only a list that has the sum
  * and the whole image is used. Each extent takes the image at least a block further, so both walks end in the buffer */
-static int hfs_write(const u8 *img, u32 sum)
+static int hfs_write(const u8 *img, u32 len, u32 sum)
 {
 	const u32 *e;
 	const u8 *p;
@@ -194,7 +194,7 @@ static int hfs_write(const u8 *img, u32 sum)
 	if (!fdf_hfs_part()) return -1;
 	ab = fp->hfs_ab / 512;
 	for (go = 0; go < 2; go++) {
-		for (left = FD_ADF_SIZE / 512, p = img, e = (const u32 *)(img + FD_ADF_SIZE); left; e++) {
+		for (left = (len + 511) / 512, p = img, e = FD_LIST(img, len); left; e++) {
 			if (!(n = (u16)*e * ab)) return -1;
 			if (n > left) n = left;
 			left -= n;
@@ -214,13 +214,16 @@ int fdf_writeback(int u)
 {
 	struct fdrive *f = &fd[u];
 	int e = -1;
+	u32 len;
+	fd_flush(u);
 	if (!f->inserted || !f->modified || !f->adf || (f->src != FD_SRC_FFS && f->src != FD_SRC_HFS)) return 0;
 	if (f->src == FD_SRC_FFS && ex(-276, 0, 0, SYSBASE_ + 378, (u32)"dos.library")) return 0;   /* FindName */
-	if (f->src == FD_SRC_HFS) e = hfs_write(f->adf, f->place[0]);
+	len = FD_LEN(f->adf, f->ext);
+	if (f->src == FD_SRC_HFS) e = hfs_write(f->adf, len, f->place[0]);
 	else if (fdf_ffs_part() && (fp->ffs_dostype & 1) && !fdf_rd(fp->ffs_id, fp->ffs_start + f->place[0], blkbuf, 1) &&
-	           fdf_be(blkbuf, 0) == 2 && fdf_be(blkbuf, 1) == f->place[0] && fdf_be(blkbuf, 127) == 0xFFFFFFFD && fdf_be(blkbuf, 81) == FD_ADF_SIZE) {
-		struct ffsio x = { f->adf, 0 };
-		e = ffs_blocks(f->place[0], ffs_write, &x) || x.pos != FD_ADF_SIZE;
+	           fdf_be(blkbuf, 0) == 2 && fdf_be(blkbuf, 1) == f->place[0] && fdf_be(blkbuf, 127) == 0xFFFFFFFD && fdf_be(blkbuf, 81) == len) {
+		struct ffsio x = { f->adf, 0, len };
+		e = ffs_blocks(f->place[0], ffs_write, &x) || x.pos < len;
 	}
 	fdf_done();
 	if (!e) { f->modified = 0; fd_handoff_write(u); }

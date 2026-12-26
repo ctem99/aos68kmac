@@ -13,7 +13,7 @@
 #include <stdarg.h>
 #include <stddef.h>
 #define BEC_MAGIC   0x4D464354              /* 'MFCT' */
-#define BEC_VERSION 3                       /* 2: vol_write, sys_time; 3: bdev.sync, fsops.order, struct fsrec */
+#define BEC_VERSION 4                       /* 2: vol_write, sys_time; 3: bdev.sync, fsops.order, struct fsrec; 4: vol.why */
 #define BEMOD_MAGIC 0x4D464245              /* 'MFBE': a back end load file, at offset 8 of its code (bemod.c) */
 
 /* The calls, in table order: F(result, name in the load file, function of the core, parameters). The load file

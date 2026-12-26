@@ -679,7 +679,7 @@ COLD void rec_end(u32 tok);
 static const u16 rs_ids[RS_N] = { D_RENDER_DIV, D_PAULA_LEVEL, D_MOVE16, D_JOY_ON, D_JOY_LAYOUT };
 static struct { u32 owner, tok; u8 has, val[RS_N]; } rs_p[RS_MAX];
 static u32 rs_base[RS_N], rs_tok, rs_dos;
-static u8 rs_n, rs_kept, rs_ak;           /* rs_ak: the chip set the record names, CD32 or SAGA, whose module is loaded now (cs_load) */
+static u8 rs_n, rs_kept, rs_ak;           /* rs_ak: the chip set the record names, CD32 or Chunky, whose module is loaded now (cs_load) */
 extern u32 lvo_call(u32 base, s32 lvo, u32 *regs);
 static u32 rs_r[6];                     /* registers of Forbid and Permit, which take none */
 static COLD void rs_forbid(int on) { lvo_call(*(volatile u32 *)4, on ? -132 : -138, rs_r); }

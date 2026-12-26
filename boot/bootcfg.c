@@ -50,7 +50,7 @@ void cfg_hwinfo(const struct cfg *c, int src, u32 *hw)
 	hw[17] |= (((c->mach >> 4) & 7) << 20) | ((c->mach & 0xF) << 24);   /* CPU Caches: HWX[6] (stage2.c) */
 	hw[17] |= ((c->mach >> 13) & 7) << 29;          /* chip RAM size (memmap.h mm_chip_bytes) */
 	hw[17] |= c->mach & CFG_NTSC ? 4u : 0;          /* Agnus NTSC */
-	if ((hw[17] & 3) == CS_AGA && (c->mach & (CFG_CD32 | CFG_SAGA))) hw[17] |= c->mach & CFG_SAGA ? 16 : 8;
+	if ((hw[17] & 3) == CS_AGA && (c->mach & (CFG_CD32 | CFG_CHUNKY))) hw[17] |= c->mach & CFG_CHUNKY ? 16 : 8;
 	hw[17] |= c->mach & CFG_CDDRV ? 0x20u : 0;      /* CD Audio by the drive */
 	hw[17] |= c->mach & CFG_CHIP2 ? 0x40u : 0;      /* Chip Set Display: Second */
 	hw[17] |= (c->mach >> 22 & 3) << 10 | (c->mach >> 24 & 3) << 14;   /* the game pad's and the second keys' places */
@@ -132,7 +132,7 @@ int cfg_load(u32 scsi_id, u32 lba, struct cfg *c)
 	if (blk[1] >= 2) { c->disp = blk[11]; c->disp_try = blk[12]; }
 	if (blk[1] >= 3 && ((blk[14] >> 4) & 7) <= 4 && (blk[14] & 7) <= 6 && ((blk[14] >> 8) & 7) <= 4)
 		c->mach = (blk[14] & 0x77F) | (((blk[14] >> 13) & 7) < 6 ? blk[14] & 0xE000 : 0) | (blk[1] >= 6 ? blk[14] & CFG_UPD2 : 0)
-		          | (blk[1] >= 9 ? blk[14] & CFG_NTSC : 0) | (blk[1] >= 10 ? blk[14] & CFG_CD32 : 0) | (blk[1] >= 11 ? blk[14] & CFG_SAGA : 0);
+		          | (blk[1] >= 9 ? blk[14] & CFG_NTSC : 0) | (blk[1] >= 10 ? blk[14] & CFG_CD32 : 0) | (blk[1] >= 11 ? blk[14] & CFG_CHUNKY : 0);
 	c->mach |= blk[1] >= 3 ? blk[14] & (CFG_CDDRV | CFG_CHIP2 | CFG_STICKS) : 0;
 	c->autom = AUTO_PAULA | AUTO_CPU | AUTO_CHIPRAM | AUTO_P96MEM;   /* versions 1-3: manual choices; Paula, CPU and the RAM layout came later */
 	c->paula = PAULA_MINIMUM;

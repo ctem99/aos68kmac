@@ -199,6 +199,7 @@ static int die(struct hw *w)
 	if (!w->dead) {
 		w->dead = 1;
 		w->v->rw = 0;
+		w->v->why = RO_WRITE;
 		sys_log("hfs+: a change could not be finished, the volume is read only from here on");
 	}
 	return w->err ? w->err : E_IO;
@@ -2342,14 +2343,14 @@ static int tree_open(struct hw *w, struct tree *t, u32 id, u32 vhoff)
 
 /* 1: the journal holds nothing. Its header lies in the volume, in the byte order of the machine that wrote it
  * (TN1150, "Journal Header"): start and end are only compared. */
-static int journal_empty(struct hw *w, const char **why)
+static int journal_empty(struct hw *w)
 {
 	u8 b[512], h[44];
 	u64 off;
 	u32 fl;
 	if (g32(w->vh + VH_JOURNAL) >= w->total || mr(w, (u64)g32(w->vh + VH_JOURNAL) * w->bs, 512, b)) return 0;
 	fl = g32(b);
-	if (fl & HFS_JOURNAL_NEEDS_INIT_MASK) { *why = "journal not set up yet"; return 0; }
+	if (fl & HFS_JOURNAL_NEEDS_INIT_MASK) { w->v->why = RO_NOJOURNAL; return 0; }
 	if (!(fl & HFS_JOURNAL_ON_DISK_MASK) || (fl & HFS_JOURNAL_ON_OTHER_MASK)) return 0;
 	off = (u64)g32(b + 36) << 32 | g32(b + 40);
 	if (off >= (u64)w->total * w->bs || mr(w, off, sizeof h, h)) return 0;
@@ -2358,7 +2359,7 @@ static int journal_empty(struct hw *w, const char **why)
 	return !memcmp(h + 8, h + 16, 8);
 }
 
-int hw_open(struct vol *v, hfs_volume *hv, struct hw **out, const char **why)
+int hw_open(struct vol *v, hfs_volume *hv, struct hw **out)
 {
 	struct hw *w;
 	const u8 *h;
@@ -2367,7 +2368,7 @@ int hw_open(struct vol *v, hfs_volume *hv, struct hw **out, const char **why)
 	u32 at, k, i;
 	int e = 0;
 	*out = 0;
-	*why = 0;
+	v->why = RO_MEMORY;
 	if (!(w = calloc(1, sizeof *w)) || !(w->zero = calloc(1, ZEROS))) { free(w); return E_NOMEM; }
 	w->v = v; w->hv = hv;
 	w->base = ((u64)v->pstart << 9) + hv->offset;
@@ -2383,39 +2384,39 @@ int hw_open(struct vol *v, hfs_volume *hv, struct hw **out, const char **why)
 	w->alt = end - 1024;
 	w->bs = g32(h + VH_BSIZE); w->total = g32(h + VH_TOTAL);
 	at = g32(h + VH_ATTR);
-	*why = "locked";
+	v->why = RO_LOCKED;
 	if (at & (VA_HWLOCK | VA_SWLOCK)) goto no;
-	*why = "not unmounted cleanly";
+	v->why = RO_UNCLEAN;
 	if (!(at & VA_UNMOUNTED) || (at & (VA_INCONSISTENT | VA_BIT14))) goto no;
-	*why = "unknown version";
+	v->why = RO_VERSION;
 	w->hfsx = g16(h) == HFS_SIG_HFSX;
 	if (!(g16(h) == HFS_SIG_HFSP && g16(h + VH_VERSION) == 4) && !(w->hfsx && g16(h + VH_VERSION) == 5)) goto no;
-	*why = "file numbers used up";
+	v->why = RO_NUMBERS;
 	if ((at & VA_REUSED) || g32(h + VH_NEXTID) > ID_MAX) goto no;
-	*why = "volume header damaged";
+	v->why = RO_HEADER;
 	if (w->bs < 512 || w->bs > 0x100000 || (w->bs & (w->bs - 1)) || w->total < 8 || (u64)w->total * w->bs > end) goto no;
 	if (g32(h + VH_FREE) >= w->total || g32(h + VH_NEXTID) < ID_USER) goto no;
 	while (w->bs >> w->bshift != 1) w->bshift++;
-	*why = "journal with pending changes";
-	if ((at & VA_JOURNALED) && !journal_empty(w, why)) goto no;
-	*why = "second volume header differs";
+	v->why = RO_JOURNAL;
+	if ((at & VA_JOURNALED) && !journal_empty(w)) goto no;
+	v->why = RO_SECOND;
 	if ((e = mr(w, w->alt, 512, b))) goto out;
 	if (memcmp(b, h, 4) || g32(b + VH_BSIZE) != w->bs || g32(b + VH_TOTAL) != w->total) goto no;
 	for (k = VH_ALLOC; k + FD_LEN <= 512; k += FD_LEN) if (memcmp(b + k + FD_BLOCKS, h + k + FD_BLOCKS, FD_LEN - FD_BLOCKS)) goto no;
-	*why = "unknown catalog format";
+	v->why = RO_CATALOG;
 	if (!(e = tree_open(w, T_EXT(w), ID_EXTENTS, VH_EXTENTS)) && !(e = tree_open(w, T_CAT(w), ID_CATALOG, VH_CATALOG)))
 		e = tree_open(w, T_ATT(w), ID_ATTRS, VH_ATTRS);
 	if (!e) e = xl_load(w, &w->ax, h + VH_ALLOC, 0, ID_ALLOC);
 	if (e == E_NOMEM) goto out;
 	if (e || (u64)w->ax.blocks * w->bs * 8 < w->total) goto no;
 	w->clean = 1;
-	*why = 0;
+	v->why = RO_NONE;
 	*out = w;
 	return 0;
 no:
 	e = E_WRPROT;
 out:
-	if (e != E_WRPROT) *why = 0;
+	if (e != E_WRPROT) v->why = e == E_NOMEM ? RO_MEMORY : RO_READ;
 	{
 		struct cnode *c;
 		while ((c = w->nodes)) { w->nodes = c->next; free(c); }

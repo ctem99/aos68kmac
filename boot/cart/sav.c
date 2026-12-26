@@ -6,6 +6,7 @@
 #include "vecs.h"
 #include "../savestate/savestate.h"
 #include "../cd32/akiko.h"
+#include "floppy/fd.h"
 
 volatile u8 sav_req;                    /* adb.c: 1 the save key, 2 the load key, + 16 * n with file slot n; 3 the baseline's copy (savestate.c sv_first); cart.S l6_handler: at this tick */
 #define OWN_N 12
@@ -21,9 +22,12 @@ COLD void own_del(u32 lo)
 /* the parts of the custom chips' state kept outside the cells (chip.c, as globals) */
 static const struct sv_ent sv_chip[] = {
 	{ 0x20, 0, 2, &intena }, { 0x21, SVF_LIVE, 2, &intreq }, { 0x22, 0, 2, &dmacon }, { 0x23, 0, 2, &adkcon },
-	{ 0x24, 0, sizeof aga_pal, aga_pal }, { 0x25, 0, sizeof chip_set, &chip_set }, { 0x26, 0, 1, &spr_arm }, { 0 }
+	{ 0x24, 0, sizeof aga_pal, aga_pal }, { 0x25, 0, sizeof chip_set, &chip_set }, { 0x26, 0, 1, &spr_arm },
+	/* the floppy drives: the disk hardware, each drive's motor, head and /CHNG; the disks in them stay those of now */
+	{ 0x27, SVF_LIVE, __builtin_offsetof(struct fdhw, dirty_m), &fd_hw },
+	{ 0x28, 0, 4, &fd[0].motor }, { 0x29, 0, 4, &fd[1].motor }, { 0x2A, 0, 4, &fd[2].motor }, { 0x2B, 0, 4, &fd[3].motor }, { 0 }
 };
-/* the last two: Akiko's and SAGA's (bm_stub.c cs_load), empty without their modules */
+/* the last two: Akiko's and Chunky's (bm_stub.c cs_load), empty without their modules */
 static const struct sv_ent sv_none = { 0 };
 const struct sv_ent *sv_tabs[5] = { sv_chip, sv_vecs, sv_paula, &sv_none, &sv_none };
 

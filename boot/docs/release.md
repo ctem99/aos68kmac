@@ -56,7 +56,7 @@ user's own files and the compiled parts (`make RELEASE=1 parts`, out/release/; -
   version and the one patch the images need (../aos68kmac/README.md "qemu": qemu-m68k-movec-68040.patch, for the AROS ROM).
 - The image is written in a temporary drawer beside its place and renamed when whole; SIGTERM ends the tool with that drawer removed
   (hosttool.py run). ../aos68kmac/formats.py: the endings .hda, .img, .img.gz, .img.zip, .img.xz.
-- `aosmac.py qemu`: the command for an image that is there, or for an install CD with an empty disk (CD at SCSI ID 3, disk at 0).
+- `aosmac.py qemu`: the command for an image that is there, or for an install CD with an empty disk (the SCSI IDs in their names, else CD 3 and disk 0).
 - The window (`aosmac.py window`, ../aos68kmac/window.py) holds no check of its own: each field calls the tool's function for that file (aosmac.py
   workbench, kickstart, picasso96, mac_rom, qemu_version; mkcd.py installer_base, system, kickstart, archives; kickstarts.collect), which raises
   hosttool.Refused with the line that the command line prints; the build is a command of aosmac.py in a process group of its own.

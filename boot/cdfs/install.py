@@ -17,7 +17,8 @@ L:MacFileSystem.hfsplus and L:MacFileSystem.iso, which the handler loads while s
 Without --write every HFS volume is read only.
 --write-hfsplus: L:MacFileSystem.hfspluswrite too, the back end that the handler takes in place of
 L:MacFileSystem.hfsplus where it is there: HFS+ volumes take writes (../docs/cd-hfs.md "Writing HFS+"). Without that
-file they are read only; it is an extra of its own (../extras.py HFSPlusWrite), and deleting it is the way back.
+file they are read only; it is an extra of its own (../extras.py HFSPlusWrite), and deleting it is the way back. A volume
+that has the file gets the one of this build without the option too: the handler takes none of another build.
 
 --amicdrom: AmiCDROM 1.15 instead (Frank Munkert, Aminet disk/cdrom/AmiCDROM-1.15.lha) as L:cdrom-handler,
 for comparison: CD0 "T F ML R MI", MAC0..MAC3 "T F MI HF" (ISO 9660, Rock Ridge, HFS; read only).
@@ -73,6 +74,7 @@ def install(vol, handler=HANDLER, write=False, old=False):
         put(open(handler, 'rb').read(), 'L/MacFileSystem')
         for s in BACK_ENDS:
             put(open(handler + s, 'rb').read(), 'L/MacFileSystem' + s)
+        if vol.exists('L/MacFileSystem' + WRITER): install_hfsplus_write(vol, handler + WRITER)      # of one build with the handler
         mac = 'HFSFIRST WRITE' if write else 'HFSFIRST'
         entries = [('CD0', macfs(7, 'LOWER'))] + [('MAC%d' % k, macfs(8 + k, mac)) for k in range(4)]
     for name, pairs in entries:

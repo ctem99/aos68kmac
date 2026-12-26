@@ -19,7 +19,7 @@
 #include "../../autocfg.h"
 #include "../../drives.h"
 #include "../../cd32/akiko.h"
-#include "../../saga/saga.h"
+#include "../../chunky/chunky.h"
 
 #define HWINFO   ((volatile ULONG *)0x00F7F000)
 #define HW_MAGIC 0x414F5348
@@ -197,7 +197,7 @@ ULONG s = 0;
 	return s;
 }
 
-static const char modname[BMOD_N][8] = { "menu", "drives", "folder", "macfs", "kick", "akiko", "saga", "save", "chips", "pad" };
+static const char modname[BMOD_N][8] = { "menu", "drives", "folder", "macfs", "kick", "akiko", "chunky", "save", "chips", "pad" };
 /* module index of the module table (bm_calls.h), relocated into allocated memory, those from the save states' on in fast RAM
  * (chip RAM is the program's own while they run): its entry, or 0 and *why */
 static ULONG *load(int index, ULONG *size, const char **why)
@@ -290,7 +290,7 @@ const char  *why;
 /* sav.c sav_hold: the save states' module (savestate/savestate.c), in a task at WHDLoad's start */
 const struct sav_ops *sav_load(void) { return keep(BMOD_SAVE); }
 
-/* the chip sets CD32 (3) and SAGA (4): the module, Akiko (cd32/akiko.c) or the chunky plane (saga/saga.c), loaded and
+/* the chip sets CD32 (3) and Chunky (4): the module, Akiko (cd32/akiko.c) or the chunky plane (chunky/chunky.c), loaded and
  * kept, at a cold start (dv_stub_init) or at the start of a program whose record names it (vbr.c rec_cmd_start).
  * Without it the chip set is AGA. Akiko answers under AGA as well (vecs.c chip_live) */
 static void cs_boot(void) { if (chip_set >= 2) chip_live(chip_set); }      /* AGA without the module */

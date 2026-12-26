@@ -1,0 +1,19 @@
+qemu 11.1.2 (target/m68k/op_helper.c, m68k_interrupt_all): an interrupt clears T1 and T0 and sets the interrupt mask to its own
+level. Stock qemu clears the trace bits for every exception, but puts the old status register's back for an interrupt, so
+that a handler entered from traced code is traced itself, instruction by instruction, into the traced program's vector 9; and it ORs
+the level to the old mask, so that level 6 over code at level 1, 3 or 5 gives 7, level 4 over 3 too. M68040 User's Manual
+8.2.9: "When processing an interrupt exception, the processor first makes an internal copy of the SR, sets the mode to supervisor,
+suppresses tracing, and sets the processor interrupt mask level to the level of the interrupt being serviced." Apply in the qemu
+source tree with patch -p1 (alone or after the others of build_qemu.sh).
+
+--- a/target/m68k/op_helper.c
++++ b/target/m68k/op_helper.c
+@@ -331,7 +331,7 @@
+     sr &= ~SR_T;
+     /* "sets the processor interrupt mask" */
+     if (is_hw) {
+-        sr |= (env->sr & ~SR_I) | (env->pending_level << SR_I_SHIFT);
++        sr = (sr & ~SR_I) | (env->pending_level << SR_I_SHIFT);
+     }
+     cpu_m68k_set_sr(env, sr);
+     sp = env->aregs[7];

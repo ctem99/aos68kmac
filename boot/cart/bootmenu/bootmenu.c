@@ -270,36 +270,42 @@ static struct Gadget *serGad;  /* aos68kmac: main page, Serial Options... */
 static BOOL capVideo(VOID), capSerial(VOID);
 
 #define WIDTH    640        /* HIRESLACE: fits the beam of every chip set, PAL and NTSC */
-#define HEIGHT   400
+#define HEIGHT   (400 - low)
 
-/* aos68kmac: the places every page is made with (docs/bootmenu.md "Layout") */
+/* aos68kmac: the places every page is made with (docs/bootmenu.md "Layout"). Those that depend on the columns in sight
+ * are variables, set by Places when the menu opens; the values here are those of a Mac screen 640 or more pixels wide */
+static UWORD bodyX = 20, bodyW = 600, pad = 10, colGap = 16, labelGap = 10;
+static BOOL  narrow;        /* the Mac's screen is narrower than the menu's: it shows its middle */
+#define LOW      16
+static UWORD low;           /* LOW on a Mac screen of fewer than 400 rows: the menu's screen has 384, each a row of the Mac's; else 0 */
+static VOID  Places(VOID);
+
 #define TITLE_Y  18                             /* baselines: the page's title, the line below it */
 #define SUB_Y    32
-#define BODY_X   20                             /* the body: boxes, centred between BODY_T and BODY_B */
-#define BODY_W   600
+#define BODY_X   bodyX                          /* the body: boxes, centred between BODY_T and BODY_B */
+#define BODY_W   bodyW
 #define BODY_T   40
-#define BODY_B   354
-#define COL_W    292                            /* two half columns, at BODY_X and COL2_X */
+#define BODY_B   (354 - low)
+#define COL_W    ((BODY_W - colGap) / 2)        /* two half columns, at BODY_X and COL2_X */
 #define COL2_X   (BODY_X + BODY_W - COL_W)
-#define PAD      10                             /* from a box's edge to its entries */
+#define PAD      pad                            /* from a box's edge to its entries */
 #define FIELD_W  (COL_W - 2 * PAD)              /* a field or button */
-#define LABEL_W  136                            /* a row over the full width: label, field, a third entry */
-#define WIDE_X   (BODY_X + PAD + LABEL_W)
-#define EXTRA_X  (WIDE_X + FIELD_W + PAD)
+#define WIDE_W   272                            /* a row over the full width: label (WideX), field, a third entry */
+#define EXTRA_X(chars) (WideX(chars) + WIDE_W + labelGap)
 #define ROW      18                             /* steps: a field, a field with its label above it (LTITLE lower), */
 #define LROW     30                             /* an MX entry or a line of text */
 #define LTITLE   12
 #define LINE     14
 #define MXSP     (LINE - 8)                     /* GTMX_Spacing: LINE less the font's height */
 #define GAP      8                              /* between two boxes, one above the other */
-#define LIST_X   24                             /* the text in a list at BODY_X; its head's baseline, its top and height */
+#define LIST_X   (BODY_X + 4)                   /* the text in a list at BODY_X; its head's baseline, its top and height */
 #define HEAD_Y   48
 #define LIST_Y   52
-#define LIST_H   212
-#define INFO3_Y  344                            /* baselines of the lines above the buttons */
-#define INFO2_Y  356
-#define INFO_Y   368
-#define BTN_Y    378                            /* the page's buttons */
+#define LIST_H   (212 - low)
+#define INFO3_Y  (344 - low)                            /* baselines of the lines above the buttons */
+#define INFO2_Y  (356 - low)
+#define INFO_Y   (368 - low)
+#define BTN_Y    (378 - low)                            /* the page's buttons */
 #define BTN_W    87
 #define BTN_H    14
 #define USE_X    68
@@ -384,7 +390,7 @@ static BOOL capVideo(VOID), capSerial(VOID);
 #define MSG_HW_ECS             "ECS"
 #define MSG_HW_AGA             "AGA"
 #define MSG_HW_CD32            "CD32"
-#define MSG_HW_SAGA            "SAGA"
+#define MSG_HW_CHUNKY          "Chunky"
 #define MSG_HW_MEMORY          "Memory"
 #define MSG_HW_MAXIMUM         "Maximum"
 #define MSG_HW_CHIPONLY        "Chip Only"
@@ -733,6 +739,7 @@ static VOID InitGlobalData(struct GlobalData *gd)
 {
 UWORD            pens = (UWORD)~0;
 struct TagItem   taglist[2];
+struct Rectangle clip;
 struct BMConfig *config;
 
     config                                = AllocMem(sizeof(struct BMConfig),MEMF_CLEAR|MEMF_CHIP|MEMF_REVERSE);
@@ -789,11 +796,19 @@ struct BMConfig *config;
     taglist[0].ti_Data = TRUE;
     taglist[1].ti_Tag  = TAG_DONE;
 
+    Places();
+    /* the columns in sight; intuition keeps the pointer in them */
+    clip.MinX = narrow ? (WIDTH - HWINFO[5]) / 2 : 0;
+    clip.MinY = 0;
+    clip.MaxX = WIDTH - 1 - clip.MinX;
+    clip.MaxY = HEIGHT - 1;
     screen = OpenScreenTags(NULL,SA_Depth,        2,
                                  SA_Font,         &topazAttr,
                                  SA_Type,         CUSTOMSCREEN,
                                  SA_DisplayID,    HIRESLACE_KEY,
                                  SA_Height,       HEIGHT,
+                                 narrow ? SA_Width : TAG_IGNORE, WIDTH,
+                                 narrow ? SA_DClip : TAG_IGNORE, &clip,
                                  SA_Interleaved,  TRUE,
                                  SA_Draggable,    FALSE,
                                  SA_Quiet,        TRUE,
@@ -1015,13 +1030,31 @@ static VOID At(UWORD x, UWORD y)
 
 static BOOL hwValid(void);
 
-/* x, or the first column in sight and two more where x lies left of it: a Mac screen (HWINFO[5] wide) narrower than
- * the menu's shows its middle */
-static UWORD InSight(UWORD x)
+/* the body in the columns in sight: a Mac screen (HWINFO[5] wide) narrower than the menu's shows its middle. The body
+ * then begins and ends two pixels inside it, and what lies between the entries is narrower, so that the fields lose
+ * less: 239 pixels in a half column at 512. On one lower than the menu's (HWINFO[6] rows) the menu's screen, the lists
+ * and the body are LOW rows shorter, and what stands below them moves up as much */
+static VOID Places(VOID)
 {
-ULONG w = hwValid() ? HWINFO[5] : 0;
+ULONG w = hwValid() ? HWINFO[5] : 0, h = hwValid() ? HWINFO[6] : 0;
 
-    return w && w < WIDTH ? Max(x,(WIDTH - w) / 2 + 2) : x;
+    if (h && h < HEIGHT)
+        low = LOW;
+
+    if (w && w < WIDTH)
+    {
+        narrow = TRUE;
+        bodyX  = Max(bodyX,(WIDTH - w) / 2 + 2);
+        bodyW  = WIDTH - 2 * bodyX;
+        pad    = colGap = labelGap = 6;
+    }
+}
+
+/* the field of a row over the full width: right of labels up to so many characters long. On a wide screen it has one
+ * place on every page */
+static UWORD WideX(UWORD chars)
+{
+    return BODY_X + PAD + (narrow ? chars * 8 + 8 : 136);
 }
 
 static VOID Box(struct GlobalData *gd, UWORD x, UWORD y, UWORD w, UWORD h, STRPTR title)
@@ -1032,7 +1065,7 @@ static VOID Box(struct GlobalData *gd, UWORD x, UWORD y, UWORD w, UWORD h, STRPT
                                     GTBB_FrameType, BBFT_RIDGE,
                                     TAG_DONE);
     if (title)
-        PutText(gd,title,InSight(x + PAD),y + 12,-1,2);
+        PutText(gd,title,x + PAD,y + 12,-1,2);
     LogPlace("box",-1,x,y,w,h,title);
     At(x + PAD,y + 20);
 }
@@ -1061,13 +1094,14 @@ struct NewGadget *ng = gd->gd_NewGadget;
     curY             += LROW - ROW;
 }
 
-/* a field in a box over the full width, its label left of it */
-static VOID WideRow(struct GlobalData *gd)
+/* a field in a box over the full width, its label left of it (the box's longest has so many characters) */
+static VOID WideRow(struct GlobalData *gd, UWORD chars)
 {
 struct NewGadget *ng = gd->gd_NewGadget;
 
     Row(gd);
-    ng->ng_LeftEdge   = WIDE_X;
+    ng->ng_LeftEdge   = WideX(chars);
+    ng->ng_Width      = WIDE_W;
     ng->ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
 }
 
@@ -1095,9 +1129,8 @@ struct NewGadget *ng = gd->gd_NewGadget;
     curY             += h + 4 - ROW;
 }
 
-/* an MX gadget with these labels: named by its box, or by a title of its own (LTITLE higher). It and its title are kept
- * in sight (InSight); the cursor's column stays, for the fields below. In a half column at 512 pixels a label has room
- * for 26 characters; the longest is "Automatic (Disabled)", 20 */
+/* an MX gadget with these labels: named by its box, or by a title of its own (LTITLE higher). In a half column at 512
+ * pixels a label has room for 26 characters; the longest is "Automatic (Disabled)", 20 */
 static VOID MxAt(struct GlobalData *gd, STRPTR *labels, STRPTR title)
 {
 struct NewGadget *ng = gd->gd_NewGadget;
@@ -1105,13 +1138,13 @@ UWORD             n, w = 0;
 
     if (title)
     {
-        PutText(gd,title,InSight(curX),curY + 7,-1,2);
+        PutText(gd,title,curX,curY + 7,-1,2);
         curY += LTITLE;
     }
     for (n = 0; labels[n]; n++)
         w = Max(w,strlen(labels[n]));
     Row(gd);
-    ng->ng_LeftEdge   = InSight(curX);
+    ng->ng_LeftEdge   = curX;
     ng->ng_Width      = MX_WIDTH + 8 + w * 8;       /* the space it takes: knobs, labels (GTMX_Scaled is not set) */
     ng->ng_Height     = n * LINE - (LINE - MX_HEIGHT);
     ng->ng_Flags      = PLACETEXT_RIGHT;
@@ -1148,13 +1181,30 @@ struct NewGadget *ng = gd->gd_NewGadget;
     gd->gd_LastAdded  = BMCreateGadget2(gd,BUTTON_KIND);
 }
 
-/* a line above the buttons, centred, in place of the one there (NULL: none) */
+/* a line above the buttons, centred, in place of the one there (NULL: none). On a narrow screen the lowest one has room
+ * for two (their baselines 3 higher and 6 lower): a text wider than the body is broken at the last blank before its middle */
 static VOID InfoLine(struct GlobalData *gd, STRPTR text, UWORD y, UWORD pen)
 {
+BOOL  two = narrow && y == INFO_Y;
+char  t[80];
+UWORD n, k;
+
     SetAPen(&screen->RastPort,0);
-    RectFill(&screen->RastPort,0,y - 7,WIDTH - 1,y + 2);
-    if (text)
-        PutText(gd,text,0,y,WIDTH,pen);
+    RectFill(&screen->RastPort,0,y - (two ? 10 : 7),WIDTH - 1,y + (two ? 8 : 2));
+    if (!text)
+        return;
+    n = strlen(text);
+    if (two && n < sizeof(t) && TextLength(&screen->RastPort,text,n) > BODY_W)
+    {
+        strcpy(t,text);
+        for (k = n / 2; k && t[k] != ' '; k--)
+            ;
+        t[k] = 0;
+        PutText(gd,t,0,y - 3,WIDTH,pen);
+        text = t + k + 1;
+        y   += 6;
+    }
+    PutText(gd,text,0,y,WIDTH,pen);
 }
 
 
@@ -1423,7 +1473,7 @@ STRPTR            state;
 
     curY            += GAP - 4;
     Row(gd);
-    CheckAt(gd,WIDE_X);
+    CheckAt(gd,WideX(0));
     ng.ng_GadgetText = MSG_BOOT_DISABLECACHES;
     ng.ng_GadgetID   = BOOT_DISABLECACHES_ID;
     gd->gd_DisableCaches = gd->gd_LastAdded = BMCreateGadget(gd,CHECKBOX_KIND,
@@ -1508,7 +1558,7 @@ ULONG             tag;
                                                  (ULONG)cd->cd_Rom.er_Product,
                                                  (cd->cd_Flags & CDF_BADMEMORY)?MSG_DEFECTIVE:MSG_WORKING);
 
-        PutText(gd,buf,82,cnt*10+55,-1,1);
+        PutText(gd,buf,82,cnt*(low ? 9 : 10)+55,-1,1);
 
         if (!(cd->cd_Rom.er_Type & ERTF_CHAINEDCONFIG))
             board++;
@@ -1522,9 +1572,16 @@ ULONG             tag;
     tag = GTBB_Recessed;
     for (i = 0; i < 9; i++)
     {
-        DrawBevelBox(&screen->RastPort,boxes[i].MinX,boxes[i].MinY,
-                                       boxes[i].MaxX-boxes[i].MinX+1,
-                                       boxes[i].MaxY-boxes[i].MinY+1,
+        /* in the body: on a narrow screen the outer box and the first and the last column are a little narrower */
+        UWORD in = i ? 2 : 0, x0 = Max(boxes[i].MinX,BODY_X + in), x1 = boxes[i].MaxX, y1 = boxes[i].MaxY;
+
+        if (x1 > BODY_X + BODY_W - 1 - in)
+            x1 = BODY_X + BODY_W - 1 - in;
+        if (y1 > BODY_B - 2)
+            y1 -= low;
+        DrawBevelBox(&screen->RastPort,x0,boxes[i].MinY,
+                                       x1-x0+1,
+                                       y1-boxes[i].MinY+1,
                                        GT_VisualInfo,  visualInfo,
                                        tag,            TRUE,
                                        TAG_DONE);
@@ -1722,7 +1779,7 @@ volatile ULONG *rec = (volatile ULONG *)MM_REC_ADDR;
 #define DM_D(m) ((m) & 0xFF)
 #define HW_DM_SLOT(i) ((i) < 4 ? 44 + (i) : 56 + (i) - 4)
 
-static STRPTR chipLabels[]    = { MSG_HW_ORIGINAL, MSG_HW_ECS, MSG_HW_AGA, MSG_HW_CD32, MSG_HW_SAGA, NULL };
+static STRPTR chipLabels[]    = { MSG_HW_ORIGINAL, MSG_HW_ECS, MSG_HW_AGA, MSG_HW_CD32, MSG_HW_CHUNKY, NULL };
 static STRPTR chipAuto[7], p96Auto[4], drivesAuto[6], layerAuto[4], layoutAuto[5], consoleAuto[4], baudAuto[14];
 static char   autoText[12][AUTO_TEXT], serAutoText[AUTO_TEXT], midiAutoText[AUTO_TEXT], portAutoText[AUTO_TEXT];
 static STRPTR paulaLabels[]   = { MSG_DISABLED, MSG_HW_MINIMUM, MSG_HW_STANDARD, MSG_HW_MAXIMUM, NULL };
@@ -2088,7 +2145,7 @@ char s[16], t[16];
     s[0] = 0;
     if (memLevels)
         MemSize(s, MemValue(memLevel));
-    sprintf(t,"%-14s",(ULONG)s);             /* the spaces clear the last text */
+    sprintf(t,narrow ? "%-10s" : "%-14s",(ULONG)s);             /* the spaces clear the last text */
     PutText(gd,t,memSizeX,memSizeY,-1,1);
 }
 static ULONG hwBaud(void)  { ULONG i, b = (HWINFO[48] >> 8) & 0xFF; for (i = 0; i < 12; i++) if (baudIndex[i] == b) return i; return 6; }
@@ -2166,16 +2223,25 @@ ULONG dact, pact, lact, lghost, cact;
 BOOL  two = hwxValid() && HWX[BRD_COUNT];                  /* stage 2 found a further display (boards.h) */
 UWORD h1 = Max(BoxH(0,1,6,0),LTITLE + BoxH(0,two ? 3 : 2,3,0));   /* Chip Set, Display */
 UWORD h2 = Max(LTITLE + BoxH(0,1,5,0),BoxH(3,0,0,1));      /* Sound, Memory and Drives */
-UWORD gap = two ? 6 : GAP;                                 /* the row of Chip Set Display fills the page's height */
-UWORD y = PageTop(h1 + gap + h2);
+UWORD gap = two && !low ? 6 : GAP;                         /* the row of Chip Set Display fills the page's height */
+UWORD hl = h1, y;                                          /* the left column's upper box */
 char  sum[AUTO_TEXT];
+
+    if (two && low)                                        /* no room for two rows of boxes: each column its own heights */
+    {
+        hl  = BoxH(0,1,6,0);
+        h2 += hl;                                          /* the body less a gap */
+    }
+    else
+        h2 += h1;
+    y = PageTop(h2 + gap);
 
     dact = hwDisplay();
     cact = hwKept ? hwKeep[0] : AutoActive(AUTO_CHIPSET,hwChip());
     PreparePage(gd,&ng,MSG_HW_TITLE);
     OurButtons(gd,HW_USE_ID);
 
-    Box(gd,BODY_X,y,COL_W,h1,MSG_HW_CHIPSET);
+    Box(gd,BODY_X,y,COL_W,hl,MSG_HW_CHIPSET);
     AutoLabels(chipAuto,chipLabels,chipLabels[BMC_HAS(chip_default) && bmc->chip_default <= 2 ? bmc->chip_default : 2],autoText[0]);
     MxAt(gd,chipAuto,NULL);
     ng.ng_GadgetText = MSG_HW_CHIPSET;
@@ -2243,8 +2309,7 @@ char  sum[AUTO_TEXT];
     }
 
     /* Paula (cart/paula.c levels; autocfg.h): the levels the sound chip or the CPU cannot take ghosted */
-    y += h1 + gap;
-    Box(gd,BODY_X,y,COL_W,h2,MSG_BOX_SOUND);
+    Box(gd,BODY_X,y + hl + gap,COL_W,h2 - hl,MSG_BOX_SOUND);
     lghost = paula_ghost((const volatile unsigned int *)Caps()) << 1;
     lact   = hwKept ? hwKeep[3] : AutoActive(AUTO_PAULA,hwxValid() && HWX[3] < PAULA_LEVELS ? HWX[3] : PAULA_MINIMUM);
     if (lghost & (1 << lact))
@@ -2271,7 +2336,7 @@ char  sum[AUTO_TEXT];
                                       TAG_DONE);
 
     /* the memory setting in effect and the button of its page; Floppy Options, Hard Disk Options */
-    Box(gd,COL2_X,y,COL_W,h2,MSG_BOX_MEMORY);
+    Box(gd,COL2_X,y + h1 + gap,COL_W,h2 - h1,MSG_BOX_MEMORY);
     MemSummary(sum);
     PutText(gd,sum,curX,curY + 7,-1,1);
     curY += LINE;
@@ -2471,7 +2536,8 @@ static VOID PickGhost(struct GlobalData *gd, const struct PickScope *sc)
     GT_SetGadgetAttrs(pickGad[3],window,NULL,GA_Disabled,!(sc->ps_Flags & 1),TAG_DONE);
 }
 
-#define PICK_X      402                    /* the page's Folder and Subdirectories */
+#define PICK_W      208                    /* the page's Folder and Subdirectories */
+#define PICK_X      (BODY_X + BODY_W - PAD - PICK_W)
 
 /* the picker page until Use (TRUE, the file in *out) or Cancel; the caller builds its page again */
 static BOOL FilePick(struct GlobalData *gd, const struct PickSpec *ps, struct fdfile *out)
@@ -2530,7 +2596,7 @@ UWORD                y;
 
     At(PICK_X,y + 20);
     Row(gd);
-    ng.ng_Width      = BODY_X + BODY_W - PAD - PICK_X;
+    ng.ng_Width      = PICK_W;
     ng.ng_Flags      = PLACETEXT_LEFT | NG_HIGHLABEL;
     ng.ng_GadgetText = MSG_PK_FOLDER;
     ng.ng_GadgetID   = PICK_FOLDER_ID;
@@ -2622,6 +2688,9 @@ static const struct PickSpec adfPick = { 0, MSG_PK_ADF, "Floppies", AdfTest };
  * Floppies drawer (floppy/adffile.c: the boot partition, the Mac's HFS boot partition); Write Protected.
  * Use changes the drives at once; the disks stay in them across the Boot ColdReboot. */
 static STRPTR         fdDriveLabels[] = { "1 Drive", "2 Drives", "3 Drives", "4 Drives", NULL };
+#define FD_LABEL 4                          /* characters of "DF0:", of "Disk 1", of "System Folder" */
+#define HD_LABEL 6
+#define HD_START 13
 #define FD_ENTRIES 12                       /* the disk in it, No Disk, 7 SCSI IDs, the file chosen, Image File..., NULL */
 #define FD_PICKED  (-4)
 #define FD_PICKER  (-3)
@@ -2664,7 +2733,7 @@ static const char drv[4][5] = { "DF0:", "DF1:", "DF2:", "DF3:" };
         if (fd_menu_info(u,fdText[u][0],sizeof(fdText[u][0])) & 2)
             n = u;
     AutoLabels(drivesAuto,fdDriveLabels,fdDriveLabels[n],autoText[4]);
-    curX = WIDE_X;
+    curX = WideX(FD_LABEL);
     MxAt(gd,drivesAuto,NULL);
     ng.ng_GadgetText = MSG_FD_DRIVES;
     ng.ng_GadgetID   = FD_DRIVES_ID;
@@ -2700,7 +2769,7 @@ static const char drv[4][5] = { "DF0:", "DF1:", "DF2:", "DF3:" };
             act = fdKeep[1 + u];
         fdActive[u] = act;
 
-        WideRow(gd);
+        WideRow(gd,FD_LABEL);
         ng.ng_GadgetText = (STRPTR)drv[u];
         ng.ng_GadgetID   = FD_DISK_ID + u;
         fdGad[1 + u] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
@@ -2709,7 +2778,7 @@ static const char drv[4][5] = { "DF0:", "DF1:", "DF2:", "DF3:" };
                                       GA_Disabled,     !(fl & 1),
                                       TAG_DONE);
 
-        CheckAt(gd,EXTRA_X);
+        CheckAt(gd,EXTRA_X(FD_LABEL));
         ng.ng_GadgetText = MSG_FD_WPROT;
         ng.ng_GadgetID   = FD_WPROT_ID;
         fdGad[5 + u] = gd->gd_LastAdded = BMCreateGadget(gd,CHECKBOX_KIND,
@@ -3174,7 +3243,7 @@ UWORD            h1 = BoxH(DRV_HDF,0,0,0), h2 = BoxH(2,0,0,0), y = PageTop(h1 + 
             act = hdKeep[u];
         hdActive[u] = act;
 
-        WideRow(gd);
+        WideRow(gd,HD_LABEL);
         ng.ng_GadgetText = hdDiskLabels[u];
         ng.ng_GadgetID   = HD_DISK_ID + u;
         hdGad[u] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
@@ -3182,7 +3251,7 @@ UWORD            h1 = BoxH(DRV_HDF,0,0,0), h2 = BoxH(2,0,0,0), y = PageTop(h1 + 
                                       GTCY_Active,     act,
                                       TAG_DONE);
 
-        CheckAt(gd,EXTRA_X);
+        CheckAt(gd,EXTRA_X(HD_LABEL));
         ng.ng_GadgetText = MSG_FD_WPROT;
         ng.ng_GadgetID   = HD_WPROT_ID;
         hdGad[DRV_HDF + u] = gd->gd_LastAdded = BMCreateGadget(gd,CHECKBOX_KIND,
@@ -3190,7 +3259,7 @@ UWORD            h1 = BoxH(DRV_HDF,0,0,0), h2 = BoxH(2,0,0,0), y = PageTop(h1 + 
                                       TAG_DONE);
     }
     Box(gd,BODY_X,y + h1 + GAP,BODY_W,h2,MSG_BOX_STARTUP);
-    WideRow(gd);
+    WideRow(gd,HD_START);
     ng.ng_GadgetText = MSG_HD_BOOTDEV;
     ng.ng_GadgetID   = HD_BOOT_ID;
     hdGad[2 * DRV_HDF] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
@@ -3216,7 +3285,7 @@ UWORD            h1 = BoxH(DRV_HDF,0,0,0), h2 = BoxH(2,0,0,0), y = PageTop(h1 + 
     if (hdKept && hdKeep[HD_SYS] < n && hdSysChoice[hdKeep[HD_SYS]] != FD_PICKER)
         act = hdKeep[HD_SYS];
     hdSysActive      = act;
-    WideRow(gd);
+    WideRow(gd,HD_START);
     ng.ng_GadgetText = MSG_HD_SYSTEM;
     ng.ng_GadgetID   = HD_SYS_ID;
     hdGad[HD_SYS] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
@@ -3472,7 +3541,7 @@ LONG  v;
     if ((v = AutoTake(AUTO_DISPLAY,d)) >= 0 && HWINFO[1] >= 4 && d <= DM_MAX + 1 && dmLabels[d])
         HWINFO[41] = dmModes[d];
     if ((v = AutoTake(AUTO_CHIPSET,c)) >= 0)
-        HWINFO[17] = (HWINFO[17] & ~27) | (v == 4 ? 19 : v == 3 ? 11 : v + 1);      /* CD32, SAGA: AGA and bit 3, 4 (bootcfg.h) */
+        HWINFO[17] = (HWINFO[17] & ~27) | (v == 4 ? 19 : v == 3 ? 11 : v + 1);      /* CD32, Chunky: AGA and bit 3, 4 (bootcfg.h) */
     if ((v = AutoTake(AUTO_P96,p)) >= 0)
         HWINFO[17] = (HWINFO[17] & ~0x100) | (v ? 0x100 : 0);
     GT_GetGadgetAttrs(ourGad[5],window,NULL,GTCY_Active,&u,TAG_DONE);
@@ -3809,7 +3878,7 @@ UWORD h1 = 20 + MEM_LIST_H + 10, h2, y;
                                       TAG_DONE);
 
     LRow(gd);
-    ng.ng_Width      = 180;
+    ng.ng_Width      = narrow ? FIELD_W - 8 - 10 * 8 : 180; /* 10 characters: "1023.75 MB" */
     memSizeX         = ng.ng_LeftEdge + ng.ng_Width + 8;    /* the size right of the slider */
     memSizeY         = ng.ng_TopEdge + 9;
     ng.ng_GadgetText = MSG_MEM_SIZE;
@@ -3928,7 +3997,7 @@ struct PickRec   *pr;
           | (HWINFO[17] & 0x40 ? 0x200000 : 0) /* Chip Set Display: Second, */
           | ((HWINFO[17] >> 10) & 3) << 22 | ((HWINFO[17] >> 14) & 3) << 24   /* the game pad's and the second keys' places, */
           | (hwChip() == 3 ? 0x40000 : 0)      /* the chip set CD32 (version 10), */
-          | (hwChip() == 4 ? 0x80000 : 0);     /* SAGA (version 11) */
+          | (hwChip() == 4 ? 0x80000 : 0);     /* Chunky (version 11) */
     for (s2 = 0, i = 0; i < 15; i++)
         s2 += b[i];
     b[15] = ~s2;
@@ -4100,8 +4169,9 @@ static ULONG ProfIndex(ULONG n) { ULONG i, k = 0; for (i = 0; i < n; i++) if (pr
 static ULONG ProfOfIndex(ULONG k) { ULONG n; for (n = 0; n <= PROF_N; n++) if (profUsed[n] && !k--) return n; return 0; }
 
 #define PROF_LIST_H (10 * 8 + 4)            /* 10 lines and the border */
-#define PROF_LIST_W 392
-#define PROF_BTN_X  430
+#define PROF_BTN_W  (narrow ? 124 : 180)
+#define PROF_BTN_X  (BODY_X + BODY_W - PAD - PROF_BTN_W)
+#define PROF_LIST_W (PROF_BTN_X - 8 - BODY_X - PAD)
 
 static VOID ProfPage(struct GlobalData *gd)
 {
@@ -4125,8 +4195,8 @@ UWORD h = 20 + PROF_LIST_H + 4 + ROW + 6, y = PageTop(h);
                                       GTLV_Selected,     ProfIndex(profSel),
                                       TAG_DONE);
 
-    WideRow(gd);
-    ng.ng_Width      = BODY_X + PAD + PROF_LIST_W - WIDE_X;   /* it ends with the list */
+    WideRow(gd,4);
+    ng.ng_Width      = BODY_X + PAD + PROF_LIST_W - WideX(4);   /* it ends with the list */
     ng.ng_GadgetText = MSG_PROF_NAME;
     ng.ng_GadgetID   = PROF_NAME_ID;
     profGad[1] = gd->gd_LastAdded = BMCreateGadget(gd,STRING_KIND,
@@ -4139,7 +4209,7 @@ UWORD h = 20 + PROF_LIST_H + 4 + ROW + 6, y = PageTop(h);
     {
         static STRPTR lab[] = { MSG_PROF_SAVEAS, MSG_PROF_RENAME, MSG_PROF_DELETE, MSG_PROF_DEFAULT };
         Row(gd);
-        ng.ng_Width      = BODY_X + BODY_W - PAD - PROF_BTN_X;
+        ng.ng_Width      = PROF_BTN_W;
         ng.ng_GadgetText = lab[i];
         ng.ng_GadgetID   = PROF_SAVEAS_ID + i;
         profGad[2 + i] = gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);

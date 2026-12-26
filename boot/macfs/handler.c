@@ -33,6 +33,9 @@
 #include <dos/filehandler.h>
 #include <dos/exall.h>
 #include <dos/notify.h>
+#include <dos/dostags.h>
+#include <intuition/intuition.h>
+#include <intuition/intuitionbase.h>
 #include <libraries/locale.h>
 #include <resources/filesysres.h>
 #include <stdlib.h>
@@ -62,7 +65,9 @@ struct mvol {                        /* a volume and its DOS list entry */
 	struct mvol *next;
 	struct vol v;
 	struct DeviceList *dl;           /* 0 = not in the DOS list yet */
-	u8 present, listed, pad[2];
+	u8 present, listed;
+	u8 told;                         /* since the mount the requester has said why it takes no changes (explain); a CD needs none */
+	u8 pad;
 };
 
 struct mlock {
@@ -113,7 +118,9 @@ struct unit {
  * - g_sys, g_dos, g_pool (amiga.h): the libraries and the memory pool, one per process.
  * - the server's ports (pub, ioport, tport, nport), its units and the code it runs (below).
  * - gmtoff: the system's offset from GMT, read from the Locale preferences when the process starts and, while they
- *   are not set, at every mount and idle flush; loc: locale.library, open from the first success on.
+ *   are not set, at every mount and idle flush, and once before a packet for an HFS+ volume (zone_come); loc:
+ *   locale.library, open from the first success on.
+ * - asked: the text of the requester that stands (explain); its process sets it back to 0.
  * - errno (libc.c) and libhfs's hfs_error: the last error, set and read within one call of one unit.
  * - libhfs's hfs_mounts and curvol: the HFS volumes of every unit. hfs_mount's same-volume search compares
  *   the medium handle (be_hfs.c os_same: the volume's own struct hdata); curvol is used only for a null
@@ -126,8 +133,9 @@ struct unit {
  *   HFS+ mount (be_hfsp.c p_mount) to the same callbacks and keys.
  * vfs.c keeps no state of its own: its lookup cache is in struct vol. */
 static s32 gmtoff;
-static u8 gmtoff_set, gmtoff_read;
+static u8 gmtoff_set, gmtoff_read, gmtoff_come;
 static void *loc;
+static struct ask *volatile asked;
 
 /* The server: the first process started on this code. Its public port (the name below) takes the startup
  * packets of later mount entries; each unit gets a port of its own; every port but ioport signals the one
@@ -192,9 +200,10 @@ static void to_stamp(u32 secs, struct DateStamp *d)
 static const struct be_calls be_calls = { BEC_MAGIC, BEC_VERSION, sizeof(struct be_calls), BEC_CALLS(BEC_INIT) };
 static const char *const be_file[3] = { 0, "L:MacFileSystem.hfsplus", "L:MacFileSystem.iso" };
 static const char be_writer[] = "L:MacFileSystem.hfspluswrite";
-static struct { BPTR seg; const struct fsops *ops; s32 users; const char *file; } be[3]      /* file: the name loaded */
+static struct { BPTR seg; const struct fsops *ops; s32 users; const char *file; int why; } be[3]      /* file: the name loaded; why: RO_, of an HFS+ back
+                                                                                                    * end that only reads */
 #ifdef BOOT_ISO
-	= { [BE_ISO] = { 0, &iso_ops, 0, 0 } }     /* the handler on the boot disk: a disc that starts has no L: of ours */
+	= { [BE_ISO] = { 0, &iso_ops, 0, 0, 0 } }     /* the handler on the boot disk: a disc that starts has no L: of ours */
 #endif
 	;
 
@@ -207,7 +216,7 @@ static void be_log(const char *file, const char *what, const char *more)
 	sys_log(t);
 }
 
-/* The load file as the back end of kind k; 0 = not loaded. last: no other file is tried after it */
+/* The load file as the back end of kind k; 0 = not loaded. last: no other file is tried after it; without it be[k].why says why this one is not used */
 static int be_load(int k, const char *file, int last)
 {
 	struct Process *me = FindTask(0);
@@ -224,20 +233,24 @@ static int be_load(int k, const char *file, int last)
 		CacheClearU();                         /* the entry wrote the addresses of its calls into its code */
 	}
 	if (!ops) {
-		if (last || seg || me->pr_Result2 != E_NOTFOUND)
+		s32 e = seg ? 0 : me->pr_Result2;
+		if (!last) be[k].why = e == E_NOTFOUND ? RO_NOWRITER : e == E_NOMEM ? RO_MEMORY : RO_OTHERBUILD;
+		if (last || e != E_NOTFOUND)
 			be_log(file, seg ? " is not of this handler" : " not loaded", last ? ": volume not mounted" : "");
 		if (seg) UnLoadSeg(seg);
 		return 0;
 	}
 	be[k].seg = seg; be[k].ops = ops; be[k].file = file;
+	if (!last) be[k].why = RO_NONE;
 	be_log(file, " loaded", "");
 	return 1;
 }
 
-const struct fsops *be_get(int k)
+const struct fsops *be_get(struct vol *v, int k)
 {
 	if (!be[k].ops && !(k == BE_HFSP && be_load(k, be_writer, 0)) && !be_load(k, be_file[k], 1)) return 0;
 	be[k].users++;
+	v->why = be[k].why;
 	return be[k].ops;
 }
 
@@ -473,6 +486,92 @@ static void read_gmtoff(void)
 	CloseLocale(loc, l);
 }
 
+/* 1 once: locale.library has been given the preferences, so the dates of an HFS+ volume need not wait for the next idle second. It
+ * then sets lb_SysPatches (libraries/locale.h; its localebase.c PatchOS). Asked before a packet, and OpenLocale only
+ * after a yes: that call waits for a lock which OpenCatalog holds while it reads a catalog, and the catalog can lie on a volume of this
+ * process. */
+static int zone_come(void)
+{
+	void *l = loc;
+	if (!l) {
+		Forbid();
+		l = FindName(&((struct ExecBase *)g_sys)->LibList, "locale.library");
+		Permit();
+	}
+	if (!l || !((struct LocaleBase *)l)->lb_SysPatches) return 0;
+	return gmtoff_come = 1;
+}
+
+/* ---- why a volume takes no changes ---- */
+
+struct ask { struct EasyStruct es; const char *arg[3]; char name[32]; };
+
+/* The process of the requester. It holds nothing of the server's, so the volumes are served while it stands. DOS opens a requester of its
+ * own, "... is write protected", for the refused packet, in the same corner of the screen: a second later this one lies over it
+ * and is read first. */
+static void ask_main(void)
+{
+	struct ask *a = asked;
+	void *lib = OpenLibrary("intuition.library", 37);
+	if (lib) {
+		Delay(50);
+		easy_request(lib, &a->es, a->arg);
+		CloseLibrary(lib);
+	}
+	FreeVec(a);
+	asked = 0;
+}
+
+/* Workbench's screen is there: a requester before it would open it in the middle of the start */
+static int workbench(void)
+{
+	struct IntuitionBase *ib;
+	struct Screen *s = 0;
+	Forbid();
+	if ((ib = FindName(&((struct ExecBase *)g_sys)->LibList, "intuition.library")))
+		for (s = ib->FirstScreen; s && (s->Flags & SCREENTYPE) != WBENCHSCREEN; s = s->NextScreen) ;
+	Permit();
+	return s != 0;
+}
+
+/* The program behind a packet wants no requesters (pr_WindowPtr -1), as for DOS's own: Workbench sets the protection of a file
+ * ".backdrop" on every volume it shows, there or not */
+static int quiet(const struct DosPacket *dp)
+{
+	struct Process *p = dp->dp_Port ? dp->dp_Port->mp_SigTask : 0;
+	return !p || p->pr_Task.tc_Node.ln_Type != NT_PROCESS || p->pr_WindowPtr == (APTR)-1;
+}
+
+/* A change was refused because the volume takes none: the first time since its mount a requester says why, and what helps. One stands at
+ * a time; a volume whose turn it was not, or that was asked for before Workbench or quietly, is explained at its next refused change. */
+static void explain(struct mvol *mv)
+{
+	static const char form[] = "The volume %s cannot be changed:\n%s.\n\n%s";
+	const struct rotext *t = &ro_text[mv->v.why];
+	struct ask *a;
+	u32 tag[17], *g = tag;
+	if (mv->told || !mv->v.why || asked || !workbench()) return;
+	if (!(a = AllocVec(sizeof *a, MEMF_PUBLIC | MEMF_CLEAR))) return;
+	strcpy(a->name, mv->v.name);
+	a->arg[0] = a->name; a->arg[1] = t->why; a->arg[2] = t->help;
+	a->es.es_StructSize = sizeof a->es;
+	a->es.es_Title = "Mac Volume";
+	a->es.es_TextFormat = (UBYTE *)form;
+	a->es.es_GadgetFormat = "OK";
+	asked = a;
+	*g++ = NP_Entry; *g++ = (u32)ask_main;
+	*g++ = NP_Name; *g++ = (u32)"MacFileSystem requester";
+	*g++ = NP_StackSize; *g++ = 8192;
+	*g++ = NP_Priority; *g++ = 0;
+	*g++ = NP_Input; *g++ = 0;                /* no files and no drawer: nothing here waits for a filesystem */
+	*g++ = NP_Output; *g++ = 0;
+	*g++ = NP_CurrentDir; *g++ = 0;
+	*g++ = NP_CopyVars; *g++ = 0;
+	*g = TAG_DONE;
+	if (CreateNewProc(tag)) mv->told = 1;
+	else { asked = 0; FreeVec(a); }
+}
+
 /* The type of a drive whose disk has no volume for this handler. With QUIET it is "no disk", which gives the drive no icon: the
  * disk belongs to the other filesystem on it, or to none */
 static LONG no_volume(struct unit *u, LONG type) { return u->opts & O_QUIET ? ID_NO_DISK_PRESENT : type; }
@@ -516,6 +615,7 @@ static void mount(struct unit *u)
 		mv->next = u->vols; u->vols = mv;
 	}
 	mv->present = 1;
+	mv->told = g.dg_DeviceType == DG_CDROM;
 	if (mv->dl) mv->dl->dl_Task = u->port;
 	u->cur = mv;
 	u->disktype = ID_DOS_DISK;
@@ -802,6 +902,7 @@ static void packet(struct unit *u, struct DosPacket *dp)
 	s32 res1 = DOSFALSE;
 	int err = 0;
 
+	if (!gmtoff_set && !gmtoff_come && u->cur && u->cur->v.be == BE_HFSP && zone_come()) read_gmtoff();
 	switch (dp->dp_Type) {
 	case ACTION_LOCATE_OBJECT:
 		if (!(n = lock_node(u, (u32)dp->dp_Arg1, 0, &err))) break;
@@ -1078,6 +1179,7 @@ static void packet(struct unit *u, struct DosPacket *dp)
 	}
 	dp->dp_Res1 = res1;
 	dp->dp_Res2 = err;
+	if (err == E_WRPROT && u->cur && !quiet(dp)) explain(u->cur);
 	if (u->cur && ((u->cur->v.dirty && u->cur->v.rw) || !gmtoff_set)) timer_start(u, 1, 0);      /* without a zone: read_gmtoff again */
 	if (u->vols && !u->pending) doslist_sync(u);
 }

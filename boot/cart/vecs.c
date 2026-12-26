@@ -16,7 +16,7 @@
 #include "../move16.h"
 #include "../vsprite.h"
 #include "../cd32/akiko.h"
-#include "../saga/saga.h"
+#include "../chunky/chunky.h"
 #include "../chips/chips.h"
 #define MREC ((struct mm_rec *)MM_REC_ADDR)
 extern u32 mmu_mapped[];              /* chip.c */
@@ -1038,6 +1038,7 @@ static __attribute__((noinline, optimize("Os"))) void blit_tick(int ipl, u32 pc)
  * program's (the line "level n interrupts to a program's handler" names it once per level). */
 static u8 ivec_ks;
 static u32 disp_said[8];             /* the program's handler of each level looked at (disp_set) */
+static u8 disp_new;                  /* the levels whose handler is yet to be named (disp_say) */
 static int disp_set(int b)
 {
 	u32 slot = 24u + alev[b], h = vbr_get((int)slot);
@@ -1054,10 +1055,16 @@ static int disp_set(int b)
 	if (disp_prog && disp_said[alev[b]] != h) {
 		disp_said[alev[b]] = h;
 		m68k_patch_handler(h);
-		if (said_n < 16) said_n++; else return b;
-		logf_("[vecs] level \017 interrupts to a program's handler at $\010\n", alev[b], h);
+		if (said_n < 16) { said_n++; disp_new |= (u8)(1 << alev[b]); }
 	}
 	return b;
+}
+/* its line, by a tick some time after: written before the handler was entered it held that interrupt up for 200 us */
+static __attribute__((noinline, optimize("Os"))) void disp_say(void)
+{
+	int l;
+	for (l = 1; l < 7; l++) if (disp_new >> l & 1) logf_("[vecs] level \017 interrupts to a program's handler at $\010\n", l, disp_said[l]);
+	disp_new = 0;
 }
 /* INTREQ bit b into the Amiga side from another interrupt (serial.device's SCC interrupt, IPL 7, cart.S
  * l6_disp): pending and enabled, its level above the interrupted ipl, not inside a tick (a tick
@@ -1076,10 +1083,36 @@ static __attribute__((noinline)) int disp_take(int b)
 	irq_soft &= (u16)~(1u << b);
 	return disp_set(b);
 }
-int vecs_disp(int ipl, int b)
+/* ---- An interrupt that waits behind a handler ----
+ * Only a bit above the interrupted code's IPL is dispatched. On the chips one that waits is taken as soon as the IPL falls, at the RTE of the
+ * handler before it (M68040 UM, page 8-12), which the cartridge does not see when the handler is a program's own. So a real interrupt
+ * waits with it: VIA2, level 2 of the CPU, whose timer 1 flag stands always (wait_init) and whose enable bit is the switch. The CPU takes it
+ * when the IPL falls below 2, at macirq_hook, and wait_take dispatches what is due (wait_on: the switch is on). Nothing is written
+ * while nothing waits. Behind a level 1 handler, or in code that runs on at IPL 2 or more, the tick dispatches.
+ * The interrupted code gets on: at one place (wait_pc) each bit is taken once (wait_did) until a tick finds code below IPL 2, or a source
+ * faster than its handler here would let that code never run. One that a write raised (irq_soft) is no such source. */
+static volatile u8 *via2;                   /* 0: no VIA2 whose timer's flag comes */
+static u8 wait_on;
+static u16 wait_did;
+static u32 wait_pc;
+static __attribute__((noinline, optimize("Os"))) void wait_set(int on)
+{
+	if (!via2 || on == wait_on) return;
+	wait_on = (u8)on;
+	via2[vIER] = on ? 0xC0 : 0x40;
+}
+/* Bit b is entered next, or none (-1), over code at ipl: the switch for the others that are due. Returns b. IPL 6 or 7 */
+static __attribute__((noinline, optimize("Os"))) int wait_for(int ipl, int b)
+{
+	u16 p = intena & 0x4000 ? irq_due() : 0;
+	if (b >= 0) { p &= (u16)~(1u << b); ipl = alev[b]; }
+	wait_set(ipl > 1 && p);
+	return b;
+}
+__attribute__((optimize("Os"))) int vecs_disp(int ipl, int b)
 {
 	if (in_tick || !(intena & 0x4000) || !((intreq & intena) >> b & 1) || lev[b] <= ipl) return -1;
-	return disp_set(b);
+	return wait_for(ipl, disp_set(b));
 }
 
 /* The virtual CIAs' timers and TODs, counted by every tick with its elapsed VIA1 T2 clocks d and
@@ -1276,13 +1309,14 @@ static __attribute__((noinline, optimize("Os"))) void ev_next(void)
 /* The tick at pc, late VIA clocks after timer 1's time, asks for the next event when one is near, has passed or changed.
  * The program gets on: an interrupt's handler longer than the time to the next event (the traps of its chip accesses count) would be
  * entered again without an instruction of the interrupted code between, which the regular tick alone never did. Each third such tick
- * in a row at one place gives the code there more time: 80 us, or T1_PER when a handler held the tick off (qemu's timer comes up to
- * 13 clocks late by itself, and finds a short loop always at one place). */
+ * in a row at one place, each behind one that dispatched an interrupt, gives the code there more time: 80 us, or T1_PER when a handler
+ * held the tick off (qemu's timer comes up to 13 clocks late by itself, and finds a short loop always at one place). */
+static u8 ev_took;                      /* the tick before dispatched an interrupt */
 static __attribute__((noinline, optimize("Os"))) void ev_due(u32 pc, s32 late)
 {
 	static u32 at;
 	static u8 same;
-	if (pc != at) { at = pc; same = 0; }
+	if (pc != at || !ev_took) { at = pc; same = 0; }
 	else if (++same > 2) { same = 0; ev_low = late > 14 ? T1_PER : 63; }
 	ev_next();
 	ev_low = EV_MIN;
@@ -1394,6 +1428,11 @@ int vecs_service(int ipl, u32 pc, u32 fv)
 	if (!nest) paula_t0 = t0;
 	r = vecs_service1(ipl, pc, fv);
 	in_tick--;
+	if (!nest) {
+		if (ipl < 2) wait_did = 0;
+		ev_took = r >= 0;
+		if (wait_on || (intena & 0x4000 && irq_due() & (r < 0 ? 0x3FFF : ~(1u << r)))) wait_for(ipl, r);
+	}
 	if (nest) rnd_part[RP_NEST] += clk_since(t0);    /* a tick nested in a render (diag.h RP_NEST) */
 	else if (t0) { paula_held += clk_since(t0); paula_t0 = 0; }      /* time the program that feeds Paula by hand did not have */
 	return r;
@@ -1453,6 +1492,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		if (con_pos != con_end && (*(volatile u8 *)(dual_scc ? scc : scc + 2) & 4)) con_send(con_pos + 1);
 #endif
 		if (!(ticks_c & 255)) {
+			if (disp_new) disp_say();
 			crash_tick();                /* crash.c: a crash report waiting for the SCSI bus (every 256th tick) */
 			if (istack[IST_CANARY - 1] != IST_FILL || istack[0] != IST_FILL || !(ticks_c & 4095))
 				istack_check(pc);        /* vbr.c: the interrupt stack's canary (65 ms) and deepest use (1 s) */
@@ -1634,7 +1674,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 static __attribute__((noinline, optimize("Os"))) int due_bit(int ipl, u16 p)
 {
 	int k;
-	if (p && !in_tick && !in_render) for (k = 0; k < 14; k++) {
+	if (p) for (k = 0; k < 14; k++) {
 		int b = disp_order[k];
 		if ((p >> b) & 1 && lev[b] > ipl) return b;
 	}
@@ -1642,8 +1682,10 @@ static __attribute__((noinline, optimize("Os"))) int due_bit(int ipl, u16 p)
 }
 static __attribute__((noinline, optimize("Os"))) int due_at(int ipl, u16 p)
 {
-	int b = intena & 0x4000 ? due_bit(ipl, p) : -1;
-	return b < 0 ? b : disp_take(b);
+	int b;
+	if (in_tick || in_render || !(p | wait_on)) return -1;
+	b = intena & 0x4000 ? due_bit(ipl, p) : -1;
+	return wait_for(ipl, b < 0 ? b : disp_take(b));
 }
 /* The end of a trap whose write started a long blit (go 1, chip.c blit_start), or the Line-A word of a program that waits for its rows (go 2,
  * blit_back), code at ipl: the bit of a handler to enter between two rows, or -1 when all are moved. Rows are moved between
@@ -1677,7 +1719,7 @@ static __attribute__((noinline, optimize("Os"))) int late_set(u16 *f, int ipl)
 {
 	u32 pc = *(u32 *)(f + 1);
 	u16 op, p = irq_due();
-	if (f[0] & 0xC000 || pc - 0x00F00000u < 0x100000u || !(pc & 0xFFE) || pc & 1) return 0;
+	if (in_tick || in_render || f[0] & 0xC000 || f[3] == 0x0024 || pc - 0x00F00000u < 0x100000u || !(pc & 0xFFE) || pc & 1) return 0;
 	if (!(intena & 0x4000) || due_bit(ipl, p) < 0) return 0;
 	op = *(volatile u16 *)pc;
 	switch (op >> 12) {
@@ -1709,12 +1751,45 @@ int vecs_enable(u16 *f)
 		ev_next();
 		__asm__ volatile("move.w %0,%%sr" :: "d"(s) : "memory");
 	}
-	if (l) return (ipl = due_bit(ipl, l | irq_due())) < 0 ? ipl : disp_take(ipl);
+	if (l && !in_tick && !in_render) {
+		int b = due_bit(ipl, l | irq_due());
+		return wait_for(ipl, b < 0 ? b : disp_take(b));
+	}
 	if (wr && late_set(f, ipl)) return -1;
 	return due_at(ipl, irq_due());
 }
 /* the end of a handler entered as exec enters it (cart.S .Lexit), of code at ipl: the bit to dispatch of those a write set */
-int vecs_exit(int ipl) { return due_at(ipl, (u16)(irq_due() & irq_soft)); }
+__attribute__((optimize("Os"))) int vecs_exit(int ipl)
+{
+	u8 on = wait_on;
+	int b = due_at(ipl, (u16)(irq_due() & irq_soft));
+	if (b < 0) wait_set(on);                    /* the handler runs on to its RTE */
+	return b;
+}
+/* VIA2's timer flag came through (above, "An interrupt that waits"), over code at pc, at ipl (7: cart.S FIRSTINSN): the bit to dispatch, or -1. BLIT not
+ * where a program waits for its rows (blit_gaps) */
+static __attribute__((noinline, optimize("Os"))) int wait_take(int ipl, u32 pc)
+{
+	int b;
+	wait_set(0);
+	if (ipl > 1 || (irq_late && pc == late_pc)) return -1;       /* the latter: it comes behind this instruction (vecs_enable) */
+	if (pc != wait_pc) { wait_pc = pc; wait_did = 0; }
+	b = due_at(ipl, (u16)(irq_due() & (~wait_did | irq_soft) & (blt.on == 3 ? 0x3FBF : 0x3FFF)));
+	if (b >= 0) wait_did |= (u16)(1u << b);
+	return b;
+}
+/* at the start: timer 1 free-running, so that a read of its counter (HWProbe's REGS) takes the flag for 84 ms at the most */
+static COLD __attribute__((noinline, optimize("Os"))) void wait_init(void)
+{
+	volatile u8 *v = have_hw ? (volatile u8 *)HWINFO[10] : (volatile u8 *)0x50F02000;
+	u16 t;
+	if (!v) return;
+	v[vIER] = 0x7F;
+	v[vACR] = (u8)((v[vACR] & 0x3F) | 0x40);
+	v[vT1LL] = 50; v[vT1CH] = 0; v[vT1LL] = 0xFF; v[vT1LH] = 0xFF;
+	for (t = t2_now(); !(v[vIFR] & 0x40); ) if ((u16)(t - t2_now()) > 7834) { puts_("[vecs] VIA2 timer 1 silent: waiting interrupts by the tick\n"); return; }
+	via2 = v;
+}
 
 /* ---- load-time ROM rewrite (D4 idea): the Kickstart's own CIA reads without a trap ---- */
 extern u32 icr_stubs_a[8], icr_stubs_b[8];
@@ -2530,6 +2605,7 @@ u8 exc_old;                             /* cart.S: entered at exc_hook, not at e
 u32 own_alert[2];                       /* the alert's number (0 none), the frame */
 extern u32 m68k_regs[];                 /* m68k.c: d0-d7, a0-a6 of the program */
 #define EXC_ROOM 60                     /* cart.S */
+extern u32 m68k_sp, trace_give(u32 frame, u32 at);  /* m68k.c, chip.c */
 __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 {
 	u16 sr = *(volatile u16 *)frame, fv = *(volatile u16 *)(frame + 6);
@@ -2543,9 +2619,15 @@ __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 	{
 		int c;
 		/* a MOVEC whose control register vbr.c vbr_search set to $FF0-$FFF (VBR, the MMU's registers; the ROM's reset code) */
-		if (v == 4 && (*(volatile u16 *)pc & 0xFFFE) == 0x4E7A && (*(volatile u16 *)(pc + 2) & 0x0FF0) == 0x0FF0) { vbr_movec(m68k_regs, frame); return 0; }
+		if (v == 4 && (*(volatile u16 *)pc & 0xFFFE) == 0x4E7A && (*(volatile u16 *)(pc + 2) & 0x0FF0) == 0x0FF0) { vbr_movec(m68k_regs, frame); c = 0; goto did; }
 		h = v < 32 && exc_old && vbr_tab[v] == (u32)exc_hook2 ? vbr_chain[v] : m68k_handler((int)(v & 255));   /* called by a program's handler: the one before it */
 		c = m68k_compat(frame, v);                     /* 68000 compatibility (m68k.c) */
+did:
+		if (!c && sr & 0x8000) {                       /* carried out, and the program traces it (T1) */
+			m68k_sp = trace_give(frame, pc);
+			if (m68k_sp == 1) goto own;
+			return 1;
+		}
 		if (c >= 0) return (u32)c;
 	}
 	/* exec Supervisor() raises a privilege violation on purpose at "ori.w #$2000,sr" (007C 2000) */
@@ -2594,16 +2676,19 @@ static void sonic_quiet(void)
 	SONIC_REG(0) = 0x0080;               /* CR: RST, the chip halts */
 }
 
-void macirq_report(u32 fv)
+__attribute__((optimize("Os"))) int macirq_report(int ipl, u32 pc, u32 fv)
 {
 	u32 lvl = ((fv & 0xfff) - 0x60) >> 2;
 	lvl &= 7;
-	if (lvl == 5) { l5_service(); return; }
+	if (lvl == 5) { l5_service(); return -1; }
+	/* off already: a tick came in before macirq_hook's first instruction and took what waited */
+	if (lvl == 2 && via2 && (wait_on || !(via2[vIFR] & 0x80))) return wait_take(ipl, pc);
 	irq_unexp[lvl]++;
 	if (macirq_count[lvl]++ == 0) { logf_("[vecs] Mac interrupt at level \001\016", lvl, lvl == 3 ? " (first; Ethernet: quieted)\n" : " (first)\n"); }
-	if (lvl == 2) { volatile u8 *v2 = (volatile u8 *)HWINFO[10]; v2[0x1C00] = 0x7f; v2[0x1A00] = 0x7f; }
+	if (lvl == 2) { volatile u8 *v2 = via2 ? via2 : (volatile u8 *)HWINFO[10]; v2[0x1C00] = 0x7f; v2[0x1A00] = 0x3f; }   /* T1's flag stands: wait_init */
 	if (lvl == 3) sonic_quiet();
 	if (lvl == 4) { volatile u8 *c = (volatile u8 *)(scc + 2); *c = 9; *c = 0; *c = 0; *c = 0x38; }  /* MIE off, reset IUS */
+	return -1;
 }
 
 /* Mac level 4, the SCC (cart.S scc_irq, IPL 7; ipl = the interrupted code's): serial.device's receive
@@ -2669,8 +2754,8 @@ static COLD void install_diag(void)
 	ivec_ks = *(volatile u32 *)(MM_KS + 0x18) != 0x41524F53u;   /* not "AROS" (disp_set) */
 	for (i = 0; i < sizeof vecs; i++) vbr_set(vecs[i], (u32)exc_hook);
 	vbr_set(10, (u32)aline_hook);    /* Line-A: the sites of vbr.c aline_site first, any other A-line word to exc_hook */
-	if (have_hw)                     /* levels 2-4 are Mac devices here; Amiga levels come from l6_handler */
-		for (i = 26; i <= 27; i++) vbr_set((int)i, (u32)macirq_hook);
+	vbr_set(26, (u32)macirq_hook);   /* level 2: VIA2 (wait_init) */
+	if (have_hw) vbr_set(27, (u32)macirq_hook);   /* levels 2-4 are Mac devices here; Amiga levels come from l6_handler */
 	vbr_set(28, (u32)scc_irq);       /* level 4: the SCC (both boot paths; serial.device) */
 	vbr_set(29, (u32)macirq_hook);    /* level 5: the sound chip (both boot paths) */
 	if (eb && ram_addr(eb) && *(volatile u16 *)(eb - 108) == 0x4EF9) {   /* Alert LVO -108: JMP abs.l */
@@ -2892,13 +2977,13 @@ static COLD void add_fast_ram(void)
 }
 
 /* Boot settings (HWINFO format 3, written by the boot selector in stage 2; bootsel.h):
- * [17] bits 0-1 chip set (0 = this build's, 1 OCS, 2 ECS, 3 AGA, with bit 3 CD32, with bit 4 SAGA), bit 8 P96 Mac.card off, bit 9 game
+ * [17] bits 0-1 chip set (0 = this build's, 1 OCS, 2 ECS, 3 AGA, with bit 3 CD32, with bit 4 Chunky), bit 8 P96 Mac.card off, bit 9 game
  * pad layer on at startup, bits 12-13 layout (0 joystick 1 button, 1 joystick 2 buttons, 2 CD32),
  * bits 16-17 source (0 built-in defaults, 1 saved on the boot disk, 2 chosen in the selector);
  * bits 10-11 the pad's place (0 port 2, 1 port 1, 2 and 3 the sticks 3 and 4), bits 14-15 the second keys' (0 none);
  * [18] fast RAM limit in bytes ($FFFFFFFF = all); [19..21] pad keys (raw ADB codes, MSB first:
  * up down left right / red blue green yellow / play forward reverse -; $FF = none). */
-static const char *const cs_name[5] = { "OCS", "ECS", "AGA", "CD32", "SAGA" };
+static const char *const cs_name[5] = { "OCS", "ECS", "AGA", "CD32", "Chunky" };
 static COLD void boot_settings(void)
 {
 	u32 f = HWINFO[17], i;
@@ -2939,7 +3024,7 @@ COLD void chip_live(int set)
 {
 	int was = chip_aga;
 	u16 sr;
-	/* CD32 and SAGA named by a record: their module is loaded at the program's start (rec_cmd_start). Akiko, where it is
+	/* CD32 and Chunky named by a record: their module is loaded at the program's start (rec_cmd_start). Akiko, where it is
 	 * loaded, answers under AGA too */
 	chip_select((set == 3 && !ak) || (set == 4 && !sg) ? 2 : set);
 	if (ak) ak->on((chip_set & ~1) == 2);
@@ -3100,6 +3185,7 @@ COLD void vecs_init(void)
 	 * which qemu's autopoll had set, so adb_sr_int took the command as sent, moved the lines to ST_CMD itself, and
 	 * adb_start's own ST_CMD was then no change: no transfer, no interrupt, ADB dead (seen in qemu under load). */
 	adb_init();
+	wait_init();
 	VIA1[vIER] = 0xc4;             /* T1, shift register (ADB) */
 	puts_("[vecs] level-6 vector installed, VIA1 T1 running; diagnostics hooks in\n");
 }
@@ -3169,7 +3255,7 @@ static void clut_load(const u32 *rgb)
 	}
 	clut_valid = clut_cur != 0;
 }
-/* the SAGA module's colours (saga/saga.c), whatever the CLUT holds: rgb the pixels' own, 0 RGB332 */
+/* the Chunky module's colours (chunky/chunky.c), whatever the CLUT holds: rgb the pixels' own, 0 RGB332 */
 COLD void clut_set(const u32 *rgb) { clut_valid = 0; clut_direct = rgb != 0; clut_load(rgb); }
 static void clut_rgb332(void) { if (!clut_valid || !clut_332) clut_load(0); }
 
@@ -5178,7 +5264,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	lap_t = tc; lap_nest = rnd_part[RP_NEST];
 	/* P96 Mac.card: while its RTG screen is switched in, the framebuffer (and the CLUT) is not ours;
 	 * when it is switched back out, force one full redraw (background fill and CLUT included). The chunky plane of the
-	 * chip set SAGA (saga/saga.c; rtg_was 2) lies in front of both. */
+	 * chip set Chunky (chunky/chunky.c; rtg_was 2) lies in front of both. */
 	{
 		static u32 rtg_was;
 		u32 r = 0;
@@ -6042,6 +6128,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	rnd_lap(RP_END);
 	(void)ys; (void)oy;
 }
+#include "floppy/fd.h"
 /* what the chips' module takes from here (chips/chips.h: an entry stands under its subject's heading) */
 const struct ch_cart ch_cart = {
 	.size = sizeof(struct ch_cart), .ops = sizeof(struct ch_ops),
@@ -6066,6 +6153,10 @@ const struct ch_cart ch_cart = {
 	/* collisions */
 	.spr_clx = &spr_clx, .spr_clxp = &spr_clxp, .spr_cq = &spr_cq, .spr_cqm = &spr_cqm, .spr_cqp = &spr_cqp, .clx_rd = &clx_rd,
 	.cx_work = cx_work, .ci_frame = &ci_frame,
+
+	/* the floppy disk's tracks */
+	.fd_hw = &fd_hw, .fd = fd, .adkcon = &adkcon, .dev_lock = &dev_lock, .dev_enter = dev_enter, .dev_leave = dev_leave,
+	.mfm_encode_track = mfm_encode_track, .fd_handoff_write = fd_handoff_write,
 };
 
 /* ---- diagnostic table (diag.h): cells of this file and the parts the other files export ---- */
