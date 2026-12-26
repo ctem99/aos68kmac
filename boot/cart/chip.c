@@ -836,14 +836,14 @@ extern void paula_ser_brk(int on) __attribute__((weak));
 /* ---------------- register semantics ---------------- */
 /* A bit per word register ($000-$1FE, bit (off >> 1) & 31 of word off >> 6): set for the plain ones, whose cell is the
  * whole write (vecs.h CUS_PLAIN). Clear: the cases of custom_write's switch below (DSKLEN $024, SERDAT $030, SERPER $032,
- * POTGO $034, BLTSIZE $058, BLTCON0L $05A, BLTSIZH $05E, COPJMP1 $088, DMACON $096, INTENA $09A, INTREQ $09C, ADKCON $09E, AUDxLC/LEN/PER/VOL/DAT,
+ * POTGO $034, BLTSIZE $058, BLTCON0L $05A, BLTSIZH $05E, COPJMP1 $088 and COPJMP2 $08A (cpu_write), DMACON $096, INTENA $09A, INTREQ $09C, ADKCON $09E, AUDxLC/LEN/PER/VOL/DAT,
  * BEAMCON0 $1DC, VPOSW $02A, JOYTEST $036, CLXCON $098) and of
  * its default (SPRxCTL and SPRxDATA $142-$17C: arm, disarm; colours $180-$1BE: palette), and the other registers whose
  * line on the screen counts (cpu_write): DIWSTRT to DDFSTOP $08E-$094, BPLxPT and BPLCON0 to BPL2MOD $0E0-$10C, SPRxPT to
  * SPRxDATB $120-$17E, DIWHIGH $1E4, FMODE $1FC (DIWSTRT, DIWSTOP and DIWHIGH have a case too). The write sites vecs.c
  * patch_plain rewrites to the alias are checked against it, so a register that gets a meaning here, taken out of the
  * table, leaves them too. */
-const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC0C0006Fu, 0x0000C0C0u,
+const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC0C0004Fu, 0x0000C0C0u,
                            0x0000FF80u, 0x00000000u, 0x00000000u, 0xBFFBBFFFu };
 /* INTENA or INTREQ written with SET: an interrupt this lets through is taken at the write's end, as on an Amiga after the
  * instruction (cart.S trap_irq, aline_hook). Alien Breed II asks for its COPER handler with INTREQ $8010, whose blits
@@ -864,8 +864,9 @@ void custom_write(u32 off, u16 v)
 	switch (off) {
 	case 0x096:
 		s = sr_raise();
-		if (!(v & 0x8000) && (v & 0x0280) && (dmacon & 0x0280) == 0x0280) cop_stop();
+		cop_stop(v);
 		{ u16 old = dmacon; dmacon = (u16)((setclr(dmacon, v) & 0x07ff) | (dmacon & 0x2000)); paula_dmacon(old, dmacon); }
+		if (cop_idle) cop_go(0);
 		CW(0x096) = v; sr_restore(s);
 		if (blt.on == 2) blit_start(blt.hw);
 		break;
@@ -902,10 +903,6 @@ void custom_write(u32 off, u16 v)
 	case 0x024:                                              /* DSKLEN: two writes with DMAEN start the disk DMA */
 		CW(0x024) = v;
 		if (fd_dsklen) { s = sr_raise(); fd_dsklen(v); sr_restore(s); }
-		break;
-	case 0x088:                                              /* COPJMP1 */
-		CW(0x088) = v;
-		s = sr_raise(); cop_jump(); sr_restore(s);
 		break;
 	case 0x058:
 		CW(0x058) = v;
@@ -1217,7 +1214,7 @@ static int strobe(u32 off, u16 *sent)
 	case 0x05E: *sent = 0xF5A5; return 1;
 	case 0x024: *sent = 0x1A5A; return 1;   /* DSKLEN: the same value twice starts the DMA (DMA off, length $1A5A: unused) */
 	case 0x096: case 0x09A: case 0x09C: case 0x09E: *sent = 0; return 1;
-	case 0x0AA: case 0x0BA: case 0x0CA: case 0x0DA: *sent = 0xF5A5; return 1;     /* AUDxDAT: every write plays */
+	case 0x0AA: case 0x0BA: case 0x0CA: case 0x0DA: case 0x088: case 0x08A: *sent = 0xF5A5; return 1;     /* AUDxDAT: every write plays; COPJMPx */
 	case 0x030: *sent = 0xF5A5; return 1;   /* SERDAT: every write sends a character (two equal ones in a row) */
 	case 0x02A: case 0x036: case 0x098: case 0x08E: case 0x090: case 0x1E4:
 		*sent = 0xF5A5; return 1;     /* VPOSW, JOYTEST, CLXCON, DIWSTRT, DIWSTOP, DIWHIGH: the same value again sets LOF, the counters, CLXCON2, DIWH_ON again */
@@ -1463,6 +1460,7 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 			beam_live();
 			/* DMACONR, INTREQR; the range asked as for vb_poll, so once: otherwise every read costs 4 to 8 instructions more */
 			if (!(fa & 0xFFC) || (((fa - 0x018) & 0xFFF) < 8 && (fa & 4))) blit_rd(F16(0) >> 8 & 7, fa & 0xFFC);
+			if ((fa & 0xFFC) == 0x088) cop_go(fa & 0xFFE);     /* COPJMP1, COPJMP2: a read strobes them too (HRM hard_2 "Starting the Copper After Reset") */
 			if ((fa & 0xFFF) < 0x010 && (fa & 0xFFF) + acc_n((ssw >> 5) & 3) > 0x00E) {   /* CLXDAT: the lines the beam has passed (chips/chips.c), */
 				if (co) co->cx_read();
 				else {                                     /* or all kept for it (sprite.c) */

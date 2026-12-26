@@ -408,6 +408,17 @@ static __attribute__((noinline)) void cw_start(int l3)
 	}
 	cw_tt = (f << 11 | ln) + 1; cw_bb = (u8)bad;
 }
+/* for a strobe of the copper (cart/vecs.c cop_go), by the same corrections: a VERTB handler that comes late, after a long redraw, starts
+ * the frame's list all the same, not one from the middle of the picture on, which would be drawn anew at length in its turn */
+static u32 cw_line(void)
+{
+	u32 ln = CW_BEAM, t;
+	if ((*(const u16 *)*cc->trap_fr & 0x0700) == 0x0300 && (cw_own || cw_l0 == CW_NOLN)) {
+		t = cw_l0 + (u16)(cw_t0 - bmc->t2()) / CW_LCK;
+		return cw_l0 == CW_NOLN ? CW_NOLN : t <= ln + CW_NEAR ? t : 0;
+	}
+	return cw_b1 - cw_b0 > CW_NEAR && CW_LINES - cw_b1 < CW_NEAR + 4 ? CW_NOLN : ln;
+}
 static void cw_write(u32 off, u16 v)
 {
 	u32 k = off >> 1;
@@ -900,7 +911,7 @@ static const struct ch_ops ops = {
 	/* colours within a line */
 
 	/* CPU writes at their line */
-	.cw_write = cw_write, .cw_irq = cw_irq, .cw_merge = cw_merge, .cw_back = cw_back,
+	.cw_write = cw_write, .cw_irq = cw_irq, .cw_merge = cw_merge, .cw_line = cw_line, .cw_back = cw_back,
 
 	/* sprites */
 	.sp_line = sp_line, .sp_fill = sp_fill,
