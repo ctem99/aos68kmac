@@ -1232,11 +1232,16 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   lc_set, for a line that is drawn, turns the moves' copper cycles into pixels and keeps those that lie within the line. lc_draw
   sets the line's table to the colours it begins with and gives the pixels theirs from one move to the next, one entry changed at each: the
   frame CLUT's map, the palette's pixels, HAM's table, with the half colours and ECS super-hires' two halves that hang on a register. HAM
-  goes on holding its colour across a move. A line costs one pass over its pixels, as one without moves does, and some 90 instructions a move.
+  goes on holding its colour across a move. AGA shows a colour one hires pixel later than the other chip sets (the A1200 photograph of vAmigaTS
+  Denise/Registers/COLOR rulevern), so there a lores line with such moves is drawn with twice the pixels.
   A move in the last 16 lores pixels counts for the next line, as all registers' do, but carries its place (chips.h EV_LATE, EV_PL): lc_set
   shows a colour's in the last pixels of its line, bd_runs in the border. lc_top gives the frame its first palette when the first line with colours changes some
   within it. On an 8-bit screen the frame CLUT has all these colours when they fit, else the line is shown in RGB332.
-COSTS_HERE
+  Not shown: a late colour on the picture's last line when no other colour changes in the picture.
+  Cost (qemu, 32 ns an instruction, 640x480 at 8 bits, every frame drawn whole, the renderer's own time a frame; before -> after): 40 moves
+  of COLOR00 on each of 256 lines 255 -> 295 ms, of which the lines 98 -> 141; the same without bitplanes, one colour a line before, 98 -> 173; 22
+  colours on each line of 5 planes, half of them within it, 146 -> 196. A drawn line without such moves takes 7,092 instructions, before 7,055 (5 planes, a
+  colour set at its start). The pieces take 74 KB of fast RAM.
 - CPU writes at their line (cart.S cpu_write and vecs_render call it): cw_write notes a write in the picture with its line and the
   register's value before and after (cw_r, 640 in each of the last two frames that had any); cw_start finds the line for the first
   of a burst; cw_irq keeps when a level 3 handler is entered and for which line. A colour stands with all its bits under its
