@@ -251,16 +251,16 @@ table", at address 0 as on a 68000.
   Before, the moving counters made it find a genlock ($0016, $0302: ERSY and GAUD in every display's BPLCON0, and
   the modes of an added monitor without DIPF_IS_GENLOCK marked not available, addmonitor.c db_avail).
 - A copper move shows on the line it is made on, for the whole line; one made less than 8 colour clocks (16 lores pixels)
-  before the window's right edge, or after it, shows from the next line (cart/vecs.c cop_lines). Shadow of the Beast's sky
-  sets COLOR00 to $678 at HP $40 and to 0 at HP $D0 of each line, with the window's edge at $D8. Two kinds of move show
+  before the window's right edge, or after it, shows from the next line (cart/vecs.c cop_lines). Two kinds of move show
   from the pixel the beam is at instead (cart/vecs.c "Moves within a line"):
   - SPRxPOS, SPRxCTL, SPRxDATA and SPRxDATB after the sprite's DMA slots: the sprite as it stood stays where its position
     was met before the move (cart/sprite.c spr_cut), up to 23 such pieces a line. Battle Squadron's score panel is sprites
     0 and 1 moved up to twelve times along each line.
-  - Colours, on a line with up to 8 colour moves from colour clock 56 on (the panel's three gradients in colour 17). A line
-    with more (copper chunky lists) keeps the last value of each; so do HAM lines, ECS super-hires, EHB's half colours and
-    a machine with chip RAM alone. In six games looked at in play (Battle Squadron, Shadow of the Beast, Turrican 2, Lotus
-    2, Lemmings, Xenon 2; 2026-12-21) only Battle Squadron changes a colour inside the window in a way that shows.
+  - Colours, however many of them a line has, in every mode (HAM, half colours, two playfields, ECS super-hires) and in the border
+    too, up to the line's end (chips/chips.c "colours within a line" and "the border"; "The chips' module" below). Battle Squadron's
+    panel has three gradients in colour 17 on each line; Shadow of the Beast's sky sets COLOR00 to $678 at HP $40 and to 0 at HP $D0,
+    with the window's edge at $D8; a copper chunky picture has some 40 moves a line. Without the module, or on a machine with chip RAM
+    alone, a line shows the last value of each.
   The beam's place comes from the copper's cycles beside the bitplane fetches (cop_at, cop_ix), measured in WinUAE 6.1.0;
   bench/sprtest phase 5 checks it. All other registers have one value a line.
 - Plane registers and DMACON written behind a line's last bitplane fetch count for the next line (cart/vecs.c plm); a sprite's
@@ -273,8 +273,9 @@ table", at address 0 as on a 68000.
 - The border, above, below and beside the window and on every line without bitplanes, has COLOR00 line by line (chips/chips.c
   The border, "The chips' module" below; HRM 3, The Background Color: COLOR00 "is also displayed outside the defined display
   window, in the border area"). Lemmings' list sets COLOR00 to $003 at line $20 and to 0 further down: the rows below its window
-  are black. A colour set within a line (from colour clock 56 on) is the one right of the picture and of the lines below; left of
-  it the line keeps the colour it began with, and a line without bitplanes has that one from end to end.
+  are black. A colour set within a line shows from its place on, left and right of the picture and on a line without bitplanes, in
+  steps of 8 lores pixels; so do BRDRBLNK and the other registers that change the border. A programmed beam has the
+  colour of the line's start on the left and that of its end on the right.
   On an 8-bit screen whose CLUT the cartridge loads, a border colour that the picture has not takes an entry no line shows; with
   none free the nearest colour is shown (a picture of 256 colours with bars in the border).
   Without the module the border has one colour a frame, COLOR00 at line $20 (cart/vecs.c s_bg24, bord_px).
