@@ -360,7 +360,7 @@ table", at address 0 as on a 68000.
   - A write or a read of COPJMP1 and COPJMP2 by the CPU (hard_a: "any register which responds to either a read or a write, (for example
     copjmp2)"; hard_2 starts the copper with a read) starts the list at COP1LC or COP2LC on the beam's line, and the old list's moves to
     come are not made (Worms' ends with the bitplane DMA off; its loader starts another list and writes DMACON behind it). The line is the
-    handler's own where a long redraw made it late (chips/chips.c cw_line). A line above 20 counts as the frame's top: a program whose
+    handler's own where a long redraw made it late (chips/chips.c cw_line). A line above 20 (no picture there, no sprite fetched) counts as the frame's top: a program whose
     vertical blank handler strobes has the same list in each frame, whatever line it comes to.
   - A strobe in the picture in each frame comes behind the redraw. One that came in two frames at the same line, 8 at most between them, is
     expected there in the next: the list drawn goes on from that line with the second one (cop_jl); its moves that act wait for the strobe.

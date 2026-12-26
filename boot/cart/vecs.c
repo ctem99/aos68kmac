@@ -841,18 +841,15 @@ static u32 cop_c2;                           /* COP2LC as the list read last lea
 static u32 idl_shf;                          /* the frame drawn last was interlaced (Idle frames, below) */
 static u32 cop_2;                            /* COP2LC before the list's own move to it was made in this frame; 0: none was */
 static __attribute__((noinline, optimize("Os"))) u32 cop_2lc(void) { return cop_2 ? cop_2 : CRL(0x084); }
-static u16 cop_sl;                           /* the line it was started on by a strobe or its DMA, */
-/* A strobe in the picture in every frame: the frame is drawn before it comes, so one that came in the last two frames at about the
- * same line is expected there again. The list then goes on from cop_jl with the one at cop_jp (copper_run); its acting moves wait for
- * the strobe (ci_apply), and without it by COP_JN lines later the frame's own list stands. It is forgotten after 4 frames without:
- * a long redraw can keep the program from its line so long */
-static u16 cop_jl, cop_pl;                   /* 0: none; the last strobe's line */
+static u16 cop_sl;                           /* the line it was started on by a strobe or its DMA, 0: the frame's top (cw_line) */
+/* A strobe in the picture in every frame: the frame is drawn before it comes, so where the module expects it again (chips/chips.c
+ * cw_line: cop_j) the list goes on from cop_jl with the one at cop_jp (copper_run); its acting moves wait for the strobe (ci_apply), and
+ * without it by COP_JN lines later the frame's own list stands */
+static struct cop_j cop_j;
+static u16 cop_jl;                           /* 0: none */
 static u32 cop_jp;
-static u8 cop_js;
 #define COP_JN 8
 #define COP_MID 29                           /* the place on its line a strobe counts from: behind what the CPU wrote on it before (EV_AT, chips/chips.c cw_merge) */
-#define COP_TOP 20                           /* 0 for one above this, where no picture is and no sprite is fetched ([HRM] hard_4): the
-                                              * same list then, whatever line of the vertical blank a program's handler comes to */
 /* The copper's DMA is off and a start fell due since it went off: at a frame's line 0 (bit 0) or by a strobe (bit 2; bit 1:
  * COPJMP2). The copper stands ([HRM] hard_2 "Stopping the Copper": "You can also stop the Copper by disabling its ability to use DMA
  * for retrieving instructions"), there is no list (0). The start is made as the DMA comes on, with what the location register holds
@@ -917,7 +914,11 @@ static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 		w = *(volatile u16 *)m->at;
 		if (r < cop_low()) { ci_next = ci_n; break; }          /* CDANG cleared since the list was read: the copper halts */
 		if (r != 0x09C) {                                      /* as a CPU write */
-			if ((r & ~2) == 0x084) cop_2 = cop_2lc();
+			if ((r & ~2) == 0x084) {
+				/* a laced view of the system's: LOF is held long here (the tick), so its list's MOVE of the short field's goes with it */
+				if (idl_shf && !vbr_virt0) continue;
+				cop_2 = cop_2lc();
+			}
 			ci_in = 1; custom_write(r, w); ci_in = 0;
 			continue;
 		}
@@ -935,14 +936,7 @@ static __attribute__((noinline, optimize("Os"))) void ci_end(u32 f)
 	if ((dmacon & 0x0280) != 0x0280) cop_idle = 1;
 	ci_next = ci_done = 0; ci_frame = f;
 	if (cop_sl | cop_jl) ci_lc = 1;
-	if (cop_sl) {
-		if ((u32)(cop_sl - cop_pl + COP_JN) <= 2 * COP_JN) cop_js = 4;
-		else { cop_js = 0; cop_pl = cop_sl; }
-		cop_jp = cop_st;
-	} else if (!cop_js || !--cop_js) cop_pl = 0;
-	cop_jl = cop_js ? cop_pl : 0;
-	/* a laced view of the system's: LOF is held long here (the tick), so its list's MOVE of the short field's to COP2LC goes with it */
-	if (cop_2 && idl_shf && !vbr_virt0 && !((CRL(0x084) ^ cop_c2) & chip_mask)) CRL(0x084) = cop_2;
+	cop_jl = cop_j.n ? cop_j.n--, cop_j.line : 0;
 	cop_st = cop_1 = CRL(0x080); cop_2 = 0;
 	cop_sl = 0;
 	if (cl_s) cl_s[0].top = cl_s[1].top = 0;
@@ -984,8 +978,7 @@ __attribute__((optimize("Os"))) void cop_go(u32 off)
 	if (!on) { cop_idle = (u8)((cop_idle & 1) | 4 | (off & 2)); goto out; }
 	cop_st = CRL(0x080 + 2 * (off & 2)); cop_1 = CRL(0x080);
 	v = co ? co->cw_line() : 0;
-	if (v == CW_NOLN) v = cop_jl;               /* hidden by the redraw: where it is expected, else at the top */
-	if (v < COP_TOP) v = 0; else cop_keep(v);
+	if (v) { cop_keep(v); cop_jp = cop_st; }
 	if (v | cop_jl) ci_lc = 1;
 	cop_sl = (u16)v; ci_next = ci_done = cop_2 = cop_jl = 0;
 	cop_idle = 0;
@@ -6093,7 +6086,7 @@ const struct ch_cart ch_cart = {
 	/* colours within a line */
 
 	/* CPU writes at their line */
-	.beam_live = beam_live, .trap_fr = &trap_fr, .s_firstp = &s_firstp, .s_lastp = &s_lastp, .vbr_virt0 = &vbr_virt0, .cop_ln = &cop_ln, .ci_off = &ci_off,
+	.beam_live = beam_live, .trap_fr = &trap_fr, .s_firstp = &s_firstp, .s_lastp = &s_lastp, .vbr_virt0 = &vbr_virt0, .cop_ln = &cop_ln, .cop_j = &cop_j, .cop_jl = &cop_jl, .ci_off = &ci_off,
 	.aga_pal = aga_pal, .pal_gen = &pal_gen, .spr_arm = &spr_arm, .cl_s = &cl_s,
 
 	/* sprites */
