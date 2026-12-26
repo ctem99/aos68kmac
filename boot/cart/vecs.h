@@ -278,6 +278,8 @@ void chip_live(int set);                         /* vecs.c: chip set changed whi
 void agnus_live(int ntsc);                       /* vecs.c: Agnus PAL or NTSC, its clocks (boot settings, program records) */
 int vbr_search(u32 at);                          /* vbr.c: a program's MOVEC VBR and MMU instructions near at rerouted */
 extern u16 irq_soft;
+extern u16 irq_late;                                    /* vecs.c vecs_enable: an interrupt that waits for one instruction, its INTREQ bits */
+#define LATE_T1   0x4000                                /* that one is let through and traced, its trace has not come */
 extern signed char irq_new;                              /* chip.c custom_write: INTENA or INTREQ written with SET */
 int  vecs_disp(int ipl, int bit);                /* vecs.c: INTREQ bit set up for cart.S l6_disp from another interrupt, or -1 */
 void beam_live(void);                            /* vecs.c: VPOSR/VHPOSR cells from the VIA clock now */
