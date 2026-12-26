@@ -5974,7 +5974,10 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			swiv = !chip_aga && !dpf && !ham && planes >= 5 && ((c2 >> 3) & 7) >= 5;
 			/* sprites finer than the playfield where a lores pixel is two of the Mac's, or colours changed within the line on AGA, which
 			 * shows them half a lores pixel later (chips/chips.c "colours within a line"): from here on a line of twice the pixels */
-			if (out && xs == 2 && !dbl && ((sm && (pw < (4 >> res) || (spr_fr & (0x10 >> res)))) || (nlc && chip_aga))) {
+			u32 k2;
+			int lcl = 0;                                     /* a colour that shows from the line's last pixels on (EV_LATE) */
+			if (out && s_multi && nxe == y + 1) for (k2 = e; k2 < nev && EV_LATE(ev[k2]); k2++) if (EV_REG(ev[k2]) - 0x180 < 0x40) { lcl = 1; break; }
+			if (out && xs == 2 && !dbl && ((sm && (pw < (4 >> res) || (spr_fr & (0x10 >> res)))) || ((nlc || lcl) && chip_aga))) {
 				fs = 1; st = lay = 0; xs = 1; res++;
 				w *= 2; wd *= 2; cut *= 2; cx *= 2; g0 *= 2; g1 *= 2; e0 *= 2; e1 *= 2;
 			}
@@ -5987,7 +5990,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			hk = ham ? 2 + (planes == 8) : ehb;                        /* what T->pal holds: pal_ehb */
 			hb = ham && fbdepth == 8 && clut_mode == 1;
 			/* colours changed within the line's pixels */
-			int lc = out && s_multi && (nlc || (nxe == y + 1 && EV_LATE(ev[e]))) && co ?
+			int lc = out && s_multi && (nlc || lcl) && co ?
 				co->lc_set(nlc, y, e, dmac, w, (hstart << res) + cut, res, hk | (hb ? LC_HB : 0) | (eshr ? LC_ES : 0) | (dec ? LC_DEC : 0)) : 0;
 			lpal = clut_direct || hb || lc ? 0 : T->pal;
 			if (out && ham) {

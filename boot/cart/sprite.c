@@ -384,7 +384,7 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
 	if (p2 > 4) p2 = 4;
 	/* from the last sprite to the first, so that the one in front is left in sv: its number + 1 and its colour register;
 	 * an attached pair's two add their bits. Each from its last pixel to its first: of several in one playfield pixel
-	 * the first one's colour stays */
+	 * the first one's colour stays; of an attached pair the first with a bit of either */
 	for (n = 7; n >= 0; n--) {
 		int i = m >> 8 ? SPR_NP - 1 : n;
 		for (; i >= 0; i = i > 8 ? i - 1 : i == n ? -1 : n) {
@@ -416,6 +416,7 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
 				for (b = 7; b >= 0; b--, d0 >>= 1, d1 >>= 1) {
 					u32 v = (d0 & 1) | (d1 & 1) << 1;
 					int x = a + b * pw;
+					const int k = sc + (att && pw < unit && unit == 2 ? (x & 1) * 12 : 0);      /* the pair's second pixel in one of the playfield's: bits 15-12 */
 					hi = x + pw; if (hi > end) hi = end;
 					if (!v || hi <= 0 || hi <= x) continue;
 					hi = (hi - 1) >> us;
@@ -423,7 +424,7 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
 					for (x = x < 0 ? 0 : x >> us; x <= hi; x++) {
 						u32 o = sv[x];
 						/* the pair's bits here: the other sprite's stay */
-						sv[x] = (u16)(att && o && (((o >> 8) - 1) ^ (u32)n) < 2 ? (o & ~(3u << sc)) | v << sc : base + (v << sc));
+						sv[x] = (u16)(att && o && (((o >> 8 & 15) - 1) ^ (u32)n) < 2 ? (o & ~(3u << k)) | v << k : base + (v << k));
 					}
 				}
 			}
@@ -438,6 +439,8 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
 		if (!v) continue;
 		sv[k] = 0;
 		if (k < g1 && k >= g0) continue;                 /* the window's closed part */
+		if (!(v & 15)) v |= v >> 12;                     /* the pair's first pixel shows nothing */
+		v &= 0xFFF;
 		ap = (u8)(L[k] ^ bplam);
 		if (ap) {
 			if (dpf) {                               /* the playfield shown here */
