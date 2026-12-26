@@ -933,6 +933,8 @@ addmonitor.c, makeentry.c, monitorstuff.h, multiscan.h) with m68k-elf-gcc (DESIG
   -icount; tests/ref/40.063/speed.txt): programs that redraw the whole screen are slow there. While such renders follow each other the
   virtual CIAs owe counts (cart/vecs.c cia_owed) and pay them back after, so the E-clock stands back and then runs
   fast, at either time unit. CIA-A's TOD counts the counts paid (cia_count), so it keeps step with the timers.
+  A program that polls a timer or a TOD sees them pass 8192 counts at most (11.5 ms) from one access to the next, however much is owed and however many
+  ticks came between (cia_poll; "A start that stood" below).
 
 ### Line-A sites
 
@@ -1349,6 +1351,14 @@ CIA pages traps, whatever its vector table and level:
 - A read of a timer, a TOD, ICR or a control register (TALO on) first counts the timers and TODs up to that moment, as the 8520
   shows "the present contents of the timer counter" (HRM appendix F): 1000 reads of a running timer give 1000 values; with the cells
   read as memory, 2 (qemu, -icount).
+- A start that stood (2026-12-26). Graphics' initialization (cpwrup.c, the test whether CIA-A's TOD runs with the syncs stopped) starts CIA-A's timer A
+  one-shot from $FFFF and loops until TAHI is below $80. A one-shot timer reloads its latch at the underflow and stops, so the loop ends only if a read
+  falls into the lower half, 46 ms; an Amiga held up for that long there would stand too. Counts owed after a stall or a long redraw were paid 8192 at each tick
+  and at each read. The loop reads TODLO and TAHI, so two reads and three ticks between them were enough to pass the lower half unseen: TAHI
+  $FF, CRA $08, ICR's TA flag set, heartbeats, no display. Seen twice on a host with a load of 100 and more, qemu without -icount: the host gives the
+  processor's thread its time in pieces, and each begins with a tick due. Now the ticks between two accesses pay 8192 together.
+  At a fixed speed of the processor (-icount shift=5 to 7; 7 is 128 ns an instruction) the loop reads at least @R7@ times between two ticks, so a Mac,
+  whose processor nobody stops, does not get there by itself. Checked with a throwaway build whose ticks find timer 2 up to 58,000 clocks further on, at random: @SCAN@.
 - A write to one of them counts first as well, so a timer started between two ticks loses nothing of the tick before: 5000
   clocks take 5252 to 5561, before 2311 to 5679.
 - A read of ICR returns the flags and clears them ("When you read the DATA register, its contents are cleared"). A flag that
