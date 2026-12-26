@@ -69,7 +69,7 @@ those that were not mixed in time.
 |---|---|
 | Standard, Maximum | dithered to the chip's 8 bits |
 | Minimum | cut to 8 bits |
-| Disabled | AHI alone; Paula adds nothing |
+| Disabled | cut to 8 bits (cart/devices/audio.c: dither from Standard on); AHI is heard alone, Paula adds nothing |
 
 - All sound goes through the same mixer. The LED filter and Maximum's fixed one act on Paula's part only.
 - Level: AHI divides by the number of channels in its preferences and by two for a sound in the middle. With 8 channels one sound at full volume
