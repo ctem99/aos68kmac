@@ -36,9 +36,17 @@ An interrupt pending and enabled at an ENABLE is taken at once, as on an Amiga, 
 INTENA write: intena_on's A-line word (cart.S intena_al) enters aline_hook, which dispatches it when its level is above
 the caller's IPL (cart/vecs.c vecs_enable), as it does after an INTENA write with SET at a Line-A site. Left to the next
 VIA1 tick, a caller that sits in Disable() most of the time (ReadEClock called back to back) was found disabled by
-nearly every tick, and timer.device's E-clock went back (tests.md eclock). A write of INTENA or INTREQ with SET that
-traps or is a Line-A site does the same (cart/chip.c irq_new; cart.S trap_irq, aline_hook): the interrupt comes before the next
-instruction. trap_irq makes the level's format 0 frame of the end of the trap's own (format 7, or format 2 after a
+nearly every tick, and timer.device's E-clock went back (tests.md eclock). A program's own write of INTENA or INTREQ with SET, which
+traps or is a Line-A site, does the same one instruction later (cart/chip.c irq_new, cart/vecs.c vecs_enable; cart.S trap_irq, aline_hook):
+the chips' request reaches the CPU only after the write is over. WinUAE 6.1.0 (custom.cpp doint_delay_intena) has the IPL lines change half a
+colour clock after it, and a 68000 needs one clock more; a 68040 takes a request held for two clocks (M68040 UM 7.5) and goes on with the
+next instructions before a write is over (UM 7.7). So the instruction behind the write is let through with trace on at IPL 7, as one of a trap
+is (chip.c trace_one), and the interrupt comes at its end, also when that instruction took the bit out of INTENA or INTREQ again; a
+Line-A site there looks itself. Before an instruction with SR or CCR, TRAP, STOP, RTE, CHK, a division, one of the FPU, one at the start of
+a page, in the ROM, and in a program that traces, the interrupt comes at once. Agony enables VERTB, one pending, and writes DMACON
+in the next instruction; its handler, with fire held, puts another address into its frame and never goes back there. With the interrupt
+between the two the blitter's DMA stayed off, and since a blit without DMA waits ("The end of a blit" below) the program's wait for BBUSY had no end:
+fire held for some seconds while the title loads stopped the game. Bench traptest counts both ways of asking. trap_irq makes the level's format 0 frame of the end of the trap's own (format 7, or format 2 after a
 traced instruction, or the one that enters a program's trace handler), so a handler finds the stack an Amiga gives it; an access fault frame whose SSW has CP, CU, CT or
 CM set stays, and the tick dispatches. Alien Breed II asks for its COPER handler by INTREQ and turns COPER off in INTENA two
 instructions on; with the tick alone the handler, which copies the drawn map into both display buffers by blits,
@@ -172,7 +180,10 @@ table", at address 0 as on a 68000.
   the program the vertical blank woke has changed its copper list: the CPU waits in STOP (exec's idle loop; the word
   before the stacked PC is $4E72) or as many lines have gone by since VERTB was taken as the last frame's display
   starts below the top (on an Amiga the copper reads the plane pointers there); a frame whose wait passed undrawn
-  (code at level 3 or above to its end) lets the next one draw without it. The renderer reads the copper list when
+  (code at level 3 or above to its end) lets the next one draw without it. A tick that finds the program still at the
+  instruction VERTB interrupted leaves the picture to the next tick (vb_pc): drawn between the handler's RTE and the program's next
+  instruction, a picture that lasts into the next blank lets two handlers follow each other, and a program that waits for its count of
+  blanks to equal 1 misses it. Agony, on the way to its title: 5 of 180 passes stood, 0 of 270 since. The renderer reads the copper list when
   it draws: drawn at the first tick after VERTB it caught graphics' ScrollVPort writing the plane pointer moves one
   by one ($F86162-$F86208 in 40.063, $F868DA-$F86980 in 40.068 A1200, $FA5E32-$FA5ED8 in A4000) and showed some planes moved and the others not, a frame whose lines no scroll
   reuse could match, and the frame after it again; which frames that hit depended on the memory layout (HWProbe

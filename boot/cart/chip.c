@@ -845,8 +845,8 @@ extern void paula_ser_brk(int on) __attribute__((weak));
  * table, leaves them too. */
 const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC0C0004Fu, 0x0000C0C0u,
                            0x0000FF80u, 0x00000000u, 0x00000000u, 0xBFFBBFFFu };
-/* INTENA or INTREQ written with SET: an interrupt this lets through is taken at the write's end, as on an Amiga after the
- * instruction (cart.S trap_irq, aline_hook). Alien Breed II asks for its COPER handler with INTREQ $8010, whose blits
+/* INTENA or INTREQ written with SET: an interrupt this lets through is taken behind the instruction after the write, as on an
+ * Amiga (vecs.c vecs_enable; cart.S trap_irq, aline_hook). Alien Breed II asks for its COPER handler with INTREQ $8010, whose blits
  * copy what the CPU has drawn, and turns COPER off in INTENA two instructions later: left to the next tick, the
  * interrupt never came and most of the level's first screen was missing. */
 u16 irq_soft;                                        /* INTREQ bits that a write set and INTREQR showed clear before (a
@@ -873,7 +873,7 @@ void custom_write(u32 off, u16 v)
 	case 0x09A:
 		s = sr_raise(); intena = (u16)(setclr(intena, v) & 0x7fff); CW(0x01C) = intena; CW(0x09A) = v;
 	irq_set:
-		irq_new |= (signed char)(v >> 8);
+		irq_new |= (signed char)(v >> 8 & 0x80);              /* -128: by such writes alone (vecs.c vecs_enable) */
 		sr_restore(s);
 		break;
 	case 0x09C:
@@ -1306,6 +1306,7 @@ static void trace_one(u32 frame)
 	F16(0) = (sr & 0x3FFF) | 0x8700;
 	tracing = 1;
 }
+void trace_late(u32 frame) { trace_one(frame); }      /* for vecs.c late_set */
 /* A bus error (TEA: SSW ATC = 0) inside a range of cart.S fix_tab: resumed at the range's resume address. The frame's
  * PC is set to it and the SSW's continuation bits (CP, CU, CT, CM) cleared, so RTE pops the 60-byte frame and goes
  * on there (UM 8.4.6.7) instead of restarting the faulted instruction. The pending write-backs are completed first
@@ -1648,6 +1649,9 @@ static int __attribute__((noinline, optimize("Os"))) fault_loop(u32 frame)
 	logf_("[mmu] fault loop given up: pc $\010 addr $\010 ssw $\004\n", F32(2), F32(0x14), F16(0x0C));
 	return 0;
 }
+/* the instruction behind an INTENA or INTREQ write (vecs.c vecs_enable) has a fault of the program's own: at its own IPL, the tick dispatches.
+ * Apart from acc_fault_c: with the call in it the compiler splits trace_c, 5 instructions more on every trapped read */
+static COLD __attribute__((noinline)) void late_fault(u32 frame) { trace_c(frame); }
 int acc_fault_c(u32 frame)
 {
 	int r;
@@ -1659,6 +1663,7 @@ int acc_fault_c(u32 frame)
 #endif
 	r = acc_take(frame);
 	if (!r || !tracing) loop_probe(frame, r);
+	if (!r && irq_late & LATE_T1) late_fault(frame);    /* left by trace_off: a frame without the trace bit */
 	return r;
 }
 
@@ -1710,6 +1715,7 @@ void trace_c(u32 frame)
 	tracing = 0;
 	lp_n = 0;                                   /* the instruction completed (fault-loop guard) */
 	F16(0) = (u16)((F16(0) & 0x38ff) | trace_ipl);
+	if (irq_late) { irq_late &= (u16)~LATE_T1; irq_new = -1; }   /* the one behind an INTENA or INTREQ write (vecs.c vecs_enable) */
 	/* every kind the instruction trapped for (one instruction can take several: a custom-page read
 	 * on VBR 0 and a write into page 0 or a CIA page) */
 	if (low_tr) {
