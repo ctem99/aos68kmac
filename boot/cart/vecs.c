@@ -1078,12 +1078,13 @@ static u16 render_wait;
 static u32 render_gap, render_line;  /* render_ok; vecs_render: the last frame's first display line (0: none) */
 /* Where the last VERTB came in (1: asked). A tick just behind the handler's RTE finds the program there still: one tick more before a
  * picture, which may last into the next blank, whose handler would come before the program has seen this one. Agony waits for its count of
- * blanks to be 1, not 1 or more: 5 of 180 passes stood before its title, 0 of 270 since. */
+ * blanks to be 1, not 1 or more: 5 of 180 passes stood before its title, 0 of 270 since. The same for a render that goes on (rnd_go). */
 static u32 vb_pc = 1;
 /* pc: where a tick interrupted the Amiga's code. That code waits in STOP ($4E72 #imm, 4 bytes: exec's
  * idle loop, $F81472 in 40.063 and 40.068 A1200, $F8147A in A4000) when the stacked pc follows one; read only within pc's own page, which held the
  * instruction before it. */
 static __attribute__((noinline, optimize("Os"))) int in_stop(u32 pc) { return (pc & 0xFFF) >= 4 && *(volatile u16 *)(pc - 4) == 0x4E72; }
+static __attribute__((noinline, optimize("Os"))) int vb_gone(u32 pc) { if (pc != vb_pc || in_stop(pc)) return 1; vb_pc = 1; return 0; }
 /* the tick's test whether to draw now (vecs_service1, "Draw after graphics' VBlank server"); lines: the lines this tick
  * moved the beam on, pc: where it interrupted the Amiga's code */
 static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 lines, u32 pc)
@@ -1092,9 +1093,7 @@ static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 line
 	else render_gap += lines;
 	if (!(render_due && !in_render && (cop_idle & 1 || (dmacon & 0x0280) == 0x0280) && ((ipl < 3 && (render_late || render_gap >= render_line
 	        || in_stop(pc))) || (render_wait = (u16)(render_wait + lines)) > 320))) return 0;
-	if (pc != vb_pc || in_stop(pc)) return 1;
-	vb_pc = 1;
-	return 0;
+	return vb_gone(pc);
 }
 
 /* Amiga levels (HRM): 0-2 -> 1, 3 -> 2, 4-6 -> 3, 7-10 -> 4, 11-12 -> 5, 13 (EXTER) -> 6 (alev: the handler's IPL and its slot
@@ -1105,14 +1104,14 @@ static const u8 alev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6 };
 static u16 irq_due(void) { return (u16)(intreq & intena & 0x3fff); }     /* INTREQ's bits that can be dispatched */
 /* The tick at code of level ipl, while a render is left (lines: as render_ok's): it goes on now. Below level 3 and with nothing due, or after 8 lines all the
  * same, so that interrupts without end do not stop it; else after 320 lines */
-static __attribute__((noinline, optimize("Os"))) int rnd_go(int ipl, u32 lines)
+static __attribute__((noinline, optimize("Os"))) int rnd_go(int ipl, u32 lines, u32 pc)
 {
 	rnd_ipl = (u8)ipl;
 	for (rnd_lo = 0; rnd_lo < 14 && lev[rnd_lo] <= ipl; rnd_lo++) ;
 	if (!rnd_on) return 1;
 	icr_out(ipl);
 	render_wait = (u16)(render_wait + lines);
-	return render_wait > 320 || (ipl < 3 && (render_wait > 8 || !(intena & 0x4000) || !(irq_due() >> rnd_lo)));
+	return (render_wait > 320 || (ipl < 3 && (render_wait > 8 || !(intena & 0x4000) || !(irq_due() >> rnd_lo)))) && vb_gone(pc);
 }
 static void rnd_co(void);
 /* The tick's start, at pc of code at level ipl: a blit whose time is over is finished, unless the program has not run on since its
@@ -1728,7 +1727,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		 * without either when the frame before passed its wait undrawn (render_late: code at level
 		 * 3 or above from there to its end); or after 320 lines of waiting (render_wait; it restarts
 		 * at each frame, so only while every second frame is drawn). */
-		if (rnd_on ? !in_render && rnd_go(ipl, lines) : render_ok(ipl, lines, pc)) {
+		if (rnd_on ? !in_render && rnd_go(ipl, lines, pc) : render_ok(ipl, lines, pc)) {
 			/* Draw at IPL 3, not 6: VIA1 ticks and ADB bytes (IPL 6), the sound chip (5) and the SCC
 			 * receive interrupt (4) nest during a long redraw, so time, input and serial input keep
 			 * going; in_render stops a nested tick from rendering. An Amiga interrupt that is due
@@ -1741,7 +1740,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			else {
 				dt = 0; v0 = vbl_n; polled = (u8)(vbr_virt0 && beam_rd);
 				render_due = 0; render_late = 0; beam_rd = 0;
-				rnd_go(ipl, 0); rnd_on = 1; rnd_want = 0;
+				rnd_go(ipl, 0, 0); rnd_on = 1; rnd_want = 0;
 				co_new(&rnd_sp, rnd_co, (u32)istack + CO_RND);
 			}
 			in_render = 0;
