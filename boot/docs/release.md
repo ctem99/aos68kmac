@@ -36,7 +36,7 @@ Trace scan (scan.py):
 |---|---|
 | Searched | raw bytes: all partitions, free blocks included |
 | Words | scan_words.txt, case-insensitive |
-| Allowed | a hit inside an entry of scan_allow.txt (required names, third-party text) |
+| Allowed | a hit inside an entry of scan_allow.txt (required names, third-party text), no other |
 | Form of both lists | one entry per line, no comments; `\0`: a NUL byte |
 | Output per hit | offset, block, context |
 | Result of a hit | the build fails |
@@ -57,11 +57,11 @@ Further options: ../aos68kmac/README.md "Use".
 | Option | Input | Without it |
 |---|---|---|
 | `--kickstart` | Kickstart image, accepted or refused by its contents (kickstarts.py base; ../aos68kmac/README.md "Inputs") | AROS ROM of rom/aros (aros-rom.bin and aros-ext.bin; LICENSE and NOTICE.md beside them) |
-| `--hdf` | FFS or OFS volume image (DOS\0 to DOS\7), regardless of the AmigaOS on it; a Rigid Disk Block image is refused. Contents read by volumes.py, the port's extras fitted to them (../aos68kmac/README.md "What is read from a volume"). Copied, never written | no Workbench partition |
+| `--hdf` | FFS or OFS volume image (DOS\0 to DOS\7), regardless of the AmigaOS on it. Refused: Rigid Disk Block image. Reader of the contents: volumes.py; the port's extras are fitted to them (../aos68kmac/README.md "What is read from a volume"). Access: copied, never written | no Workbench partition |
 | `--p96` | Picasso96 2.0: LhA archive (aos68kmac/lzh.py: header levels 0-2, -lh0-, -lh4- to -lh7-, CRC-16 checked) or drawer (its Picasso96Install drawer or one above it); files: p96/install.py P96_FILES, rtg.library 40 | chip set display only |
 | `--kickstarts` | files for Devs/Kickstarts (kickstarts.py); on the CD an extra (install.md "Extras") | none |
 | `--size`, `--workbench`, `--work` | sizes of the partitions, by the rules of the installer (layout.py, after amiga/installer.c smallest_mb, default_mb, auto_sizes, fit_sizes, wrong) | ../aos68kmac/README.md "Inputs" |
-| `--mac-rom` | Mac ROM, checked: stored checksum, $F1ACAD13 of the model. Prints the qemu command, the qemu version and the one patch the images need (../aos68kmac/README.md "qemu": qemu-m68k-movec-68040.patch, for the AROS ROM) | no command printed |
+| `--mac-rom` | Mac ROM. Check: stored checksum, the model's $F1ACAD13. Printed: the qemu command, the qemu version and the one patch the images need (../aos68kmac/README.md "qemu": qemu-m68k-movec-68040.patch, for the AROS ROM) | no command printed |
 
 Contents of the image:
 
@@ -69,8 +69,8 @@ Contents of the image:
   and .iso, CD0, MAC0-MAC3 (cdfs/install.py); with `--p96` Picasso96 2.0 and Mac.card (p96/install.py). Not installed: diskimage/install.py.
 - Partitions: amivol.repack copies the volume file by file into one of the size, amivol.empty formats Work, layout.write_drive puts them behind the
   Mac part of mkimage.build_image with a map entry each.
-- Dates: every date written is the volume's last-change date (amivol.py fixed_dates). The same inputs give the same image apart from the HFS boot
-  volume's dates.
+- Dates: every date written on the AmigaOS partitions is the last-change date of the volume given (amivol.py fixed_dates). The same inputs give the same
+  image apart from the dates of the HFS boot volume.
 - Image: mkimage.build_image, as in `make single`.
 - File name: default HD00_512.hda. BlueSCSI: HDxy_512.hda is SCSI ID x, LUN y, 512-byte sectors; file names over 64 characters are refused there
   (bluescsi.com/docs/Usage, 2026-12-11).
