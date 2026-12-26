@@ -751,8 +751,8 @@ static u16 t2_now(void)
 	return (u16)((h2 << 8) | l);
 }
 __attribute__((noinline)) u16 vecs_t2(void) { return t2_now(); }
-/* The VIA clock now, at any IPL: the ticks' sum and what T2 has run since the last one. Right over any time in which a tick comes
- * at least every 65536 clocks (84 ms, T2's wrap) */
+/* The VIA clock now, at any IPL: the ticks' sum and what T2 has run since the last one. Right over any time in which a tick comes,
+ * or at IPL 6 or 7 a read of the chips (cus_late), at least every 65536 clocks (84 ms, T2's wrap) */
 __attribute__((noinline, optimize("Os"))) u32 clk_now(void)
 {
 	u32 c, t;
@@ -1533,6 +1533,56 @@ static __attribute__((noinline, optimize("Os"))) void beam_at(u32 pc)
 	beam_see |= (u16)(1u << (vpos_c * 16 / frame_lines & 15));
 	if (!beam_n || beam_see == 0xFFFF || ((pc >> 20) != 0xF && pc - beam_pc + 64 >= 128)) beam_hold = 0;
 }
+/* The beam's frame has ended: VERTB, and the render of the new one is due */
+static __attribute__((noinline, optimize("Os"))) void frame_end(void)
+{
+	int render = 0;
+	while (vpos_c >= frame_lines) {
+		if (ci_frame == vbl_n) ci_end(vbl_n + 1);  /* the rest of the frame's moves, unless a read did it */
+		vpos_c -= frame_lines;
+		if (beam_pal) frames_c++;
+		if (CR(0x100) & 4) lof = vbr_virt0 ? (u16)(lof ^ 0x8000) : 0x8000;
+		frame_lines = frame_len(lof);
+		vbl_pend = 1;
+		intreq |= 0x0020;                          /* VERTB */
+		if (render_div != UPD_AUTO) { render_cur = render_div == 2 ? 2 : 1; au_n = 0; au_clk = 0; }
+		if (++vbl_n % render_cur == 0) render = 1;
+	}
+	if (!render) return;
+	if (render_due && !in_render && render_gap >= render_line) render_late = 1;     /* its window passed undrawn */
+	render_due = beam_n < 16; render_wait = 0; render_gap = 0;
+	if (!render_due) beam_n = 0;                   /* a frame whose every line a beam poll sees */
+	if (beam_hold) { beam_hold--; render_due = 0; }
+}
+/* d VIA clocks and so many lines have gone by (the tick, cus_late) */
+static inline __attribute__((always_inline)) void beam_on(u32 d, u32 lines)
+{
+	if (key_wait) {                                      /* the keyboard */
+		if (pend_a & 0x08 && !key_ack) key_wait = KEY_SYNC;
+		else if (!(CIAA(0xE) & 0x40)) key_wait = key_wait > d ? key_wait - d : 0;
+	}
+	vpos_c += lines;
+	/* frames_c counts 50 Hz of real time (crash records, the heartbeat, the overlay's rates, time-outs):
+	 * the frames of the fixed PAL beam, else VIA time (313 x 50.135 = 15692 VIA clocks) */
+	if (!beam_pal) { static u32 rt_acc; rt_acc += d; while (rt_acc >= 15692) { rt_acc -= 15692; frames_c++; } }
+	if (vpos_c >= frame_lines) frame_end();
+}
+/* A read of the custom page or of a CIA by code at IPL 6 or 7, where no tick comes (chip.c): the CIAs up to now; at the end of the beam's
+ * frame, and long before T2 wraps, the time since the last tick is taken over as a tick takes it. So VERTB shows in INTREQR at the
+ * frame's end (Battle Command waits for it there), LOF changes, the beam goes on for as long as the program polls, and an interrupt that is
+ * due comes when the IPL falls. */
+__attribute__((optimize("Os"))) void cus_late(void)
+{
+	u32 d, l;
+	cia_live();
+	d = live_d; l = live_l;
+	if (in_tick || in_render || (vpos_c + l < frame_lines && d < 0x8000)) return;
+	t2_last = live_t2; clk_c += d; t2_acc = live_frac;
+	live_d = live_l = 0;
+	beam_on(d, l);
+	ir_show();
+	(void)wait_for(7, -1);
+}
 static int vecs_service1(int ipl, u32 pc, u32 fv)
 {
 	const u16 ir_in = intreq;            /* INTREQ as this tick found it (for the never-cleared check) */
@@ -1594,7 +1644,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	icr_gone();
 
 	{
-		u32 lines, render = 0;
+		u32 lines;
 		/* T2 is 16 bits (83.7 ms): deltas up to 60000 (76 ms) are real time. The old 25 ms clamp
 		 * dropped time whenever a tick was held off longer (e.g. a full redraw in the tick). */
 		if (d > 60000) d = 60000;                 /* clamp catch-up after a long stall */
@@ -1611,36 +1661,11 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		if (hk) {
 		if (dev_tick) dev_tick(hk);                          /* Mac-native devices (cart/devices/): periodic work, IPL 6 */
 		}
-		if (key_wait) {                                      /* the keyboard (below) */
-			if (pend_a & 0x08 && !key_ack) key_wait = KEY_SYNC;
-			else if (!(CIAA(0xE) & 0x40)) key_wait = key_wait > d ? key_wait - d : 0;
-		}
-
-			vpos_c += lines;
-		/* frames_c counts 50 Hz of real time (crash records, the heartbeat, the overlay's rates, time-outs):
-		 * the frames of the fixed PAL beam, else VIA time (313 x 50.135 = 15692 VIA clocks) */
-		if (!beam_pal) { static u32 rt_acc; rt_acc += d; while (rt_acc >= 15692) { rt_acc -= 15692; frames_c++; } }
-		while (vpos_c >= frame_lines) {
-			if (ci_frame == vbl_n) ci_end(vbl_n + 1);  /* the rest of the frame's moves, unless a read did it */
-			vpos_c -= frame_lines;
-			if (beam_pal) frames_c++;
-			if (CR(0x100) & 4) lof = vbr_virt0 ? (u16)(lof ^ 0x8000) : 0x8000;
-			frame_lines = frame_len(lof);
-			vbl_pend = 1;
-			intreq |= 0x0020;                          /* VERTB */
-			if (render_div != UPD_AUTO) { render_cur = render_div == 2 ? 2 : 1; au_n = 0; au_clk = 0; }
-			if (++vbl_n % render_cur == 0) render = 1;
-		}
+		beam_on(d, lines);
 		/* a frame begun with another list: its moves from the frame's start, not the last list's */
 		if (ci_lc != cop_st && ci_lc != COP_LC() && !in_render) copper_run();
 		ci_apply(vpos_c);
 		if (paula_tick(clk_c)) ev_new |= 1 << EV_AUD;       /* Paula up to now (paula.c) */
-		if (render) {
-			if (render_due && !in_render && render_gap >= render_line) render_late = 1;     /* its window passed undrawn */
-			render_due = beam_n < 16; render_wait = 0; render_gap = 0;
-			if (!render_due) beam_n = 0;                   /* a frame whose every line a beam poll sees */
-			if (beam_hold) { beam_hold--; render_due = 0; }
-		}
 		/* Draw after graphics' VBlank server has run, not in the frame's first tick: for an
 		 * interlaced view it loads COP2LC (LOF/SHF list) only while the beam is still above the
 		 * display's top line (graphics/c/misc.asm _vbasm, "too far?": ~21 lines, 1.3 ms), and a
@@ -2646,10 +2671,14 @@ u32 own_alert[2];                       /* the alert's number (0 none), the fram
 extern u32 m68k_regs[];                 /* m68k.c: d0-d7, a0-a6 of the program */
 #define EXC_ROOM 60                     /* cart.S */
 extern u32 m68k_sp, trace_give(u32 frame, u32 at);  /* m68k.c, chip.c */
+extern int tracing; extern void trace_off(u32 frame);       /* chip.c */
 __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 {
-	u16 sr = *(volatile u16 *)frame, fv = *(volatile u16 *)(frame + 6);
-	u32 pc = *(volatile u32 *)(frame + 2), v = (fv & 0xfff) >> 2, h;	/* the level 7 autovector (the interrupt button, or a source without a documented level): counted, passed on */
+	u16 sr, fv = *(volatile u16 *)(frame + 6);
+	u32 pc = *(volatile u32 *)(frame + 2), v = (fv & 0xfff) >> 2, h;
+	if (tracing) trace_off(frame);
+	sr = *(volatile u16 *)frame;
+	/* the level 7 autovector (the interrupt button, or a source without a documented level): counted, passed on */
 	if (v == 31) { irq_unexp[7]++; return m68k_handler(31); }
 	if (v == 24) irq_unexp[0]++;
 	if (v < 16 && frame - (u32)istack < IST_SIZE) {

@@ -129,6 +129,13 @@ table", at address 0 as on a 68000.
   let through comes behind the trace, before the first instruction of the trace handler. A blit by a traced instruction moves its rows at
   once. Cost: a trace of a program's own with a handler of 12 instructions 5 us in qemu's speed set-up (2.6 before, entered at IPL 7); a trapped write without T1 is no slower, a
   Line-A site takes one instruction more (3,096 to 3,130 ns).
+- An instruction let through and traced can end in another exception: an A-line, F-line or illegal word fetched from the custom page (a
+  program gone astray), DIVU or DIVS by 0 and CHK with the operand on a trapped page, an access fault on a page that is not the
+  cartridge's. The trace ends there (cart/chip.c trace_off, called by exc_report and by acc_fault_c for a fault that goes on to the old
+  vector): the page is closed again, the frame gets the program's own SR. Without it the page stayed readable, the frame held T1 and IPL 7,
+  and a wait for the beam in the handler had no end (WHDLoad's at IPL 7, before its message). A 68040 takes the trace behind the forced exception (M68040 UM
+  8.2.6), before the handler's first instruction; trace_c leaves it to exc_hook then. qemu gives none: that path has not run. Cost (HWProbe SPEED, qemu,
+  32 ns an instruction, one run each): a read of VHPOSR 11.39 -> 11.50 us, an A-line exception with RTE 6.91 -> 6.98 us, the tick 26.07 us as before.
 - While a restarted instruction writes the vector table itself, the CPU's VBR points to a copy of it (chip.c vbr_cpu): the
   instruction may write slot 9, and its trace has to come to the cartridge.
 - The access fault slot's contract (cart/chip.c acc_fault_c): what it does not take
@@ -720,7 +727,12 @@ table", at address 0 as on a 68000.
   cannot nest: 20 of 20 runs reach the first level. A custom-page read moves the beam
   (beam_live), so a raster wait in such a handler ends, and at IPL 6 or 7 it also counts the CIA timers and TODs up to
   now and sets ICR and INTREQ as the tick would (vecs.c cia_live, on a T2 time base of their own), so a handler, or
-  WHDLoad's kernel at IPL 7, that polls INTREQR for an underflow sees it. A read of the CIAs' own registers does so at any level (below). The floppy
+  WHDLoad's kernel at IPL 7, that polls INTREQR for an underflow sees it. A read of the CIAs' own registers does so at any level (below).
+  Such a read past the frame's end ends the frame as the tick does (vecs.c cus_late, frame_end): VERTB in INTREQR, LOF, the copper's
+  rest and restart, the render due; the tick counts no part of it again. Battle Command waits for VERTB at IPL 7 (btst #5,$DFF01F): 200
+  of 200 frames seen at IPL 7 and at IPL 6, before 0. The time of T2 is taken over there too, so the beam keeps its pace over any wait
+  with a look at the chips every 76 ms: 200 frames in 3,138,384 VIA clocks (3,138,404 by the beam), before a jump at each wrap of T2 (84 ms). Code
+  at IPL 6 or 7 that reads neither the custom page nor a CIA register from TALO on for 84 ms loses whole wraps of T2. The floppy
   drives move in cia_live too, a tick's time at once (cart/floppy/drive.c fd_tick), so a loader with every level masked
   that polls INTREQR for DSKBLK or DSKSYN sees them. A regular tick with no drive in use spends 49 of its some 945 instructions
   there, with the call 6 more than when the disk stood still but for its DMA and index (0.19 us of 258; counted in a qemu trace).
