@@ -997,13 +997,14 @@ static void cw_back(void)
  * Blitter). A blit of the list's own is in the moves' places (cart/vecs.c cop_be); one of the CPU's, or one that goes on from a frame before, is not known to the
  * list: such a WAIT stands among the moves (BFD_R), and when its place lies in the blit's time, those that follow are made from
  * the blit's end on, one each two cycles, until one's own place is later.
- * The frame is drawn before most of its blits begin. So the last blit's time in its own frame is expected again in this one, once two frames
- * drawn one after the other had it at about the same lines, and one off by a line or so stays where it was, as with the CPU's writes. Certain
+ * The frame is drawn before most of its blits begin. So the last blit's time in its own frame is expected again in this one, once two
+ * came at about the same lines, and one off by a line or so stays where it was, as with the CPU's writes. Certain
  * at once are a blit that waits for its DMA, behind which nothing is made, and one that has gone on for more than a frame. */
 /* the held list: in cw_l's upper part, where cw_merge reads it, the CPU's writes put before a move taking 5 * CW_N places at most */
 #define BF_L ((struct evl *)(void *)((u8 *)&cw_l.e[5 * CW_N + 1] - __builtin_offsetof(struct evl, e)))
 #define BF_AT(l, s) ((s32)(l) * 256 + (s32)(s))  /* a line, a copper's cycle on it (EV_AT) */
 #define BF_FAR 0x7FFFFF
+#define BF_KEEP 8                               /* frames a blit is expected without another one like it: a redraw can keep the program from its line */
 static s32 bf_at(u32 t)                         /* where the beam is at VIA clock t, counted from this frame's top */
 {
 	const u32 lq = *cc->beam_lq;
@@ -1019,12 +1020,15 @@ static s32 bf_at(u32 t)                         /* where the beam is at VIA cloc
 }
 static const struct evl *bf_hold(const struct cev *ev, u32 nev)
 {
-	static s32 k0 = BF_FAR, k1;                     /* the blit expected; k0 BF_FAR: none */
+	static s32 k0, k1;                              /* the blit expected: its lines, */
+	static u32 ke, kf;                              /* the end and the frame of the last one seen, */
+	static u8 sure;                                 /* two came so */
 	const struct blt *const b = cc->blt;
 	struct cslot *const s = *cc->cl_s;
 	struct evl *const l = BF_L;
 	const int on = b->on, own = on != 2 && b->ipl == 8;     /* own: the copper's */
 	const s32 fl = BF_AT(*cc->rnd_nl, 0), nr = BF_AT(CW_NEAR, 0), fr = BF_AT(CW_FAR, 0);
+	const u32 f = *cc->ci_frame;
 	u32 i;
 	s32 b0, b1, up = BF_FAR, at, to = 0;
 	if (bf_ev && s) s[0].sok = s[1].sok = 0;        /* signatures of a held list */
@@ -1034,11 +1038,14 @@ static const struct evl *bf_hold(const struct cev *ev, u32 nev)
 	if (on != 2 && !(on && b0 < -fl)) {
 		if (b0 >= 0 && own) return 0;
 		if (b0 < 0) { b0 += fl; b1 += fl; }     /* begun in the frame before */
-		if (b0 < 0 || b0 >= fl || b1 >= 2 * fl || (own && !on)) { k0 = BF_FAR; return 0; }
-		at = cw_dist((u32)b0, (u32)k0) <= (u32)nr && cw_dist((u32)b1, (u32)k1) <= (u32)nr;
-		if (!at || cw_dist((u32)b0, (u32)k0) > (u32)fr) k0 = b0;
-		if (!at || cw_dist((u32)b1, (u32)k1) > (u32)fr) k1 = b1;
-		if (!at) return 0;
+		if (f - kf > BF_KEEP) sure = 0;
+		if (b->end != ke && b0 >= 0 && b1 < 2 * fl) {
+			sure = f - kf <= BF_KEEP && cw_dist((u32)b0, (u32)k0) <= (u32)nr && cw_dist((u32)b1, (u32)k1) <= (u32)nr;
+			if (!sure || cw_dist((u32)b0, (u32)k0) > (u32)fr) k0 = b0;
+			if (!sure || cw_dist((u32)b1, (u32)k1) > (u32)fr) k1 = b1;
+			ke = b->end; kf = f;
+		}
+		if (!sure || (own && !on)) return 0;
 		b0 = own ? BF_FAR : k0; b1 = k1; up = fl;       /* up: its end in this frame, when it goes on from the one before */
 	}
 	for (i = 0; i < nev; i++) {
