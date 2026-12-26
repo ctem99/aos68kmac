@@ -10,8 +10,8 @@ Early Startup Control pages: bootmenu.md. Floppy disk images, file picker: flopp
 
 ## Disk image files
 
-Disk image file (HDF) on a partition that the Kickstart extension reads before DOS runs: a hard drive, that is, a macscsi.device unit whose
-blocks are the blocks of the file, read and written in place.
+Disk image file (HDF) on a partition that the Kickstart extension can read before DOS runs: a hard drive, that is, a macscsi.device unit
+whose blocks are the blocks of the file, read and written in place.
 
 | | |
 |---|---|
