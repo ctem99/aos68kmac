@@ -717,7 +717,7 @@ static const struct evl *bf_hold(const struct cev *ev, u32 nev)
 	const int on = b->on, own = on != 2 && b->ipl == 8;     /* own: the copper's */
 	const s32 fl = BF_AT(*cc->rnd_nl, 0), nr = BF_AT(CW_NEAR, 0), fr = BF_AT(CW_FAR, 0);
 	u32 i;
-	s32 b0, b1, fb = BF_FAR, at, to = 0;
+	s32 b0, b1, up = BF_FAR, at, to = 0;
 	if (bf_ev && s) s[0].sok = s[1].sok = 0;        /* signatures of a held list */
 	bf_ev = 0;
 	if (nev > CW_EV || (s && !s[s->ev != ev].bw)) return 0;
@@ -730,13 +730,13 @@ static const struct evl *bf_hold(const struct cev *ev, u32 nev)
 		if (!at || cw_dist((u32)b0, (u32)k0) > (u32)fr) k0 = b0;
 		if (!at || cw_dist((u32)b1, (u32)k1) > (u32)fr) k1 = b1;
 		if (!at) return 0;
-		b0 = own ? BF_FAR : k0; b1 = k1; fb = fl;       /* fb: its end in this frame, when it goes on from the one before */
+		b0 = own ? BF_FAR : k0; b1 = k1; up = fl;       /* up: its end in this frame, when it goes on from the one before */
 	}
 	for (i = 0; i < nev; i++) {
 		at = BF_AT(ev[i].line, EV_AT(ev[i]));
 		if (ev[i].reg & 1) {
 			if (at >= b0 && at < b1) { to = b1 + 2; bf_ev = ev; }
-			else if (at + fb < b1) { to = b1 - fb + 2; bf_ev = ev; }
+			else if (at + up < b1) { to = b1 - up + 2; bf_ev = ev; }
 		}
 		if (at < to) {
 			if ((to & 255) >= *cc->beam_hcc >> 1) to = (to | 255) + 1;
