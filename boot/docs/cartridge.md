@@ -137,6 +137,13 @@ table", at address 0 as on a 68000.
   let through comes behind the trace, before the first instruction of the trace handler. A blit by a traced instruction moves its rows at
   once. Cost: a trace of a program's own with a handler of 12 instructions 5 us in qemu's speed set-up (2.6 before, entered at IPL 7); a trapped write without T1 is no slower, a
   Line-A site takes one instruction more (3,096 to 3,130 ns).
+- An instruction let through and traced can end in another exception: an A-line, F-line or illegal word fetched from the custom page (a
+  program gone astray), DIVU or DIVS by 0 and CHK with the operand on a trapped page, an access fault on a page that is not the
+  cartridge's. The trace ends there (cart/chip.c trace_off, called by exc_report and by acc_fault_c for a fault that goes on to the old
+  vector): the page is closed again, the frame gets the program's own SR. Without it the page stayed readable, the frame held T1 and IPL 7,
+  and a wait for the beam in the handler had no end (WHDLoad's at IPL 7, before its message). A 68040 takes the trace behind the forced exception (M68040 UM
+  8.2.6), before the handler's first instruction; trace_c leaves it to exc_hook then. qemu gives none: that path has not run. Cost (HWProbe SPEED, qemu,
+  32 ns an instruction, one run each): a read of VHPOSR 11.39 -> 11.50 us, an A-line exception with RTE 6.91 -> 6.98 us, the tick 26.07 us as before.
 - While a restarted instruction writes the vector table itself, the CPU's VBR points to a copy of it (chip.c vbr_cpu): the
   instruction may write slot 9, and its trace has to come to the cartridge.
 - The access fault slot's contract (cart/chip.c acc_fault_c): what it does not take
@@ -731,7 +738,12 @@ table", at address 0 as on a 68000.
   cannot nest: 20 of 20 runs reach the first level. A custom-page read moves the beam
   (beam_live), so a raster wait in such a handler ends, and at IPL 6 or 7 it also counts the CIA timers and TODs up to
   now and sets ICR and INTREQ as the tick would (vecs.c cia_live, on a T2 time base of their own), so a handler, or
-  WHDLoad's kernel at IPL 7, that polls INTREQR for an underflow sees it. A read of the CIAs' own registers does so at any level (below). The floppy
+  WHDLoad's kernel at IPL 7, that polls INTREQR for an underflow sees it. A read of the CIAs' own registers does so at any level (below).
+  Such a read past the frame's end ends the frame as the tick does (vecs.c cus_late, frame_end): VERTB in INTREQR, LOF, the copper's
+  rest and restart, the render due; the tick counts no part of it again. Battle Command waits for VERTB at IPL 7 (btst #5,$DFF01F): 200
+  of 200 frames seen at IPL 7 and at IPL 6, before 0. The time of T2 is taken over there too, so the beam keeps its pace over any wait
+  with a look at the chips every 76 ms: 200 frames in 3,138,384 VIA clocks (3,138,404 by the beam), before a jump at each wrap of T2 (84 ms). Code
+  at IPL 6 or 7 that reads neither the custom page nor a CIA register from TALO on for 84 ms loses whole wraps of T2. The floppy
   drives move in cia_live too, a tick's time at once (cart/floppy/drive.c fd_tick), so a loader with every level masked
   that polls INTREQR for DSKBLK or DSKSYN sees them. A regular tick with no drive in use spends 49 of its some 945 instructions
   there, with the call 6 more than when the disk stood still but for its DMA and index (0.19 us of 258; counted in a qemu trace).
@@ -976,6 +988,7 @@ addmonitor.c, makeentry.c, monitorstuff.h, multiscan.h) with m68k-elf-gcc (DESIG
   -icount; tests/ref/40.063/speed.txt): programs that redraw the whole screen are slow there. While such renders follow each other the
   virtual CIAs owe counts (cart/vecs.c cia_owed) and pay them back after, so the E-clock stands back and then runs
   fast, at either time unit. CIA-A's TOD counts the counts paid (cia_count), so it keeps step with the timers.
+  The ticks between two accesses of a program to a timer or a TOD pay 8,192 counts (11.5 ms) together ("The CIAs' registers", polled timers).
 
 ### Line-A sites
 
@@ -1392,6 +1405,26 @@ CIA pages traps, whatever its vector table and level:
 - A read of a timer, a TOD, ICR or a control register (TALO on) first counts the timers and TODs up to that moment, as the 8520
   shows "the present contents of the timer counter" (HRM appendix F): 1000 reads of a running timer give 1000 values; with the cells
   read as memory, 2 (qemu, -icount).
+- Polled timers. A one-shot timer reloads its latch at the underflow and stops (START 0), so a loop on its count ends only if a read falls into the
+  range it waits for. Graphics' initialization (graphics/c/cpwrup.c, test of CIA-A's TOD with the syncs stopped) starts CIA-A's timer A from $FFFF and
+  reads TODLO and TAHI until TAHI is below $80: a window of 32,768 counts, 46 ms. Counts owed after a stall or a redraw (vecs.c cia_owed) were paid at 8,192 a
+  tick and 8,192 a read. Two reads and three ticks between two reads of TAHI passed the window, and the start stood: TAHI $FF, CRA $08, ICR $01,
+  heartbeats, no display. The ticks between two accesses of a program to a timer, a TOD or a control register now pay 8,192 together (cia_poll, cia_pay).
+  The limit ends after 24 ticks with counts owed and no such access.
+  Cause of the ticks: a loaded host under qemu without -icount, which runs the processor's thread in pieces, a tick due at the start of each. Without
+  stalls, 2 to 3 of the loop's reads lie between two ticks at 128 ns an instruction (-icount shift=7) and 6 to 7 at 64 ns (shift=6), so a Mac's processor
+  does not reach the state by itself (counted in qemu; unverified on a Mac).
+  A tick costs 60 ns more than before (25.95 us), a trapped read of a timer, a TOD or a control register some 0.35 us more (qemu -icount shift=5).
+  Measured on 2026-12-26 in qemu from the kernel, before and now; stall: timer 2 found up to 58,000 clocks further on by a tick of the loop, at random (throwaway build):
+
+  | Start | Stood before | Now |
+  |---|---|---|
+  | stalls, -icount shift=5 | 4 of 320 | 0 of 320 |
+  | stalls, -icount shift=6 | 10 of 320 | 0 of 320 |
+  | stalls, -icount shift=7 | 118 of 320 | 0 of 320 |
+  | unchanged build without -icount, the qemu process halted 1 to 70 ms at a time | 3 of 35 | 0 of 80 |
+  | unchanged build without -icount, host load alone | 0 of 300 | 0 of 300, 150 of them from the Mac ROM |
+
 - A write to one of them counts first as well, so a timer started between two ticks loses nothing of the tick before: 5000
   clocks take 5252 to 5561, before 2311 to 5679.
 - A read of ICR returns the flags and clears them ("When you read the DATA register, its contents are cleared"). A flag that
@@ -1408,6 +1441,21 @@ CIA pages traps, whatever its vector table and level:
   cartridge's queue. The codes $F9 (lost sync), $FA, $FD and $FE are not sent. 8 codes typed ahead with SP out of the mask, and 8 under Disable()
   with ICR polled, arrive as 8 (before 1 and 0). A Shell line of 200 characters at a key event every 20 ms
   arrives whole; before, a code overwritten between the program's reads of ICR and SDR lost some of them.
+- SDR in output mode (SPMODE, CRA bit 6, set), both CIAs (vecs.c struct ciat ser): the byte is "shifted out on the SP pin at 1/2 the underflow rate
+  of Timer A", an interrupt comes "After eight CNT pulses", and a byte written before it is loaded then "and transmission will continue" (HRM
+  appendix F, "Serial Shift Register (SDR)", Output Mode, p. 324; Commodore's CIA specification p. 9):
+
+  | Subject | Data |
+  |---|---|
+  | SP flag | at the 16th underflow of timer A after the write; the next byte's 16 underflows later |
+  | Second byte written before the flag | waits in SDR; a third replaces it |
+  | Timer A stopped at the write | the byte waits for the timer |
+  | Timer A one-shot | each underflow counts; the timer has to be started again for the next |
+  | SPMODE cleared | both bytes dropped, no flag |
+  | SDR written in input mode | nothing sent |
+  | Keyboard | SPMODE set is its handshake, with or without a byte; its next code comes after SPMODE is cleared |
+  | Not modelled | the levels of SP and CNT; a timer that counts CNT gets no counts from a byte sent |
+
 - TODHI read latches the three TOD registers until TODLO is read (HRM appendix F, "Time of Day Clock"); the count goes on.
 - The address lines A11 to A8 and the odd or even byte choose the register, so an access at $BFE1FF is one to PRB.
 - Kickstart's own readers go another way, without a trap (vecs.c patch_cia_reads, found by their words): ICR reads by the
