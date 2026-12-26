@@ -149,8 +149,8 @@ v2026.08.17 (src/BlueSCSI_Toolbox.cpp, src/BlueSCSI_disk.cpp). Checked in qemu; 
 ### Saved games
 
 - Place: a program that saves through nonvolatile.library has its data on the disk where a file names the place,
-  SYS:Prefs/Env-Archive/Sys/nv_location: one line, the path of a drawer that exists. Each item is the file
-  Nonvolatile/<program>/<item>.
+  SYS:Prefs/Env-Archive/Sys/nv_location: one line, the path of a drawer that exists. With `SYS:Nonvolatile` in it each item is the
+  file Nonvolatile/<program>/<item>.
 - Installation: install.py and InstallExtras write `SYS:Nonvolatile` into the file and make that drawer, only where the volume has no such
   file. Another place: another path in the line. No place: file deleted.
 - Akiko: where Akiko answers, an item that is in its NVRAM (cartridge.md "Chip set CD32", NVRAM) goes on being saved there; a new one goes to
@@ -232,8 +232,8 @@ qemupatches/qemu-bluescsi-toolbox.patch; not tested on a real card.
 - New names: 1 to 31 ASCII characters, none of `" * / : < > ? \ |`, no dot or space first or last (else "object name invalid"). A path on the
   card has at most 63 characters, `/shared` counted.
 - Working directory: one for the whole card. The handler sets it before each command and sets it back to the shared folder afterwards. A program
-  that uses the Toolbox at the same moment (HWProbe SCSI) can come between. Other SCSI commands to the card, as those for the startup disk on it,
-  cannot disturb a transfer (one command holds the bus to its end).
+  that uses the Toolbox at the same moment (HWProbe SCSI) can come between. Other SCSI commands to the card, as those for the disk that AmigaOS
+  runs from, cannot disturb a transfer (one command holds the bus to its end).
 - Speed: transfers are polled in macscsi.device; the fast pseudo-DMA path is chosen for READ and WRITE commands only (cart/scsi.c blind_cdb). In
   qemu a file of 1.5 MB is read in 4.7 s; on a Quadra not measured.
 
@@ -440,7 +440,8 @@ bench/fstest on CD0: (ISO 9660 with Joliet, the five mounts of cdfs/install.py) 
   of a flush, and a volume whose power goes in between is left marked in use.
 - Write cache of the drive: emptied before the mark is written and after it, on HFS and HFS+, by the SCSI command SYNCHRONIZE CACHE (10) through
   HD_SCSICMD. macscsi.device takes no raw command on a unit that shows one volume (from 8), so the handler sends it to the unit of the whole disk
-  (0 to 6), found by the same block 2 of the volume. A device or a drive that does not know the command: no further attempt.
+  (0 to 6), found by the same block 2 of the volume. With a
+  device or a drive that does not know the command the mark is written without it.
 - After a failed write (console line "hfs: write error, volume read only and left marked in use") the volume takes no more changes until it is
   mounted again, and is not marked clean. While changes are lost in this way every Flush answers with the write error, on HFS and HFS+.
 
@@ -449,23 +450,23 @@ bench/fstest on CD0: (ISO 9660 with Joliet, the five mounts of cdfs/install.py) 
 - Mounted with the WRITE option: the volume is made whole (macfs/libhfs/mend.c: what a power cut explains is mended from the leaves of the two
   trees; console line "hfs: volume was not unmounted, it was made whole and stays marked in use") and is then writable. It keeps that mark
   through every flush and unmount, so a Mac still sees that it needs a check.
-- With a fault that no cut explains: left unchanged, and read only until something else has repaired it (console line "hfs: volume was not unmounted
+- Mounted with the WRITE option, with a fault that no cut explains: left unchanged, and read only until something else has repaired it (console line "hfs: volume was not unmounted
   and has faults that are not mended here, it is read only", and the fault).
 - Marked clean again by a Mac or a check program: treated as clean at the next mount.
 - Mounted without WRITE: nothing on it is changed.
 
 ### Power cut while HFS is written
 
-Code: macfs/libhfs: volume.c v_cycle, block.c rank, mend.c. Changed tree nodes, bitmap and volume information stay in the cache and go out in
-cycles. Order in each cycle:
+Code: macfs/libhfs: volume.c v_cycle, block.c rank, mend.c. Changed tree nodes and the bitmap stay in the cache and go out in cycles. The volume
+information block is no part of a cycle: it is written after one, by the flush or when a tree file grows. Order in each cycle:
 
 | Step | Written |
 |---|---|
 | 1 | file data, into blocks that nothing on the medium names |
 | 2 | the bitmap with the blocks newly used |
-| 3 | the tree nodes: a new leaf before the one that hands records to it; a thread before its folder when it is made and after it when it goes; a renamed object under its new name before the old one goes |
-| 4 | the index from below, and the header |
-| 5 | the bitmap with the blocks freed, which are given out again only from there on |
+| 3 | the nodes of the extents tree, then those of the catalog; in each tree a new leaf before the one that hands records to it; a thread before its folder when it is made and after it when it goes; a renamed object under its new name before the old one goes |
+| | in each tree after its leaves: the index from below, then the header (at a flush, and in a cycle in which a node was split or freed or got another first key) |
+| 4 | last, the bitmap with the blocks freed, which are given out again only from there on |
 
 A cycle ends early when a second node would split, when changes of opposite order meet, or when they fill the cache. The leaves, read by their
 links forward, are therefore whole at every cut, and the next mount with WRITE makes the rest from them. A power cut during that mending is mended
@@ -474,8 +475,8 @@ by the mount after it.
 - Check programs see less: fsck_hfs 540.1 makes no catalog of a plain HFS volume anew (SRebuildBTree.c), so it gives up on a cut between the nodes
   of a split, and it does not separate the two records of a rename (figures: "Cut test" below). After a power cut the volume is to be mounted
   here with WRITE first, then checked.
-- Memory: up to 8 KB for each volume (the freed blocks) and 1.5 KB of the cache, which has 128 blocks as before. The mending takes tables
-  for the time of the mount.
+- Memory that the order takes: up to 8 KB for each volume (the freed blocks) and 1.5 KB of the cache, which has 128 blocks as before. The
+  mending takes tables for the time of the mount.
 - Run in qemu (2026-12-25): `fstest STRESS MAC1:T 7 3000` on a bare HFS disk of 40 MB leaves the 194 files, 30 folders and 6,023,521 bytes of
   fstool's round on the host, with the same manifest, and fsck_hfs -fn returns 0. Two cut volumes (40 MB and 4 MB) were made whole at the mount,
   listed as on the host and written on, and -fn returns 0. One with a chain of leaves that runs in a circle was mounted read only, its listing
@@ -507,8 +508,8 @@ the next start on.
   same build, and adds none where there is none.
 - Written: files with their resource forks, type and creator, folders, names, dates, and the metadata files with protection bits and comments, as
   on HFS.
-- Order: file data goes to the medium at once; the catalog and the counts within a second of a write and at Flush, Inhibit and ShutDown; the
-  header with the mark "cleanly unmounted" last (hfspw.c, comment at its head).
+- Order: before the first write the header without the mark "cleanly unmounted"; file data goes to the medium at once; the catalog and the counts within a second of a write and at Flush, Inhibit and ShutDown; the
+  header with the mark last (hfspw.c, comment at its head).
 - Read only: a volume that is locked, was not unmounted cleanly, has an unknown version, has used up its file numbers, has a journal with pending
   changes or one not set up, has a damaged header or a second header that differs from the first, or has a catalog of an unknown format.
   Console line "[fs] Not writable: <volume> (<reason>)", and the requester of "Volumes that take no changes" above. Release builds have no console
@@ -661,15 +662,18 @@ the order of the writes and with the one that has it, 3000 operations 114 s with
 
 | State | Bytes |
 |---|---|
-| -O2 with every function | 128,308 |
-| functions and data that nothing calls or reads left out (-ffunction-sections -fdata-sections, ld --gc-sections with the entry kept: macfs.ld), -O2 | 110,120 |
 | before the server | 93,848 |
-| with the server (one process for all mounts, handler.c handler_entry to handler_main: 1,840 bytes), 2026-12-11 | 95,688 |
+| with the server (one process for all mounts, handler.c handler_entry to handler_main: 1,840 bytes), 2026-12-11 | 95,688; 128,308 at -O2 with every function |
 | back ends in load files, 2026-12-17 | 60,208 |
 | present release build | 75,440 |
 
-Choice of -Os and -O2 (macfs/Makefile, 2026-12-11; measured on the tree before the per-unit state, 127,244 -> 93,816): each object group is
-built with -Os where the read timings hold, else -O2.
+Reduction (macfs/Makefile, 2026-12-11), measured on the tree before the per-unit state:
+
+| Step | Bytes |
+|---|---|
+| -O2 with every function | 127,244 |
+| functions and data that nothing calls or reads left out (-ffunction-sections -fdata-sections, ld --gc-sections with the entry kept: macfs.ld), -O2 | 110,120 |
+| then each object group built with -Os where the read timings hold, else -O2 | 93,816 |
 
 | Group, after the gc | -O2 | -Os | Built |
 |---|---|---|---|
