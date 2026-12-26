@@ -5,7 +5,7 @@ toolboxfs (the shared folder as a volume; test toolbox), cd.device (the next ima
 $D8 on scsi-cd; test cdchange) and bench/hwprobe SCSI. For the tests of what a
 card can do wrong: toolbox-room=<bytes> (the card is full after that many bytes written),
 toolbox-badread=<n> (the n-th GET_FILE meets a read error), toolbox-caps=<flags> (an older firmware).
-Apply with patch -p1; tests/build_qemu.sh applies every patch of tests/.
+Apply with patch -p1; boot/qemupatches/build_qemu.sh applies it.
 
 --- a/hw/scsi/scsi-disk.c
 +++ b/hw/scsi/scsi-disk.c
