@@ -16,7 +16,7 @@
 #include "../move16.h"
 #include "../vsprite.h"
 #include "../cd32/akiko.h"
-#include "../saga/saga.h"
+#include "../chunky/chunky.h"
 #include "../chips/chips.h"
 #define MREC ((struct mm_rec *)MM_REC_ADDR)
 extern u32 mmu_mapped[];              /* chip.c */
@@ -2547,6 +2547,7 @@ u8 exc_old;                             /* cart.S: entered at exc_hook, not at e
 u32 own_alert[2];                       /* the alert's number (0 none), the frame */
 extern u32 m68k_regs[];                 /* m68k.c: d0-d7, a0-a6 of the program */
 #define EXC_ROOM 60                     /* cart.S */
+extern u32 m68k_sp, trace_give(u32 frame, u32 at);  /* m68k.c, chip.c */
 __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 {
 	u16 sr = *(volatile u16 *)frame, fv = *(volatile u16 *)(frame + 6);
@@ -2560,9 +2561,15 @@ __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 	{
 		int c;
 		/* a MOVEC whose control register vbr.c vbr_search set to $FF0-$FFF (VBR, the MMU's registers; the ROM's reset code) */
-		if (v == 4 && (*(volatile u16 *)pc & 0xFFFE) == 0x4E7A && (*(volatile u16 *)(pc + 2) & 0x0FF0) == 0x0FF0) { vbr_movec(m68k_regs, frame); return 0; }
+		if (v == 4 && (*(volatile u16 *)pc & 0xFFFE) == 0x4E7A && (*(volatile u16 *)(pc + 2) & 0x0FF0) == 0x0FF0) { vbr_movec(m68k_regs, frame); c = 0; goto did; }
 		h = v < 32 && exc_old && vbr_tab[v] == (u32)exc_hook2 ? vbr_chain[v] : m68k_handler((int)(v & 255));   /* called by a program's handler: the one before it */
 		c = m68k_compat(frame, v);                     /* 68000 compatibility (m68k.c) */
+did:
+		if (!c && sr & 0x8000) {                       /* carried out, and the program traces it (T1) */
+			m68k_sp = trace_give(frame, pc);
+			if (m68k_sp == 1) goto own;
+			return 1;
+		}
 		if (c >= 0) return (u32)c;
 	}
 	/* exec Supervisor() raises a privilege violation on purpose at "ori.w #$2000,sr" (007C 2000) */
@@ -2909,13 +2916,13 @@ static COLD void add_fast_ram(void)
 }
 
 /* Boot settings (HWINFO format 3, written by the boot selector in stage 2; bootsel.h):
- * [17] bits 0-1 chip set (0 = this build's, 1 OCS, 2 ECS, 3 AGA, with bit 3 CD32, with bit 4 SAGA), bit 8 P96 Mac.card off, bit 9 game
+ * [17] bits 0-1 chip set (0 = this build's, 1 OCS, 2 ECS, 3 AGA, with bit 3 CD32, with bit 4 Chunky), bit 8 P96 Mac.card off, bit 9 game
  * pad layer on at startup, bits 12-13 layout (0 joystick 1 button, 1 joystick 2 buttons, 2 CD32),
  * bits 16-17 source (0 built-in defaults, 1 saved on the boot disk, 2 chosen in the selector);
  * bits 10-11 the pad's place (0 port 2, 1 port 1, 2 and 3 the sticks 3 and 4), bits 14-15 the second keys' (0 none);
  * [18] fast RAM limit in bytes ($FFFFFFFF = all); [19..21] pad keys (raw ADB codes, MSB first:
  * up down left right / red blue green yellow / play forward reverse -; $FF = none). */
-static const char *const cs_name[5] = { "OCS", "ECS", "AGA", "CD32", "SAGA" };
+static const char *const cs_name[5] = { "OCS", "ECS", "AGA", "CD32", "Chunky" };
 static COLD void boot_settings(void)
 {
 	u32 f = HWINFO[17], i;
@@ -2956,7 +2963,7 @@ COLD void chip_live(int set)
 {
 	int was = chip_aga;
 	u16 sr;
-	/* CD32 and SAGA named by a record: their module is loaded at the program's start (rec_cmd_start). Akiko, where it is
+	/* CD32 and Chunky named by a record: their module is loaded at the program's start (rec_cmd_start). Akiko, where it is
 	 * loaded, answers under AGA too */
 	chip_select((set == 3 && !ak) || (set == 4 && !sg) ? 2 : set);
 	if (ak) ak->on((chip_set & ~1) == 2);
@@ -3186,7 +3193,7 @@ static void clut_load(const u32 *rgb)
 	}
 	clut_valid = clut_cur != 0;
 }
-/* the SAGA module's colours (saga/saga.c), whatever the CLUT holds: rgb the pixels' own, 0 RGB332 */
+/* the Chunky module's colours (chunky/chunky.c), whatever the CLUT holds: rgb the pixels' own, 0 RGB332 */
 COLD void clut_set(const u32 *rgb) { clut_valid = 0; clut_direct = rgb != 0; clut_load(rgb); }
 static void clut_rgb332(void) { if (!clut_valid || !clut_332) clut_load(0); }
 
@@ -5206,7 +5213,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	lap_t = tc; lap_nest = rnd_part[RP_NEST];
 	/* P96 Mac.card: while its RTG screen is switched in, the framebuffer (and the CLUT) is not ours;
 	 * when it is switched back out, force one full redraw (background fill and CLUT included). The chunky plane of the
-	 * chip set SAGA (saga/saga.c; rtg_was 2) lies in front of both. */
+	 * chip set Chunky (chunky/chunky.c; rtg_was 2) lies in front of both. */
 	{
 		static u32 rtg_was;
 		u32 r = 0;
@@ -6070,6 +6077,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	rnd_lap(RP_END);
 	(void)ys; (void)oy;
 }
+#include "floppy/fd.h"
 /* what the chips' module takes from here (chips/chips.h: an entry stands under its subject's heading) */
 const struct ch_cart ch_cart = {
 	.size = sizeof(struct ch_cart), .ops = sizeof(struct ch_ops),
@@ -6094,6 +6102,10 @@ const struct ch_cart ch_cart = {
 	/* collisions */
 	.spr_clx = &spr_clx, .spr_clxp = &spr_clxp, .spr_cq = &spr_cq, .spr_cqm = &spr_cqm, .spr_cqp = &spr_cqp, .clx_rd = &clx_rd,
 	.cx_work = cx_work, .ci_frame = &ci_frame,
+
+	/* the floppy disk's tracks */
+	.fd_hw = &fd_hw, .fd = fd, .adkcon = &adkcon, .dev_lock = &dev_lock, .dev_enter = dev_enter, .dev_leave = dev_leave,
+	.mfm_encode_track = mfm_encode_track, .fd_handoff_write = fd_handoff_write,
 };
 
 /* ---- diagnostic table (diag.h): cells of this file and the parts the other files export ---- */

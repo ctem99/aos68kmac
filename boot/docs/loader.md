@@ -25,7 +25,8 @@ the drives module puts it in its place before DOS and exec restarts with it: boo
 - Requirements: a Quadra 800, Quadra 610 or 650, or Centris 610 or 650 (Gestalt machine types 35, 53, 36, 52,
   30), at least 8 MB of RAM (chip RAM, the 1 MB block and fast RAM; memory.md "Memory layout"). Every other Mac
   stops cleanly ("Other Macs").
-- File name: HD00_512.hda = SCSI ID 0, LUN 0, 512-byte sectors (BlueSCSI naming).
+- File name: HDxy_512.hda = SCSI ID x, LUN y, 512-byte sectors (BlueSCSI naming); an installer CD's begins with CDx. x is 0 to 6 ("SCSI ID of
+  the startup disk").
 - The floppy drive is to be empty.
 - If the Mac is in 24-bit mode, the gate sets 32-bit addressing in PRAM ($8A |= 5, as EMILE does)
   and restarts once (ROMBase+$0A ReStart at interrupt level 7), only on the supported family.
@@ -53,6 +54,52 @@ the drives module puts it in its place before DOS and exec restarts with it: boo
 - Key held at the Mac startup only: M, the Mac's next startup disk (Mac OS), with nothing changed: neither the disk nor
   the startup disk chosen in PRAM is written, and the next startup without the key is AmigaOS again. It is read once,
   at the start of stage 2, not in the countdown, and goes before P, D and F.
+
+### SCSI ID of the startup disk
+
+The startup disk, hard drive or installer CD, starts at every SCSI ID from 0 to 6; 7 is the Mac's own. The disk that the Mac ROM started from is
+known by its driver: BootDrive's drive queue element, its driver's reference number ~(32 + ID) (stage1.S). Stage 2 reads the settings block, the
+report table and the hardware test from that ID and hands it on in HWINFO[16], by which the cartridge and its modules go:
+
+- its AmigaOS partitions are mounted first, DH0: on, at boot priority 0; those of the other disks follow in SCSI ID order at priority -10
+  (cart/scsi.c boot_pri_for). A partition with the name and date of one on the startup disk is not mounted;
+- its Mac volume is unit 8 of macscsi.device;
+- the module table, the settings, profiles and drives records, the reports, the save states and the saved games of the chip set CD32 are read and
+  written there, on no other disk made by these tools.
+
+Which disk is started from is the choice of the Mac ROM (System 7.1 source, OS/StartMgr/StartSearch.a and OS/SCSIMgr/SCSIBoot.a; Inside Macintosh:
+Operating System Utilities, 9-4):
+
+| Order | Disk | Source |
+|---|---|---|
+| 1 | the floppy disk, and the default startup device: the driver reference number in parameter RAM $7A ($78-$7B, GetDefaultStartup), which the Startup Disk control panel sets (Operating System Utilities, 9-9) | EmbarkOnSearch, IsItFloppyOrDefault |
+| 2 | with neither: any disk with a driver and boot blocks, from ID 6 down to 0, as the drivers were loaded | FindStartupDevice, SCSILoad |
+
+- Parameter RAM that is not valid is initialised by the ROM with $FFFFFFDF at $78 (read in qemu): the default startup device is then ID 0. A disk at
+  ID 0 without a Mac driver (an AmigaDOS volume without a partition map, an ADF image, an empty drive) is passed over.
+- With no drive at the default ID the ROM waits for one for the time in parameter RAM $01, bits 0-4, 20 s when that is 0 (WaitForPollDrive), and
+  then sets bit 7 there: the later starts do not wait.
+- Two startup disks on one bus: the one named in the Startup Disk control panel is started from, whatever its ID.
+- Command-Option-Shift-Delete held while the drivers are loaded: that of the default startup device is not (LoadSCSIDrivers), and the search goes on
+  with the other disks, from ID 6 down.
+- Parameter RAM is not written by the loader for this.
+
+Checked in qemu with the Quadra 800's ROM (2026-12-26), one start each:
+
+| Drives | Default startup device | Result |
+|---|---|---|
+| one startup disk at ID 0, 1, 2, 3, 4, 5, 6 | ID 0 (blank parameter RAM) | started from; the Workbench picture the same in every pixel, the snapshot of HWProbe written to it |
+| one at ID 0 to 6, a second three IDs on | the first | settings saved from the Early Startup Control on the first and read back at the next start, the second's Mac part unchanged |
+| startup disks at 0 and 3 | ID 0; ID 3 | 0; 3 |
+| startup disks at 2 and 5 | ID 0 (none there); ID 2 | 5; 2 |
+| two copies of one disk at 1 and 4 | ID 4 | 4, the other's partition not mounted |
+| an AmigaDOS volume at 0, an ADF image at 1, an empty drive at 2, a startup disk at 6 | ID 0 | 6 |
+| the installer CD at 3, 0, 6, 1, the drive installed on at 0, 5, 2, 6 | ID 0; with a third startup disk on the bus the CD's | the CD; then the drive alone, and beside the CD as the default startup device |
+| a startup disk without AmigaOS partitions at 5, volumes at 0 and 1 | ID 0 | 5; a save state written to its file "State 1" and loaded after a new start |
+
+Without a drive at the default ID the first start stands 20.6 s after the Mac's reset before the search goes on, the next one not at all. The keys do
+not reach the ROM's key map in qemu before the drivers are loaded; with the map set by the debugger where the ROM reads it (ROM offsets $1488
+and $1562), a disk at ID 3 is started from instead of the default at ID 0, and the other way round.
 
 ### The restart
 

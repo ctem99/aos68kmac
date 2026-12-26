@@ -152,6 +152,22 @@ however many frames had been drawn in them, so the "scrolling frame" values abov
 | Renderer, lores 256 colours, scrolling frame | 20940 | 34459 | 58769 |
 | Renderer, hires HAM8, scrolling frame | 23474 | 114359 | 110484 |
 
+The full frames are measured anew since 2026-12-26: whole frames alone, us per drawn frame (diagnostics.md "Hardware probe", Whole frames). The
+"full frame" values above and older ones are not comparable with these (bugs at 7132fe3f, Kickstart 40.068 A1200, qemu 11.1.2 with
+-icount shift=5,sleep=off, 640 x 480 in 256 colours; four starts within 0.5 %):
+
+| Quantity | Full frame, us per drawn frame | Redrawn row, ns per row |
+|---|---|---|
+| Renderer, lores 32 colours | 54239 | 114867 |
+| Renderer, lores 32 colours, MOVE16 off | 54053 | - |
+| Renderer, lores 256 colours | 59207 | 125366 |
+| Renderer, hires 16 colours | 47268 | 99978 |
+| Renderer, hires interlace 16 colours | 93447 | 193900 |
+| Renderer, hires HAM8 | 106258 | 225760 |
+| Renderer, lores 32 colours with a copper gradient | 69775 | 147977 |
+| Renderer, lores 256 colours, c2p frame | 63110 | - |
+| Renderer, lores 256 colours, c2p frame, shortcut | 37222 | - |
+
 Five runs of one build lay within 0.5 % in each of the 24 scrolling lines, and so did a build with 16 KB more in the renderer's
 tables; every group drew 8 frames in 8 steps. Taken anew by `HWProbe SPEED RENDER`, on both builds of a comparison with the same qemu.
 

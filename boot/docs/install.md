@@ -15,7 +15,7 @@ pieces:
 of aosmac.py builds the CD without a command line (../aos68kmac/README.md "aos68kmac, the window").
 
 - `--out`: the image, or a drawer for "CD3 AmigaOS Install.iso" (on a BlueSCSI card CD and the SCSI ID begin the name of a CD image, 64 characters at
-  most: bluescsi.com/docs/Usage, 2026-12-21).
+  most: bluescsi.com/docs/Usage, 2026-12-21). The CD starts at every SCSI ID from 0 to 6 (loader.md "SCSI ID of the startup disk").
 - `--replace`: an image that exists is replaced; without it the build is refused.
 - `--ks`: the Kickstart the CD boots (../aos68kmac/README.md "Inputs", `--kickstart`); default cart/ks.rom.
 - `--hdf <volume image> [<name>]`: a system of the CD, any number of times, in this order; the name is what the installer calls it, by default the
@@ -146,6 +146,7 @@ Extra describes the extra first:
 | `Size` *n* | KB it takes on an FFS volume of 512-byte blocks (data and file headers) |
 | `Mark` *path* | the extra counts as installed on a system that has this file |
 | `Needs` *name* | this extra has to be on the system (its Mark), or be installed in the same call |
+| `With` *name* | when this one is installed, the extra *name*, which stands later in List, is put on again if the system has it (its Mark): files of both that must be of one build. MacDisks has it for HFSPlusWrite |
 | `Unless` *text* *reason* | not chosen at the start on a system with this text (any case) in S:User-Startup; *reason* says why. Several lines: any of them |
 | `Files` *reason* *path*... | not chosen at the start on a system that lacks one of these files (at most 6 a line); *reason* says why. Several lines: any of them |
 
@@ -173,7 +174,8 @@ Template `TO/A/K,EXTRAS/M,FROM/K,LIST/S`; FROM is PROGDIR:Extras when left out. 
 installer does), needs
 dos.library 37 and takes a stack of its own. No requester opens: a full or missing volume is an error in the output. The
 target need not be the running system. Extras are named as in List, in any case; they are installed in List's order,
-whatever the order of the arguments, so one that another needs comes first.
+whatever the order of the arguments, so one that another needs comes first. One that a With line puts on again has its line in the
+output like the others.
 
 LIST changes nothing and writes one line per extra, twelve fields separated by TABs: name, state, KB, title, text, the name
 of the one it needs, place, group, level, the names of Beside (divided by commas), the text of Beside, the reason of
@@ -242,7 +244,8 @@ and nothing is written before Proceed With Install on the last one.
   and right or Tab for the list, the space bar for the mark.
 - After a system is copied, InstallExtras puts its chosen extras on it. One that fails leaves the partition installed; the
   result names it: `Not installed: <extra> (<reason>)`. After a failure of the installation itself the same choice can be tried again in the window.
-- With the CD in the drive and a disk that boots, the Mac ROM starts from the disk (qemu, disk at ID 0, CD at ID 3). The install
+- With the CD in the drive and a disk that boots, the Mac ROM starts from the default startup device, else from the one with the higher SCSI ID
+  (loader.md "SCSI ID of the startup disk"): from the disk with the disk at ID 0 and the CD at ID 3 (qemu). The install
   system is then started from the Early Startup Control: Boot Options..., under Select Boot Device the first partition of the
   CD (the device after the disks' partitions), Use, Boot.
 - Partitioning: the Mac part (SYS:Install/Mac Boot: driver descriptor map, partition map, driver, HFS

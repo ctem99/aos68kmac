@@ -17,7 +17,8 @@ Not together with savevm; with `-icount rr=record` or `rr=replay` qemu says why 
 What a program sees: PACK and UNPK run as on a 68040 (qemu-m68k-pack-unpk.patch; stock qemu takes them for OR), and the ADB transceiver polls
 for the next key or mouse reply only once the guest has ended the last read (qemu-adb-end-of-read.patch): a key pressed while the processor is held
 up in a read is not lost. The words $00C0-$00CF, $00D8-$00E7 and $00FC-$00FF raise vector 4 as on a 68040 (qemu-m68k-illegal-00c0.patch; stock
-qemu ends itself when it translates one).
+qemu ends itself when it translates one). An interrupt clears the trace bits and sets the mask to its own level (qemu-m68k-interrupt-sr.patch;
+stock qemu traces the handler and ORs the level to the mask).
 
 Speed: qemu-tcg-code-map.patch and qemu-mutex-spin.patch. Measured on 2026-12-25 (arm64 host, -icount shift=5,sleep=off): four games side by side,
 each from its saved start, the build without and the one with the five patches from qemu-tcg-code-map.patch on in turn, three times each. The host was
@@ -74,7 +75,7 @@ RAM instead of 2 (cart/vecs.c kernel_layout; 2 MB when it does not fit the RAM, 
 Memory Options' Chip RAM entry does; `p96mem=1`, `2`, `4` or `8` gives Picasso96 that many MB of RAM beside the video RAM
 (the frame buffer's size rounded up to 512 KB added), as the Picasso96 Memory "+ n MB" entry does (docs/p96.md);
 several keys are separated by a space (`-append "chipset=ecs chipram=4"`). No boot disk is known there
-(handoff page word 23 is 0), so the modules of the boot disk are not loaded: no save states, no Akiko, no SAGA chunky
+(handoff page word 23 is 0), so the modules of the boot disk are not loaded: no save states, no Akiko, no chunky
 plane and no Early Startup Control; what needs them is started from the Mac ROM with the image.
 
 ## A second display

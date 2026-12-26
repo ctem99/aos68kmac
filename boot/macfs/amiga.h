@@ -6,6 +6,7 @@ struct regs { u32 d0, d1, d2, a0, a1; };    /* the registers the calls below tak
 u32 lcall(void *base, s32 lvo, struct regs *r);
 u32 run_on_stack(void (*fn)(void), void *sss);
 u32 hook_call(void *hook, void *object, void *message);
+u32 easy_request(void *intuition, void *easystruct, const void *args);
 void chg_stub(void);
 
 extern void *g_sys, *g_dos, *g_pool;
@@ -60,6 +61,7 @@ static inline u32 X(void *b, s32 lvo, u32 d0, u32 d1, u32 d2, u32 a0, u32 a1)
 #define LoadSeg(n)               X(g_dos, -150, 0, (u32)(n), 0, 0, 0)
 #define UnLoadSeg(s)             X(g_dos, -156, 0, (u32)(s), 0, 0, 0)
 #define DateStamp(d)             X(g_dos, -192, 0, (u32)(d), 0, 0, 0)
+#define Delay(t)                 X(g_dos, -198, 0, (t), 0, 0, 0)
 #define LockDosList(f)           X(g_dos, -654, 0, (f), 0, 0, 0)
 #define UnLockDosList(f)         X(g_dos, -660, 0, (f), 0, 0, 0)
 #define AttemptLockDosList(f)    X(g_dos, -666, 0, (f), 0, 0, 0)
@@ -69,6 +71,7 @@ static inline u32 X(void *b, s32 lvo, u32 d0, u32 d1, u32 d2, u32 a0, u32 a1)
 #define NextDosEntry(e, f)       ((void *)X(g_dos, -690, 0, (u32)(e), (f), 0, 0))
 #define FreeDosEntry(e)          X(g_dos, -702, 0, (u32)(e), 0, 0, 0)
 #define MatchPatternNoCase(p, s) X(g_dos, -972, 0, (u32)(p), (u32)(s), 0, 0)
+#define CreateNewProc(tags)      ((void *)X(g_dos, -498, 0, (u32)(tags), 0, 0, 0))
 /* locale.library */
 #define CloseLocale(b, l)        X(b, -42, 0, 0, 0, (u32)(l), 0)
 #define OpenLocale(b, n)         ((void *)X(b, -156, 0, 0, 0, (u32)(n), 0))

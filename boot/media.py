@@ -23,7 +23,7 @@ from hosttool import Refused
 
 B, SECTOR = 512, 2048
 FLOPPY = 1760 * B                                  # of a double density disk (cart/floppy/trackdisk.c)
-FLOPPY_ID, CD_ID = 1, 3                            # the SCSI IDs beside the hard drive's 0
+FLOPPY_ID, CD_ID = 1, 3                            # the SCSI IDs beside a hard drive with another one (beside)
 FLOPPIES, EJECT = 'Floppies', 'Eject'              # the partition's name, and its icon that empties DF0:
 STARTUP = 's/startup-sequence'
 FORMS = ((2048, 0), (2352, 16), (2352, 24), (2448, 16), (2448, 24), (2336, 8))    # bytes of a sector in the file, and where its data starts: plain, raw mode 1 and
@@ -397,11 +397,24 @@ class Placed:
     def __init__(self): self.floppy = self.cd = None
 
 
+def name_id(path, kind='HD'):
+    """the SCSI ID in the name of an image as a BlueSCSI reads it (HDx; kind CD: CDx), None in one without"""
+    m = re.match(kind + '([0-6])', os.path.basename(path), re.I)
+    return int(m.group(1)) if m else None
+
+
+def beside(drive):
+    """the SCSI IDs of the floppy and the CD image beside a hard drive with the ID drive: the next one where the drive has theirs"""
+    return FLOPPY_ID + (drive == FLOPPY_ID), CD_ID + (drive == CD_ID)
+
+
 def names(image, cd=''):
     """the names of the floppy and the CD image beside a hard drive image: a BlueSCSI's, when that has one, else after its own"""
     d, n = os.path.split(os.path.abspath(image))
     base = os.path.splitext(formats.raw_name(n))[0]
-    if re.match(r'HD\d', n, re.I): return os.path.join(d, 'HD%d0_512.hda' % FLOPPY_ID), os.path.join(d, 'CD%d %s.iso' % (CD_ID, re.sub(r'[^\w. -]', '_', cd or 'CD')[:40]))
+    if name_id(n) is not None:
+        floppy, disc = beside(name_id(n))
+        return os.path.join(d, 'HD%d0_512.hda' % floppy), os.path.join(d, 'CD%d %s.iso' % (disc, re.sub(r'[^\w. -]', '_', cd or 'CD')[:40]))
     return os.path.join(d, base + '-floppy.hda'), os.path.join(d, base + '-cd.iso')
 
 
@@ -426,12 +439,8 @@ def existing(media, image):
 
 
 def free(media, image, replace=False, files=()):
-    """refuses an image whose files beside it exist, unless they are to be replaced, or are among files, those that are read, or whose name has the SCSI ID
-    of one of them"""
+    """refuses an image whose files beside it exist, unless they are to be replaced, or are among files, those that are read"""
     for x in written(media, image): hosttool.not_an_input(x, [*media.files, *files])
-    p, own = placed(media, image), re.match(r'HD(\d)', os.path.basename(image), re.I)
-    for x, i, what in ((p.floppy, FLOPPY_ID, 'floppy disk'), (p.cd, CD_ID, 'CD')):
-        if x and own and int(own.group(1)) == i: raise Refused('Not accepted: --media with %s (SCSI ID %d is that of the %s)' % (image, i, what))
     there = [] if replace else existing(media, image)
     if there: raise Refused('Not written: %s (the file exists; --replace-media replaces it)' % ', '.join(there))
 
@@ -453,13 +462,13 @@ def place(media, whole, image, handler, replace=False, files=()):
     return out
 
 
-def use(media, placed, image):
-    """what is done with the files, as lines"""
-    out = []
+def use(media, placed, image, drive=0):
+    """what is done with the files, as lines; drive: the hard drive's SCSI ID"""
+    out, (floppy, disc) = [], beside(drive)
     if placed.floppy:
         what = media.floppies[0].path if media.floppies else 'made from the files of %s' % media.cd.given
-        out.append('Floppy disk: %s (%s). As the disk with SCSI ID %d it is in DF0: when the Mac starts.' % (placed.floppy, what, FLOPPY_ID))
+        out.append('Floppy disk: %s (%s). As the disk with SCSI ID %d it is in DF0: when the Mac starts.' % (placed.floppy, what, floppy))
         out.append('Floppy disks: also on the volume %s; a double click on one puts it into DF0:, on %s empties DF0:.' % (FLOPPIES, EJECT))
-    if placed.cd: out.append('CD: %s. On a BlueSCSI its name begins with CD%d.' % (placed.cd, CD_ID))
-    if placed.floppy: out.append('After the installation %s, before its restart, lets the Mac start from the hard drive. Later it does so without the disk with SCSI ID %d.' % (EJECT, FLOPPY_ID))
+    if placed.cd: out.append('CD: %s. On a BlueSCSI its name begins with CD%d.' % (placed.cd, disc))
+    if placed.floppy: out.append('After the installation %s, before its restart, lets the Mac start from the hard drive. Later it does so without the disk with SCSI ID %d.' % (EJECT, floppy))
     return out
