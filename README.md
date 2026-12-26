@@ -319,7 +319,7 @@ Requirements: Python 3.7 or later; window: tkinter with Tk 8.6 or later. Packed 
 |---|---|
 | Release | none |
 | qemu 11.1.2 with the project's patches | test machine (boot/docs/bench.md); results in the document of each function; speed and memory figures in boot/docs/test-results.md, counted in instructions, not bus cycles |
-| Quadra 800 | no run recorded |
+| Quadra 800 | earlier version, before the custom chip emulation: Workbench reached (date not recorded); present version: no run recorded |
 | BlueSCSI, ADB game pads, MIDI interfaces, modems, printers, Ethernet, built-in floppy drive, further display cards | no run recorded on the hardware |
 | SE/30 | insert-disk screen in an emulator; pending: disk driver, sound, floppy drive, renderer for the black-and-white display |
 
