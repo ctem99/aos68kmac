@@ -129,6 +129,8 @@ static u32 cw_b0, cw_b1;                        /* the last redraw's first and l
 static u16 cw_t2; static u8 cw_go;              /* VIA timer 2 at the last write of a burst; it went on as the redraw began */
 #define CW_BEAM (CRL(0x004) >> 8 & 0x7FF)       /* a tick old at most */
 #define CW_LINES (*cc->ci_frame * *cc->rnd_nl + CW_BEAM)
+/* a redraw hid the line of a write just now: its end is near, or it is under way still */
+#define CW_HID() (*cc->rnd_on ? CW_LINES - cw_b0 > CW_NEAR : cw_b1 - cw_b0 > CW_NEAR && CW_LINES - cw_b1 < CW_NEAR + 4)
 #define SP_BORD(c0, c3) (((c3) & 0x22) == 2 && ((c0) & 1) && *cc->chip_aga)
 static int bd_runs(const struct cev *ev, u32 nev, const u16 *r, int direct)
 {
@@ -388,7 +390,7 @@ static __attribute__((noinline)) void cw_start(int l3)
 	int lo = *cc->s_firstp, hi = *cc->s_lastp, bad = (l3 &= cw_own) && cw_l0 == CW_NOLN;
 	if (lo < 0 || lo > 0x2C) lo = 0x2C;
 	if (hi < 0x2C + 256) hi = 0x2C + 256;
-	cw_bc = 0;
+	cw_bc = cw_go = 0;
 	if (!bad && (int)ln + 5 >= lo && (int)ln <= hi) {
 		cc->beam_live();
 		f = *cc->ci_frame; ln = CW_BEAM;
@@ -402,7 +404,7 @@ static __attribute__((noinline)) void cw_start(int l3)
 				while (c->l.n) c->cnt[c->l.e[--c->l.n].key] = 0;
 				c->fr = f;
 			}
-			bad = !l3 && cw_b1 - cw_b0 > CW_NEAR && CW_LINES - cw_b1 < CW_NEAR + 4;
+			bad = !l3 && CW_HID();
 			cw_bc = !bad; cw_bi = c->l.n;
 			cw_tol = cw_bl == 2 || (*cc->vbr_virt0 && !(*(const u16 *)*cc->trap_fr & 0x0700)) ? 1 : CW_FAR;
 		}
@@ -425,7 +427,7 @@ static u32 cw_line(void)
 		if (cw_l0 == CW_NOLN) known = 0;
 		else t = cw_l0 + (u16)(cw_t0 - bmc->t2()) / CW_LCK;
 		ln = t <= ln + CW_NEAR ? t : 0;
-	} else if (cw_b1 - cw_b0 > CW_NEAR && CW_LINES - cw_b1 < CW_NEAR + 4) known = 0;
+	} else if (CW_HID()) known = 0;
 	if (!known) ln = *cc->cop_jl;
 	if (ln < CJ_TOP) return 0;
 	j->n = f - at <= 4 && cw_dist(ln, j->line) <= CW_NEAR ? 4 : 0;
@@ -903,12 +905,16 @@ static void cx_pin(void)
 static void cx_read(void)
 {
 	const u32 f = *cc->ci_frame;
+	int n;
 	if (!*cc->clx_rd) {
 		*cc->clx_rd = 1; *cc->last_sig = 0;
 		cx_clear(); cx_acc = *cc->spr_clx; cx_f = f - 2;
 	}
 	if (*cc->spr_cqp) cx_pin();
-	cx_to(f, (int)(*(volatile u32 *)&CW(0x004) >> 8 & 0x7FF));
+	n = (int)(*(volatile u32 *)&CW(0x004) >> 8 & 0x7FF);
+	/* a frame half drawn: the lines from there on by a later read */
+	if (*cc->rnd_on && (f != cx_f || n > *cc->rnd_y)) cx_to(cx_f, *cc->rnd_y);
+	else cx_to(f, n);
 	cx_rd = f;
 	CW(0x00E) = cx_acc | 0x8000;                       /* bit 15: "not used" */
 	cx_acc = 0;

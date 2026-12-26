@@ -150,7 +150,7 @@ static __attribute__((noinline, optimize("Os"))) void spr_put(struct spr *s, u8 
 	s->wb = (u8)fwb;
 }
 /* frame start: the registers as the CPU left them (r = the custom cells) */
-void spr_frame(const u16 *r)
+void spr_frame(const u16 *r, u32 arm)
 {
 	int n, i;
 	spr_dnx = 0;
@@ -166,7 +166,7 @@ void spr_frame(const u16 *r)
 		s->pt = (((u32)r[(0x120 >> 1) + 2 * n] << 16) | r[(0x122 >> 1) + 2 * n]) & chip_mask;
 		s->pos = r[(0x140 >> 1) + 4 * n]; s->ctl = r[(0x142 >> 1) + 4 * n];
 		ctlpos(s);
-		s->dma = 0; s->fetch = 0; s->armed = (u8)((spr_arm >> n) & 1); s->n = (u16)n; lpg[n] = ~0u;
+		s->dma = 0; s->fetch = 0; s->armed = (u8)((arm >> n) & 1); s->n = (u16)n; lpg[n] = ~0u;
 		spr_put(s, s->a, da); spr_put(s, s->b, db);
 	}
 }

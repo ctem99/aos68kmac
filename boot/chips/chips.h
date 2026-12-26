@@ -120,6 +120,7 @@ struct ch_cart {
 	unsigned char *spr_cqp, *clx_rd;                /* planes among them; the program has read CLXDAT */
 	void (*cx_work)(const struct cx *q);
 	unsigned int *ci_frame;                         /* the beam's frame, as beam_live leaves it */
+	unsigned char *rnd_on; int *rnd_y;              /* a render is under way, left at this line */
 
 	/* the floppy disk's tracks (cart/floppy/) */
 	struct fdhw *fd_hw;

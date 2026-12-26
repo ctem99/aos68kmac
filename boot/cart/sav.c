@@ -45,6 +45,7 @@ COLD void sav_take(u32 *r)
 {
 	if (ak) ak->on((chip_set & ~1) == 2);           /* a state loaded may hold Akiko at work (cd32/akiko.c ak_tick) */
 	blit_all();                                     /* no state holds a blit under way (chip.c): it is finished */
+	rnd_drop();                                     /* nor a render (vecs.c) */
 	if (!(sav_req & 1)) blt.on = 0;                 /* a load: nor one that waits for its DMA */
 	if (so) { so->take(r); return; }
 	sav_req = 0;

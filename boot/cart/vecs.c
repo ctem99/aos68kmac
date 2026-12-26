@@ -870,6 +870,28 @@ static __attribute__((noinline, optimize("Os"))) u32 cop_lc(void)       /* the l
 static u32 ci_frame;
 static u32 copper_run(void), cop_low(void);
 volatile u8 in_render;
+/* ---- A render beside the program ----
+ * The vertical blank "causes an interrupt at line 0" ([HRM] hard_7), and the copper's, the blitter's, the CIAs' and the sound channels'
+ * come at their time, whatever the display DMA fetches meanwhile. So a render does not hold them: it runs as a coroutine on its own
+ * part of the handlers' stack (cart.S co_new). A tick nested in it dispatches nothing itself; it asks for the way out (rnd_want), which the
+ * render takes before its next line (rnd_park): the tick it was begun or gone on in ends as one without a render and
+ * dispatches. A later tick below level 3 with no interrupt due goes on with it (rnd_go).
+ * What it shares with the program's code, the traps and the ticks between holds from line to line:
+ * - The registers, the palette, the sprites and the CPU's writes at their line are copies made before its first line. What the
+ *   copper leaves in the display registers goes into the cells before the first way out (rnd_keep), so that a later write
+ *   of the CPU stands.
+ * - Its copper list is not read over: another one that begins meanwhile goes into the room of the other list kept (rnd_pin, cl_pick).
+ *   With no such room (a list over half of it, no M bits) the moves of the list before go on until the render is through.
+ * - Memory written behind its look at a page has the M bit set again: the next render draws those lines.
+ * - In its beginning it is left between two lines of the frame scan (not in a frame with the CPU's writes among the moves, whose cells
+ *   are the frame's until cw_back, nor in an interlaced one, whose field is told at the first line), then from the first line shown on. */
+u8 rnd_on;                                   /* a render is begun and not through */
+static volatile u8 rnd_want;                 /* the way out is asked for */
+static u8 rnd_ipl, rnd_lo;                   /* the IPL of the code it stands over; the first INTREQ bit above that */
+static u8 rnd_pin;                           /* its copper list's place in cl_s + 1, 3: no room beside it; 0: free */
+static int rnd_y;                            /* the line it is left at */
+static u32 rnd_sp;
+static u32 rnd_gen;                          /* c2p_gen as it began */
 /* the copper's DMA is off: nothing of the list in ci is carried out, whose memory need not hold one any more. Brian the Lion turns
  * the DMA off and unpacks its next part over the list COP1LC still names; the code read as a list held BLTSIZE moves, and their
  * blits cleared pieces of that part. On again in the same frame, the copper goes on where it stood */
@@ -896,7 +918,7 @@ static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 {
 	int any = 0, re = 0;
 	if (!((dmacon & 0x0280) == 0x0280)) return;  /* DMAEN + COPEN */
-	if (ci_off) { if (in_render) return; if (ci_lc != COP_LC()) copper_run(); ci_off = 0; }
+	if (ci_off) { if (in_render || rnd_pin == 3) return; if (ci_lc != COP_LC()) copper_run(); ci_off = 0; }
 	if (cop_jl && v >= cop_jl) {
 		if (in_render || v <= cop_jl + COP_JN) v = cop_jl - 1u;
 		else { cop_jl = 0; copper_run(); }
@@ -1063,6 +1085,18 @@ static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 line
 static const u8 lev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5 };
 static const u8 alev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6 };
 static u16 irq_due(void) { return (u16)(intreq & intena & 0x3fff); }     /* INTREQ's bits that can be dispatched */
+/* The tick at code of level ipl, while a render is left (lines: as render_ok's): it goes on now. Below level 3 and with nothing due, or after 8 lines all the
+ * same, so that interrupts without end do not stop it; else after 320 lines */
+static __attribute__((noinline, optimize("Os"))) int rnd_go(int ipl, u32 lines)
+{
+	rnd_ipl = (u8)ipl;
+	for (rnd_lo = 0; rnd_lo < 14 && lev[rnd_lo] <= ipl; rnd_lo++) ;
+	if (!rnd_on) return 1;
+	icr_out(ipl);
+	render_wait = (u16)(render_wait + lines);
+	return render_wait > 320 || (ipl < 3 && (render_wait > 8 || !(intena & 0x4000) || !(irq_due() >> rnd_lo)));
+}
+static void rnd_co(void);
 /* The tick's start, at pc of code at level ipl: a blit whose time is over is finished, unless the program has not run on since its
  * write (chip.c blt.hold): then that is asked again soon, after 4 ticks there, or 48 in handlers, no more */
 static __attribute__((noinline, optimize("Os"))) void blit_tick(int ipl, u32 pc)
@@ -1176,8 +1210,8 @@ __attribute__((optimize("Os"))) int vecs_disp(int ipl, int b)
  * It was 927 / 1024 (0.9052734): the virtual CIAs, and with them timer.device's E-clock based
  * system time, ran 316 ppm slow, so the Workbench clock fell behind by about 1.1 s an hour (27 s a
  * day). d <= 60000: d * 59347 + 65535 < 2^32. CIA-B TOD counts HSYNC (the lines), CIA-A TOD 50 Hz.
- * The timers take at most CIA_STEP counts (11.5 ms of the E-clock) at a time, and none while a
- * tick interrupts a redraw. A program that polls a timer sees it as it stands at each read (cia_live).
+ * The timers take at most CIA_STEP counts (11.5 ms of the E-clock) at a time, and in a redraw only while
+ * INTENA lets a CIA's interrupt through, which is taken there. A program that polls a timer sees it as it stands at each read (cia_live).
  * graphics.library's TOD test (Kickstart 40.063
  * $F8C4B8-$F8C4FA, 40.068 A1200 $F8BBCC-$F8BC0E, A4000 $FAB124-$FAB166) starts CIA-A timer A one-shot from $FFFF and loops until TAHI reads below $80:
  * the counter stands in that window for 32768 counts (46 ms). A tick or read that counted more
@@ -1201,7 +1235,7 @@ static inline __attribute__((always_inline)) void cia_count(u32 d, u32 lines)
 {
 	u32 cdec, n;
 	cia_acc += d * eclk_k; cia_owed += cia_acc >> 16; cia_acc &= 0xffff;
-	cdec = in_render ? 0 : cia_owed > CIA_STEP ? CIA_STEP : cia_owed;
+	cdec = in_render && !(rnd_on && intena & 0x4000 && intena & 0x2008) ? 0 : cia_owed > CIA_STEP ? CIA_STEP : cia_owed;
 	cia_owed -= cdec;
 	n = tick_timer(&CIAA(4), &CIAA(5), &CIAA(0xE), &ta_a, &pend_a, 0x01, 0x20, (u16)cdec, 0);
 	tick_timer(&CIAA(6), &CIAA(7), &CIAA(0xF), &tb_a, &pend_a, 0x02, 0x60, (u16)cdec, n);
@@ -1602,8 +1636,9 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		ci_apply(vpos_c);
 		if (paula_tick(clk_c)) ev_new |= 1 << EV_AUD;       /* Paula up to now (paula.c) */
 		if (render) {
-			if (render_due && !in_render && render_gap >= render_line) render_late = 1;     /* its window passed undrawn */
-			render_due = beam_n < 16; render_wait = 0; render_gap = 0;
+			if (render_due && !in_render && !rnd_on && render_gap >= render_line) render_late = 1;     /* its window passed undrawn */
+			render_due = beam_n < 16; render_gap = 0;
+			if (!rnd_on) render_wait = 0;
 			if (!render_due) beam_n = 0;                   /* a frame whose every line a beam poll sees */
 			if (beam_hold) { beam_hold--; render_due = 0; }
 		}
@@ -1623,29 +1658,31 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		 * without either when the frame before passed its wait undrawn (render_late: code at level
 		 * 3 or above from there to its end); or after 320 lines of waiting (render_wait; it restarts
 		 * at each frame, so only while every second frame is drawn). */
-		if (render_ok(ipl, lines, pc)) {
+		if (rnd_on ? !in_render && rnd_go(ipl, lines) : render_ok(ipl, lines, pc)) {
 			/* Draw at IPL 3, not 6: VIA1 ticks and ADB bytes (IPL 6), the sound chip (5) and the SCC
 			 * receive interrupt (4) nest during a long redraw, so time, input and serial input keep
-			 * going; in_render stops a nested tick from rendering. No Amiga interrupt is dispatched
-			 * meanwhile (vecs_service1 and serial.device's interrupt check in_render). */
-			u32 t0 = clk_now(), v0 = vbl_n;
-			u8 polled = (u8)(vbr_virt0 && beam_rd);
-			render_due = 0; render_late = 0; beam_rd = 0;
+			 * going; in_render stops a nested tick from rendering. An Amiga interrupt that is due
+			 * has the render left for it (A render beside the program). */
+			static u32 dt, v0;                           /* its time so far, the frame it began in */
+			static u8 polled;
+			u32 t0 = clk_now();
 			in_render = 1;
-			__asm__ volatile ("move.w #0x2300,%%sr" ::: "memory", "cc");
-			vecs_render();
-#ifdef RNDCHECK
-			rnd_check();
-#endif
-			__asm__ volatile ("move.w #0x2600,%%sr" ::: "memory", "cc");
+			if (rnd_on) { rnd_want = 0; co_sw(&rnd_sp); }
+			else {
+				dt = 0; v0 = vbl_n; polled = (u8)(vbr_virt0 && beam_rd);
+				render_due = 0; render_late = 0; beam_rd = 0;
+				rnd_go(ipl, 0); rnd_on = 1; rnd_want = 0;
+				co_new(&rnd_sp, rnd_co, (u32)istack + CO_RND);
+			}
 			in_render = 0;
+			dt += clk_since(t0);                         /* a full redraw can take longer than T2 */
+			if (rnd_on) { render_wait = 0; beam_live(); goto left; }     /* a frame that began in it: its list, its moves so far */
 			beam_n = (u8)(beam_n + polled);
 			if (polled && vbl_n != v0) {                   /* ran into the next frame of a beam poll: that frame undrawn (beam_rd) */
 				render_due = 0;
 				if (beam_pc) { beam_hold = 3; beam_see = 0; }
 			}
 			{
-				u32 dt = clk_since(t0);                      /* a full redraw can take longer than T2 */
 				rnd_clk += dt; if (dt > rnd_max) rnd_max = dt;
 				if (render_div == UPD_AUTO) {                /* Display Updates Automatic (render_cur, AU_UP) */
 					au_clk += dt;
@@ -1657,6 +1694,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 					}
 				}
 			}
+		left:	;
 		}
 	}
 	if (!BEAM_STOPPED()) {                   /* ERSY: the counters stand (beam_live) */
@@ -1687,9 +1725,14 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	 * cell lacked the SP flag the same tick raised the interrupt for, and cia.resource's read in
 	 * that interrupt found no SP. */
 	if (hk && ak_acc && ak->tick()) intreq |= 0x0008;      /* Akiko on INT2 (cd32/akiko.c) */
-	icr_out(ipl);
-	if (in_render) return -1;                           /* nested in a redraw (IPL 3): after it */
-	if (ev_new || intena & 0x3FFF & ~ev_ie || (s32)(ev_first - clk_c) < 240) ev_due(pc, late);
+	icr_out(in_render && rnd_on ? rnd_ipl : ipl);
+	if (in_render && !rnd_on) return -1;                /* nested in a stretch of the save states' module (IPL 3): after it */
+	if (in_render) {                                    /* in a render: it is left for an interrupt due, and for a new frame's list */
+		if ((intena & 0x4000 && irq_due() >> rnd_lo) || (!cl_s[0].big && ci_lc != COP_LC())) rnd_want = 1;
+		if (rnd_want) return -1;
+	}
+	if (ev_new || intena & 0x3FFF & ~ev_ie || (s32)(ev_first - clk_c) < 240) { if (!in_render) ev_due(pc, late); else { ev_next(); return -1; } }
+	if (in_render) return -1;
 	if (!(intena & 0x4000)) return -1;
 	{
 		static int last_bit = -1;
@@ -3570,6 +3613,7 @@ static __attribute__((noinline, optimize("Os"))) int cl_look(u32 lo, u32 hi)
  * list with key k made the one in use (ev_buf, ci, ci_n; with the frame's progress as copper_run keeps it); without one
  * the list not used last is to be read (ok 0, its runs and signatures emptied); 0: no reuse */
 static u32 cl_k[CL_K];                          /* the key of the list being read (cl_pick, cl_kept) */
+static int cl_keep(void) { return mb_set && mbit_self == 1 && !(rnd_band & 4); }
 static u8 cl_hit;                               /* cl_pick gave a kept list: copper_run reads none (vecs_render "Idle frames") */
 static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u16 c0, u16 fm, u16 ds, u16 de, u16 ws, u16 we, u16 dm)
 {
@@ -3580,7 +3624,7 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u
 	cl_hit = 0;
 	k[0] = lc; k[1] = cop_2lc(); k[2] = (u32)c0 << 16 | fm; k[3] = (u32)ds << 16 | de; k[4] = (u32)ws << 16 | we;
 	k[5] = (u32)(dm & 0x0300) | (CR(0x02E) & 2) | (u32)chip_set << 16; k[6] = (u32)frame_lines << 16 | beam_hcc; k[7] = cop_jl ? cop_jp : 0; k[8] = (u32)cop_sl << 16 | cop_jl;
-	if (!mb_set || mbit_self != 1 || (rnd_band & 4)) {           /* the whole room for this list */
+	if (!cl_keep()) {                           /* the whole room for this list */
 		cl_s[0].ok = cl_s[1].ok = cl_s[0].sok = 0; ev_buf = cl_s[0].ev; cl_cur = 0; ev_max = 2 * ev_half; ci_max = 2 * (int)ci_half - 4;
 		cl_s[0].top = 0;
 		return 0;
@@ -3595,13 +3639,13 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u
 		struct cslot *const c = cl_s + i;
 		if (!s || !s->ok || s == c) for (j = 0; c->ok && j < (int)c->nr; j++) cl_look(c->lo[j], c->hi[j]);
 	}
-	if (!s) { s = &cl_s[1 - cl_cur]; s->ok = 0; s->top = 0; }
+	if (!s || (rnd_pin && !s->ok)) { s = &cl_s[rnd_pin ? 2 - rnd_pin : 1 - cl_cur]; s->ok = 0; s->top = 0; }     /* not a render's under way */
 	if (!s->ok) {
 		if (cl_s[0].big && s != cl_s) { s = cl_s; s->ok = 0; s->top = 0; }     /* the last one read took the second's room */
 		s->nr = 0; s->sok = 0;
 	}
 	__asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");   /* the tick's ci_apply */
-	ev_buf = s->ev; ci = s->ci; cl_cur = s != cl_s; ev_max = ev_half << !cl_cur; ci_max = ((int)ci_half << !cl_cur) - 4;
+	ev_buf = s->ev; ci = s->ci; cl_cur = s != cl_s; ev_max = ev_half << !(cl_cur | rnd_pin); ci_max = ((int)ci_half << !(cl_cur | rnd_pin)) - 4;
 	if ((cl_hit = s->ok)) {
 		if (ci_lc != k[0]) ci_done = 0;
 		ci_lc = k[0]; ci_n = (int)s->cin; cop_c2 = s->c2;
@@ -3715,7 +3759,7 @@ static u32 copper_run(void)
 	const int new = ci_lc != lc;
 	const u32 low = cop_low();
 	for (k = 0; k < 4; k++) c1m[k].at = 0;
-	if (!ev_buf) return 0;                      /* before rnd_alloc */
+	if (!ev_buf || rnd_pin == 3) return 0;      /* before rnd_alloc; in a render whose list has all the room */
 	if (ci_off || new) cop_new |= ci_off ? 3 : 1;
 	ci_off = (dmacon & 0x0280) != 0x0280;
 	if ((s = cl_pick(lc, c0, fm, ds, de, ws, we, dm))) {
@@ -3803,7 +3847,8 @@ again:
 		goto again;
 	}
 #undef COP_L
-	if ((n >= ev_max || ci_n >= ci_max) && cl_cur) { cl_s[0].big = 1; return copper_run(); }     /* too long for the second: read as the first (cl_pick) */
+	if (n >= ev_max || ci_n >= ci_max) old |= rnd_pin;         /* cut off: read again after the render */
+	if ((n >= ev_max || ci_n >= ci_max) && cl_cur && !rnd_pin) { cl_s[0].big = 1; return copper_run(); }     /* too long for the second: read as the first (cl_pick) */
 	for (n1 = 0; n1 < 4; n1++) if (c1m[n1].at) {               /* ci_max leaves room for them */
 		if (ci_n && c1m[n1].line < ci[ci_n - 1].line) c1m[n1].line = ci[ci_n - 1].line;
 		ci[ci_n++] = c1m[n1];
@@ -4318,7 +4363,7 @@ __attribute__((noinline, optimize("Os"))) void ln_fit(u32 sr, u32 pc)
 {
 	static u8 tk;
 	u32 x = ln_x, n = beam_nl(), h, r[6];
-	if (in_render) return;
+	if (in_render || rnd_on) return;
 	if ((sr & 0x700) || ((sr & 0x2000) && (!pc || !in_stop(pc))) || (pc && *(volatile u16 *)(x + 0x126) != 0xFFFF)) {     /* IDNestCnt, TDNestCnt */
 		if (!rec_on || !pc) return;
 		if (!vecs_prog_ram(pc)) { tk = 0; return; }
@@ -5123,9 +5168,9 @@ void ovl_counts(u32 *v)
 static u32 idl_key, idl_shf;            /* the last drawn frame's idl_sig (0: none may follow it idle); its field + 1 (0: not interlaced) */
 static int idl_left;                    /* so many idle frames from now one goes through its lines all the same (0: none; chips/chips.c dw_end) */
 u32 rnd_idle;                           /* diag.h D_RND_IDLE: renders that drew nothing */
-static __attribute__((noinline, optimize("Os"))) u32 idl_sig(const u16 *r, u32 sig)
+static __attribute__((noinline, optimize("Os"))) u32 idl_sig(const u16 *r, u32 sig, u32 slot, u32 ad)
 {
-	u32 i, h = sig_add(sig_add(sig_add(sig, (u32)cl_cur), (u32)spr_arm << 16 | dmacon), (u32)r[0x098 >> 1] << 16 | r[0x10E >> 1]);
+	u32 i, h = sig_add(sig_add(sig_add(sig, slot), ad), (u32)r[0x098 >> 1] << 16 | r[0x10E >> 1]);
 	for (i = 0x120 >> 1; i < (0x180 >> 1); i++) h = sig_add(h, r[i]);
 	h = sig_add(h, (u32)r[0x1CE >> 1] << 16 | r[0x1DC >> 1]);   /* VBSTOP, BEAMCON0: the sprites' first line */
 	return h | 1;
@@ -5243,6 +5288,63 @@ next:			;
 	return -1;
 }
 
+/* the display registers keep what the list wrote last, for the next frame's top, until the CPU writes them: Slam Tilt's
+ * intro sets its display up below the picture, at line 300, for the frame after. DIWHIGH with its valid bit. Not BPLCON3's bank
+ * and LOCT (CON3_KEPT) and BPLCON0's ERSY and LACE (beam_live, the tick). Not from a list read with the copper's
+ * DMA off, which need not be one (Agony, Zool 2). r: the registers as the moves before q left them; own: the frame has the CPU's writes among the
+ * moves (cw_back wrote the cells). Once for a render: behind its last line, or as it is left the first time */
+static __attribute__((noinline, optimize("Os"))) void rnd_keep(const u16 *r, const struct cev *q, const struct cev *end, int own)
+{
+	static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0x18, 0x1A, 0xE4, 0xFC, 0x00 };
+	const u16 c3 = CR(0x106), c0 = CR(0x100) & 6;
+	u16 b3 = r[0x106 >> 1];
+	u32 i, k;
+	if (ci_off || rnd_pin) return;
+	cop_new &= 2;
+	if (own) return;
+	for (i = 0; i < sizeof kept; i++) { k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i]; CW(k) = r[k >> 1]; }
+	for (; q < end; q++) {
+		k = EV_REG(*q);
+		if (k == 0x106) b3 = q->val;
+		else for (i = 0; i < sizeof kept; i++) if ((u8)k == kept[i]) custom_write(k, q->val);
+	}
+	CW(0x100) = (u16)((CR(0x100) & ~6) | c0);
+	CW(0x106) = CON3_KEPT(c3, b3);
+}
+/* The rest of a render's work is not done: the next one draws the whole frame. IPL 6 or 7 */
+static __attribute__((noinline, optimize("Os"))) void rnd_lost(void)
+{
+	int i;
+	last_sig = map_key = idl_key = 0;
+	for (i = 0; i < MAXROWS / 32; i++) { rows_shown[i] |= rows_now[i]; rows_now[i] = 0; }
+}
+void rnd_drop(void) { if (rnd_on && !in_render) { rnd_on = rnd_pin = 0; rnd_lost(); } }
+/* vecs_render, before a line: left for the program (A render beside the program), whose code runs until a tick goes on with it. Returns 1 when
+ * the screen has gone to a card's display meanwhile: nothing more to draw */
+static __attribute__((noinline, optimize("Os"))) int rnd_park(int y, const u16 *r, const struct cev *q, const struct cev *end, int own)
+{
+	rnd_keep(r, q, end, own);
+	__asm__ volatile ("move.w #0x2600,%%sr" ::: "memory", "cc");
+	rnd_pin = !cl_keep() || cl_s[0].big ? 3 : rnd_pin ? rnd_pin : (u8)(cl_cur + 1);
+	rnd_y = y;
+	co_sw(&rnd_sp);
+	spr_clxp = &spr_clx;                            /* a read of CLXDAT turned it (chips/chips.c cx_add) */
+	__asm__ volatile ("move.w #0x2300,%%sr" ::: "memory", "cc");
+	if (!RTGINFO[6]) return 0;
+	rnd_lost();
+	return 1;
+}
+static void rnd_co(void)
+{
+	__asm__ volatile ("move.w #0x2300,%%sr" ::: "memory", "cc");
+	vecs_render();
+#ifdef RNDCHECK
+	if (!rnd_pin) rnd_check();
+#endif
+	__asm__ volatile ("move.w #0x2600,%%sr" ::: "memory", "cc");
+	rnd_on = rnd_pin = 0;
+}
+
 /* vecs_render is built for size (the cartridge's room); its per-pixel loops are in the functions it
  * calls, built for speed */
 __attribute__((optimize("Os"))) void vecs_render(void)
@@ -5332,6 +5434,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	const struct evl *const cpw = co ? co->cw_merge(ev, nev, r) : 0;
 	if (cpw) { ev = cpw->e; nev = cpw->n; }
 	rnd_lap(RP_COPPER);
+	rnd_gen = c2p_gen;
+	const u8 arm = spr_arm, hit = cl_hit;                   /* the scan may be left for the program */
+	const u32 slot = (u32)cl_cur, dmaw = dmacon;
 	for (p = 0; p < 8; p++) pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p];
 	/* signatures: sig = the display setup, esig = the colour moves (with pal_gen: the palette), ssig = sig without the
 	 * values of the plane pointers and BPLCON1 (Scrolling) */
@@ -5388,12 +5493,13 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		u32 k = 0, bp = dma0;
 		for (i = 0; i < 32; i++) xum[i] = 0;
 		xm_key = ~0u;
-		last_esig = esig; scan_ssig = ssig;
+		last_esig = esig; scan_ssig = ssig; last_gen = pal_gen;
 		s_firstp = s_lastp = s_c0 = s_c1 = -1; s_early = s_fc0 = 0; s_ham = 0; s_sfm = r[0x1FC >> 1]; s_bg24 = aga_pal[0];
 		dsig = 2166136261u;
 		for (i = 0; i < 256; i++) T->fpal[i] = T->pal0[i] = aga_pal[i];
 		for (yy = 0; yy < (int)rnd_nl; yy++) {
 			int vs, ve, np;
+			if (rnd_want && !cpw && !(c0 & 4) && rnd_park(0, r, ev, ev + nev, 0)) return;
 			if (yy == 0x20) { s_bb = chip_ecs && (c0 & 1) && (c3 & 0x20); s_bg24 = s_bb ? 0 : T->fpal[0]; }
 			while (k < nev && ev[k].line <= (u16)yy) {
 				u16 reg = (u16)EV_REG(ev[k]), v = ev[k].val;
@@ -5444,8 +5550,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		dsig = sig_add(dsig, s_bg24);
 		if (ehb0 && !ehbm) for (i = 0; i < 32; i++) T->refpal[32 + i] = half24(T->refpal[i]);    /* for the CLUT */
 		if (chip_ecs && !chip_aga) ecs_shres_pal(T->refpal, T->refpal);                                  /* ECS super-hires */
-		last_gen = pal_gen;                /* before the frame's own last colours, which the next one begins with (pal0) */
-		if (colev) for (i = 0; i < 256; i++) if (aga_pal[i] != T->fpal[i]) { aga_pal[i] = T->fpal[i]; pal_gen++; }
+		/* the frame's own last colours, which the next one begins with (pal0): a change behind last_gen. One the CPU has written meanwhile stands */
+		if (colev) for (i = 0; i < 256; i++) if (aga_pal[i] != T->fpal[i] && aga_pal[i] == T->pal0[i]) { aga_pal[i] = T->fpal[i]; pal_gen++; }
 		/* a palette that changes down the frame: the frame CLUT when its colours fit (fpal free from here) */
 		xm_ehb = ehb0;
 		s_xm = clut_own && xm && s_multi && !s_ham && !ehbm && xm_build(ev, nev, s_bg24);
@@ -5492,8 +5598,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	if (mb) for (i = 0; i < PG_BITS / 32; i++) { rsg->chk[i] = 0; rsg->mod[i] = 0; }
 	/* the last drawn frame again: nothing drawn (Idle frames, above) */
 	{
-		u32 ik = mb && cc && cc->ok && !(rnd_band & 8) ? idl_sig(r, sig) : 0, c0 = clk_since(tc);
-		if (ik && ik == idl_key && cl_hit && !full && !bd && idl_same(cop, cs) && (!idl_left || --idl_left)) {
+		u32 ik = mb && cc && cc->ok && !(rnd_band & 8) ? idl_sig(r, sig, slot, (u32)arm << 16 | dmaw) : 0, c0 = clk_since(tc);
+		if (ik && ik == idl_key && hit && !full && !bd && idl_same(cop, cs) && (!idl_left || --idl_left)) {
 			rnd_idle++;
 			if (fl_last) { fl_gap = 1; fl_last = 0; }
 			rnd_copclk += c0;                                    /* up to the look at the pages, */
@@ -5515,7 +5621,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	/* sprites (sprite.c): the registers as the CPU left them; the DMA and the copper's moves follow
 	 * line by line */
 	cxr = co ? co->cx_new() : 0;               /* a program that reads CLXDAT: a word for each line's collisions (chips/chips.c) */
-	spr_frame(r);
+	spr_frame(r, arm);
 	if (cpw) co->cw_back();
 	/* line palette: one for the frame (refpal), or replayed from the frame's start when it changes */
 	lp = T->refpal;
@@ -5538,6 +5644,10 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		const u32 *lpal;
 		int hk, hb;                                      /* hb: a HAM line held in bytes */
 		u32 lsig;
+		if (rnd_want && pass && vfirst != VF_NONE) {     /* an interrupt is due: it is let in between two lines */
+			if (rnd_park((int)y, r, ev + e, ev + nev, cpw != 0)) return;
+			bq = 0;
+		}
 		nlc = 0;
 		if (y >= nxe) {                                  /* the copper's moves of this line (nxe: the next one's line) */
 		while (e < nev && ev[e].line <= y) {
@@ -6097,24 +6207,10 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		e = 0; lay = 0; lm_next = 0; vfirst = VF_NONE; dmac = dma0;
 	}
 	}
-	/* the display registers keep what the list wrote last, for the next frame's top, until the CPU writes them: Slam Tilt's
-	 * intro sets its display up below the picture, at line 300, for the frame after. DIWHIGH with its valid bit. Not BPLCON3's bank
-	 * and LOCT (CON3_KEPT) and BPLCON0's ERSY and LACE (beam_live, the tick). Not from a list read with the copper's
-	 * DMA off, which need not be one (Agony, Zool 2) */
-	if (!ci_off) {
-		cop_new &= 2;
-		static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0x18, 0x1A, 0xE4, 0xFC, 0x00 };
-		if (!cpw) {
-			for (i = 0; i < sizeof kept; i++) {
-				u32 k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i];
-				CW(k) = k == 0x100 ? (u16)((r[0x100 >> 1] & ~6) | (CR(0x100) & 6)) : r[k >> 1];
-			}
-			CW(0x106) = CON3_KEPT(CR(0x106), r[0x106 >> 1]);
-		}
-	}
+	rnd_keep(r, ev + e, ev + e, cpw != 0);
 	rnd_lineclk += clk_since(tc);
 	rnd_lap(RP_LOOP);
-	if (c2p_t) for (i = 0; i < c2p_t->nrec; i++) c2p_t->rec[i].shown = c2p_t->rec[i].gen;    /* the copies drawn */
+	if (c2p_t) for (i = 0; i < c2p_t->nrec; i++) if ((s32)(c2p_t->rec[i].gen - rnd_gen) <= 0) c2p_t->rec[i].shown = c2p_t->rec[i].gen;    /* the copies drawn: those there at its beginning */
 	if (mb && rsg->rec) rsg->pl_ok = rsg->pl_n <= PL_MAX;       /* the layout's pages listed */
 	/* new buffers: did a frame come between this one and the last; are the signatures worth it */
 	if (vfirst == VF_NONE) flip = 0;
@@ -6169,7 +6265,7 @@ const struct ch_cart ch_cart = {
 
 	/* collisions */
 	.spr_clx = &spr_clx, .spr_clxp = &spr_clxp, .spr_cq = &spr_cq, .spr_cqm = &spr_cqm, .spr_cqp = &spr_cqp, .clx_rd = &clx_rd,
-	.cx_work = cx_work, .ci_frame = &ci_frame,
+	.cx_work = cx_work, .ci_frame = &ci_frame, .rnd_on = &rnd_on, .rnd_y = &rnd_y,
 
 	/* the floppy disk's tracks */
 	.fd_hw = &fd_hw, .fd = fd, .adkcon = &adkcon, .dev_lock = &dev_lock, .dev_enter = dev_enter, .dev_leave = dev_leave,
