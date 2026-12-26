@@ -1770,11 +1770,11 @@ static __attribute__((noinline, optimize("Os"))) int blit_gaps(int ipl)
  * That instruction is let through as one of a trap is (chip.c trace_one); at its end (trace_c, or a Line-A site's end) the interrupt comes, also when the
  * instruction took the bits away: irq_late, the INTREQ bits due at the write. At once, as before, where the trace would show or could go astray:
  * before an instruction with SR or CCR, TRAP, STOP, RTE, CHK, a division, the FPU's, one in another page, in the ROM, and in a program that traces. */
-extern void trace_one(u32 frame);
-static __attribute__((noinline, optimize("Os"))) int late_set(u16 *f, int ipl)
+extern void trace_late(u32 frame);
+static __attribute__((noinline, optimize("Os"))) int late_set(u16 *f, int ipl, u16 p)
 {
 	u32 pc = *(u32 *)(f + 1);
-	u16 op, p = irq_due();
+	u16 op;
 	if (in_tick || in_render || f[0] & 0xC000 || f[3] == 0x0024 || pc - 0x00F00000u < 0x100000u || !(pc & 0xFFE) || pc & 1) return 0;
 	if (!(intena & 0x4000) || due_bit(ipl, p) < 0) return 0;
 	op = *(volatile u16 *)pc;
@@ -1789,14 +1789,14 @@ static __attribute__((noinline, optimize("Os"))) int late_set(u16 *f, int ipl)
 	}
 	late_pc = pc;
 	irq_late = p;
-	if (op >> 12 != 10) { irq_late |= LATE_T1; trace_one((u32)f); }   /* a Line-A site looks at irq_new itself */
+	if (op >> 12 != 10) { irq_late |= LATE_T1; trace_late((u32)f); }  /* a Line-A site looks at irq_new itself */
 	irq_new = -1;
 	return 1;
 }
 int vecs_enable(u16 *f)
 {
 	int ipl = f[0] >> 8 & 7, wr = irq_new == -128;
-	u16 l = irq_late;
+	u16 p, l = irq_late;
 	if (l & LATE_T1) return -1;                                     /* that instruction is not over */
 	irq_new = 0;
 	irq_late = 0;
@@ -1811,8 +1811,10 @@ int vecs_enable(u16 *f)
 		int b = due_bit(ipl, l | irq_due());
 		return wait_for(ipl, b < 0 ? b : disp_take(b));
 	}
-	if (wr && late_set(f, ipl)) return -1;
-	return due_at(ipl, irq_due());
+	p = irq_due();
+	if (!(p | wait_on)) return -1;
+	if (wr && p && late_set(f, ipl, p)) return -1;
+	return due_at(ipl, p);
 }
 /* the end of a handler entered as exec enters it (cart.S .Lexit), of code at ipl: the bit to dispatch of those a write set */
 __attribute__((optimize("Os"))) int vecs_exit(int ipl)

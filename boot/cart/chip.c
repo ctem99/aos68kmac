@@ -1297,7 +1297,7 @@ static inline void cia_note(u32 frame, int cia, u32 fa, u16 ssw, int wb)
  * trap; taken from the second frame it is 7, and the program runs on with no interrupt and no VIA1
  * tick (Zool 2 waits for a vertical blank in its main loop). The program's own T1 and T0 are kept beside it, T0 cleared
  * meanwhile: both set is undefined (UM table 8-2), and qemu traces nothing then. */
-void trace_one(u32 frame)
+static void trace_one(u32 frame)
 {
 	u16 sr;
 	if (tracing) return;
@@ -1306,6 +1306,7 @@ void trace_one(u32 frame)
 	F16(0) = (sr & 0x3FFF) | 0x8700;
 	tracing = 1;
 }
+void trace_late(u32 frame) { trace_one(frame); }      /* for vecs.c late_set */
 /* A bus error (TEA: SSW ATC = 0) inside a range of cart.S fix_tab: resumed at the range's resume address. The frame's
  * PC is set to it and the SSW's continuation bits (CP, CU, CT, CM) cleared, so RTE pops the 60-byte frame and goes
  * on there (UM 8.4.6.7) instead of restarting the faulted instruction. The pending write-backs are completed first
@@ -1634,6 +1635,9 @@ static int __attribute__((noinline, optimize("Os"))) fault_loop(u32 frame)
 	logf_("[mmu] fault loop given up: pc $\010 addr $\010 ssw $\004\n", F32(2), F32(0x14), F16(0x0C));
 	return 0;
 }
+/* the instruction behind an INTENA or INTREQ write (vecs.c vecs_enable) has a fault of the program's own: at its own IPL, the tick dispatches.
+ * Apart from acc_fault_c: with the call in it the compiler splits trace_c, 5 instructions more on every trapped read */
+static COLD __attribute__((noinline)) void late_fault(u32 frame) { trace_c(frame); }
 int acc_fault_c(u32 frame)
 {
 	int r;
@@ -1645,7 +1649,7 @@ int acc_fault_c(u32 frame)
 #endif
 	r = acc_take(frame);
 	if (r && !tracing) loop_probe(frame);
-	if (!r && irq_late & LATE_T1) (void)trace_c(frame);  /* the program's own fault, at its own IPL; the tick dispatches */
+	if (!r && irq_late & LATE_T1) late_fault(frame);
 	return r;
 }
 
