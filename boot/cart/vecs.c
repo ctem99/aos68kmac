@@ -3901,7 +3901,7 @@ again:
 		u16 a = *(volatile u16 *)pc, b = *(volatile u16 *)(pc + 2);
 		pc += 4;
 		sl += 2;
-		if (sl >= L->ns) { sl -= L->ns; if (++line >= fl) break; COP_L(); }
+		if (sl > L->ns) { sl -= L->ns; if (++line >= fl) break; COP_L(); }      /* the second word may take the line's last cycle: still this line's */
 		if (!(a & 1)) {
 			u16 reg = (u16)(a & 0x1FE);
 			if (reg < low) { cop_halt = 1; break; }     /* the copper halts (cop_low) */

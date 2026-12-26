@@ -57,7 +57,7 @@
  * npl, chips/chips.c sp_line).
  * SPRxDATA and SPRxDATB written with a wide FMODE (AGA): the word stands in each 16 bits of the width (WinUAE custom.cpp
  * wordto64convert, which with FMODE bit 3 has the bus's last word in the first 16 bits: not modelled).
- * Not modelled: a move of SPRxPT or of the attach bit (SPRxCTL bit 7) within the line. */
+ * Not modelled: a move of SPRxPT within the line, or of the attach bit (SPRxCTL bit 7) while the pair shows. */
 #include "vecs.h"
 #include "../chips/chips.h"
 
@@ -225,18 +225,26 @@ static __attribute__((noinline, optimize("Os"))) void spr_over(const struct spr 
 	for (q = &S[spr_np - 1]; q > &S[7]; q--)
 		if (q->n == s->n) { q->t = (u16)(spr_x(s, s->n, spr_wx, 4) - spr_x(q, s->n, spr_wx, 4)); return; }
 }
-__attribute__((optimize("Os"))) void spr_cut(u16 reg, u16 v, int p)
+static __attribute__((noinline, optimize("Os"))) void spr_piece(struct spr *s, int t)      /* sprite s as it stands, when the beam met it before t */
 {
-	struct spr *s = &S[(reg >> 3) & 7];
-	int t = p + 2 - (s->armed && (reg & 4)), h = spr_h(s);
+	int h = spr_h(s);
 	if (s->armed && h >= s->t && h < t && spr_np < SPR_NP) {
+		struct spr *const e = &S[spr_np];
 		const u32 *q = (const u32 *)(void *)s;
 		u32 *d;
 		spr_over(s);
-		for (d = (u32 *)(void *)&S[spr_np++]; d < (u32 *)(void *)&S[spr_np]; ) *d++ = *q++;
-		S[spr_np - 1].t = 0;
+		spr_np++;
+		for (d = (u32 *)(void *)e; d < (u32 *)(void *)(e + 1); ) *d++ = *q++;
+		e->t = 0;
+		e->ctl = (u16)((s->ctl & ~0x80) | (S[s->n | 1].ctl & 0x80));      /* the pair attached or not: both pieces have it */
 	}
 	s->t = (u16)t;
+}
+__attribute__((optimize("Os"))) void spr_cut(u16 reg, u16 v, int p)
+{
+	struct spr *s = &S[(reg >> 3) & 7];
+	if ((reg & 0xE) == 0xA && (s->ctl ^ v) & 0x80) spr_piece(s - 1, p + 2);      /* the pair's attach bit moved: the even sprite as well */
+	spr_piece(s, p + 2 - (s->armed && (reg & 4)));
 	spr_move(reg, v);
 }
 /* the line's moves done: the entries it shows, the armed sprites without those whose position the beam had passed when
@@ -378,11 +386,12 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
 	 * an attached pair's two add their bits. Each from its last pixel to its first: of several in one playfield pixel
 	 * the first one's colour stays */
 	for (n = 7; n >= 0; n--) {
-		int att = S[n | 1].ctl & 0x80, i = m >> 8 ? SPR_NP - 1 : n;
-		u32 base = ((u32)n + 1) << 8 | (u32)(att ? ob : (n & 1 ? ob : eb) + 2 * (n & 6));
+		int i = m >> 8 ? SPR_NP - 1 : n;
 		for (; i >= 0; i = i > 8 ? i - 1 : i == n ? -1 : n) {
 			const struct spr *s = &S[i];
-			int a, b, by, end, sc = att && (n & 1) ? 2 : 0;
+			const int att = (i < 8 ? S[n | 1].ctl : s->ctl) & 0x80, sc = att && (n & 1) ? 2 : 0;
+			const u32 base = ((u32)n + 1) << 8 | (u32)(att ? ob : (n & 1 ? ob : eb) + 2 * (n & 6));
+			int a, b, by, end;
 			if (!((m >> i) & 1) || s->n != n) continue;
 			a = spr_x(s, n, x0, pw);
 			end = s->t ? a + s->t : 0x7FFF;                  /* cut off where the sprite was placed anew */
