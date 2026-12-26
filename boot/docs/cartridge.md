@@ -400,7 +400,8 @@ table", at address 0 as on a 68000.
   never two in a row. HWProbe SPEED, hires interlace "full frame" (qemu -icount, 40.068 A1200, 2026-12-24) is the mean of
   the renders counted, and a move of the screen gives two: the full redraw, about 93 ms, and one behind it that draws a few
   rows. With the freed list followed it was 51.2 ms (12,104 rows in 48 renders for 24 moves, some frames blank), with every such frame
-  left undrawn, and so not counted, 92.8 (11,090 in 25), and it is 50.1 now (11,920 in 48): 102, 97 and 100 ms of drawing a move.
+  left undrawn, and so not counted, 92.8 (11,090 in 25), and it is 50.1 now (11,920 in 48): 102, 97 and 100 ms of drawing a move. Since
+  2026-12-26 the line counts the full redraws alone (diagnostics.md "Hardware probe", Whole frames): 93.4 ms.
   The field of an interlaced frame (short_field) is told by COP1LC or COP2LC as the frame began: graphics' LOF list ends
   with a MOVE of the SHF list to COP2LC, and compared with that value a still picture stood a line too low with a
   foreign line on top (until 2026-12-24).

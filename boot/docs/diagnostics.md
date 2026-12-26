@@ -109,7 +109,7 @@ VIA ticks nested in the renders, with a line "parts: <sum> of <render> us per re
 cartridge.md "Idle frames", has no frame setup or line loop of its own: its time after the signatures is in "after the lines"); a build of
 `make RNDLAPS=1` (diag.h D_RND_LPARTS) adds the line loop's parts, each with its laps per render and the laps' own cost
 in it, about 1.8 us a lap in qemu, to show where the line loop's time goes (its unchanged frames go through their lines: the
-extension's idle frames off for them, bit 3 of D_RND_BAND): `make RNDLAPS=1`, HWProbe SPEED, `make` again; a redrawn row, a full frame; on the lores screen an unchanged and a full
+extension's idle frames off for them, bit 3 of D_RND_BAND): `make RNDLAPS=1`, HWProbe SPEED, `make` again; a full frame and a redrawn row (whole frames, below); on the lores screen an unchanged and a full
 frame with both caches off, an unchanged frame with the extension's rolling band cell set, diag.h D_RND_BAND, and the
 M-bit scan of its five planes through the extension's collector, with no page written since the last scan and with
 every page written before it; per mode a scrolling frame (a bitmap 64 pixels wider and
@@ -125,14 +125,14 @@ Disable(), the VIA1 tick and the renderer, over 6 frames against the loop at IPL
 and every second frame (diag.h D_RENDER_DIV set for the measurement), last a lores screen with a copper gradient (a graphics.library user copper list: colour 0 every
 second line to one of 128 colours, colour 1 every fourth line to one of 64; the renderer's frame CLUT in the 8-bit
 mode) with its unchanged frame and parts, a redrawn row and a full frame, then the c2p frames (the lores 256-colour
-screen drawn each frame by a merge chunky-to-planar routine of the probe's: the renderer's time per render and the
+screen drawn each frame by a merge chunky-to-planar routine of the probe's: the renderer's time per whole frame and the
 routine's call, with the extension's c2p shortcut, diag.h D_FN_C2P and docs/cartridge.md "c2p shortcut", and
 without; the line "c2p shortcut, Mac screen" gives the Mac screen's rows that equal those the program's own c2p gave
 for the same pictures, the planes holding a third one meanwhile), last a full frame of a programmed beam the size of
 Multiscan's 640 x 480 (2 hires planes on a 525-line beam the probe sets itself, BPLCON2 changed each frame: the
 renderer's lines past 311); the part MACMODE: the modes of the Mac screen's size that the monitor driver MacChipset adds
 (cartridge.md "The Mac display's own monitor driver"; without it "Not measured"), 256 colours and HAM8, an unchanged frame, a
-redrawn row and a full frame (by the renders, as one can take several frames of the beam); on the lores screen
+redrawn row and a full frame (by the renders, as one can take several frames of the beam; not by whole frames); on the lores screen
 also a full frame with the extension's MOVE16 cell set (diag.h D_MOVE16: rows copied and filled by longs instead of
 MOVE16 lines, for the comparison of both), Mac.card
 fill, copy (both again with D_MOVE16 set), scroll, planar blit, text and pixel, macscsi.device CMD_READ and CMD_WRITE of 64 KB, CMD_READ of 512 bytes (40 rounds of
@@ -167,6 +167,18 @@ esp_wait). In qemu a disk answers in the host's time, so these waits follow the 
 request, whatever the host does (../qemupatches/qemu-scsi-disk-guest-time.patch). Only runs with the same setting are compared; of runs without it, as the
 waits only add, the smallest of several.
 The report text stays in memory until the last measurement, so no file write falls between them.
+
+Whole frames (speed.c "whole frames"): the lines "full frame", with its variants caches off and MOVE16 off, "redrawn row", "c2p frame"
+and "c2p frame, shortcut" count only renders that drew the picture whole. A step (MoveScreen by one line; one buffer converted) is followed
+by a whole render, on an interlaced screen by one or two, by renders of 21 to 94 rows (on qemu's 640 x 480 screen) and by renders that draw nothing; the numbers of
+the last two change from start to start. Each step polls the render counters until a render has drawn at least 7/8 of the most
+rows drawn by one render in the two steps before the first, 12 frames at most. The value of a full frame is the median of 24
+steps in us per drawn frame, with the number of steps that gave a frame beside it (24 is right); that of a redrawn row the median of the
+whole frames' time above an unchanged frame's, divided by their rows. The interrupts nested in a render are part of its time. Four starts at
+three different phases, one of them with 6 KB more in the Kickstart extension (2026-12-26, qemu 11.1.2 -icount shift=5,sleep=off): all within 0.5 %.
+Values of these lines from before 2026-12-26 are not comparable: they are means over all renders, us per render, mostly about half of the present ones,
+and change with the number of short renders counted. Hires interlace 16 colours: 48.9 to 61.4 ms per render from start to start and build to build before,
+93.4 ms per drawn frame now; its redrawn row 199.0 us before, 193.9 now.
 
 The extension state comes from its diagnostic table (cart/diag.h; address in RTGINFO[15]): numbered
 cells only, the labels are in the probe's string table. ADB requests go through the extension's

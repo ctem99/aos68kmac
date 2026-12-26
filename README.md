@@ -25,7 +25,7 @@ Planned after version 0.1: Quadra 700; Quadra 605 and LC 475; the other 68030 Ma
 Requirements (boot/docs/loader.md "Use"):
 
 - at least 8 MB of RAM;
-- the startup disk at any SCSI ID from 0 to 6 (pending; the present build is documented for ID 0);
+- the startup disk at any SCSI ID from 0 to 6 (boot/docs/loader.md "SCSI ID of the startup disk");
 - no disk in the Mac's floppy drive at startup.
 
 ## Operation

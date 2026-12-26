@@ -15,7 +15,7 @@ pieces:
 of aosmac.py builds the CD without a command line (../aos68kmac/README.md "aos68kmac, the window").
 
 - `--out`: the image, or a drawer for "CD3 AmigaOS Install.iso" (on a BlueSCSI card CD and the SCSI ID begin the name of a CD image, 64 characters at
-  most: bluescsi.com/docs/Usage, 2026-12-21).
+  most: bluescsi.com/docs/Usage, 2026-12-21). The CD starts at every SCSI ID from 0 to 6 (loader.md "SCSI ID of the startup disk").
 - `--replace`: an image that exists is replaced; without it the build is refused.
 - `--ks`: the Kickstart the CD boots (../aos68kmac/README.md "Inputs", `--kickstart`); default cart/ks.rom.
 - `--hdf <volume image> [<name>]`: a system of the CD, any number of times, in this order; the name is what the installer calls it, by default the
@@ -244,7 +244,8 @@ and nothing is written before Proceed With Install on the last one.
   and right or Tab for the list, the space bar for the mark.
 - After a system is copied, InstallExtras puts its chosen extras on it. One that fails leaves the partition installed; the
   result names it: `Not installed: <extra> (<reason>)`. After a failure of the installation itself the same choice can be tried again in the window.
-- With the CD in the drive and a disk that boots, the Mac ROM starts from the disk (qemu, disk at ID 0, CD at ID 3). The install
+- With the CD in the drive and a disk that boots, the Mac ROM starts from the default startup device, else from the one with the higher SCSI ID
+  (loader.md "SCSI ID of the startup disk"): from the disk with the disk at ID 0 and the CD at ID 3 (qemu). The install
   system is then started from the Early Startup Control: Boot Options..., under Select Boot Device the first partition of the
   CD (the device after the disks' partitions), Use, Boot.
 - Partitioning: the Mac part (SYS:Install/Mac Boot: driver descriptor map, partition map, driver, HFS
