@@ -113,7 +113,7 @@ struct bm_calls {
 	unsigned char *own_n;                          /* how many */
 	void (*own_add)(unsigned int lo, unsigned int size);
 	void (*own_del)(unsigned int lo);
-	const struct sv_ent **sv_tabs;                 /* sav.c: the tables of the chips' state, 5 */
+	const struct sv_ent **sv_tabs;                 /* sav.c: the tables of the chips' state, 6 (5 before version 13) */
 	volatile unsigned char *sav_req;
 	void (*sav_c2p)(void);
 	void (*sav_follow)(void);

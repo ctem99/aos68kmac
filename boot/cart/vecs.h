@@ -261,7 +261,7 @@ void c2p_rec(struct rc_c2p *c);                  /* vecs.c: a record's c2p routi
 struct sv_ent { u8 id, flags; u16 bytes; const void *at; };
 #define SVF_LIVE 1
 #define SVF_PTR  2                               /* at: the address of a pointer to it */
-extern const struct sv_ent sv_vecs[], sv_paula[];
+extern const struct sv_ent sv_vecs[], sv_paula[], sv_m68k[];
 void paula_follow(u32 clk);                         /* a state was loaded: Paula's time goes on from now */
 void paula_mem(u16 *q);                          /* paula.c: the output ring's memory (vecs.c rnd_alloc) */
 extern volatile u8 sav_req;                      /* adb.c: 1 the save key, 2 the load key, + 16 * file slot */

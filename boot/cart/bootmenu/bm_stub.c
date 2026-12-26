@@ -86,7 +86,7 @@ extern unsigned int mb_take(unsigned int id, unsigned int lo, unsigned int hi, u
 extern unsigned int pix24(unsigned int c);                /* vecs.c */
 extern void row_move(unsigned int d, unsigned int s, unsigned int n), clut_set(const unsigned int *rgb);
 extern int clut_own;
-extern const struct sv_ent *sv_tabs[5];                   /* sav.c, up to sav_req */
+extern const struct sv_ent *sv_tabs[6];                   /* sav.c, up to sav_req */
 extern void own_add(ULONG lo, ULONG size), own_del(ULONG lo);
 extern unsigned int own[];
 extern UBYTE own_n;
