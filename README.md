@@ -1,13 +1,13 @@
 # aos68kmac
 
-A bare-metal port of AmigaOS to 68k Macintosh computers. The Kickstart runs from RAM on the Mac's processor. The custom chips and
-CIAs are emulated. Mac OS is not started.
+AmigaOS port for 68k Macintosh computers. Bare metal, SCSI boot, Kickstart in RAM, custom chips and CIAs by MMU trapping.
 
-The port is bound to no AmigaOS release. The contents of a volume and of a Kickstart file are read from the
-file, and the port's additions are fitted to them.
-
-Version 0.1 covers two machines: the Quadra 800 and the Macintosh SE/30. "Pending" marks a function that the present source
-does not contain.
+| | |
+|---|---|
+| Version | 0.1, in development |
+| Machines | Quadra 800, Macintosh SE/30 |
+| Kickstart, volumes | any release; identified by content |
+| Pending | function not contained in the present source |
 
 ## Machines
 
@@ -28,23 +28,19 @@ Requirements (boot/docs/loader.md "Use"):
 
 ## Operation
 
-- **Startup.** The Mac's ROM loads the boot blocks. The loader reads the payload, checks the machine and takes it
-  over. The Kickstart is copied to RAM at $F80000, the cartridge to $F00000 (DESIGN.md D3, D4; boot/docs/loader.md).
-  A Mac in 24-bit addressing is set to 32-bit addressing and restarted once.
-- **Chip set.** The custom chips and the CIAs stand at their Amiga addresses as pages protected by the processor's MMU.
-  An access that needs the hardware's effect raises an access fault, and the cartridge carries it out (DESIGN.md D2, D5;
-  boot/docs/cartridge.md).
-- **Display.** Native Amiga screens are drawn from the emulated chip set into the Mac's frame buffer. RTG screens are
-  drawn by Picasso96 2.0 with the port's driver, Mac.card (boot/docs/p96.md).
-- **Kickstart.** The ROM file is not changed. In the RAM copy, modules for hardware that a Mac lacks are disabled,
-  modules for hardware that the Mac provides are replaced, and frequent chip register writes are redirected to the
-  cartridge (DESIGN.md D3, D4).
-- **Modules.** Loaded from the startup disk into fast RAM on demand: Early Startup Control, drives, Kickstart files, Akiko, Chunky, save
-  states, game pads, renderer extensions.
+| Stage | Function | Document |
+|---|---|---|
+| Boot blocks | loaded by the Mac ROM; read the payload | boot/docs/loader.md |
+| Loader | machine check, 32-bit addressing, memory layout, takeover | boot/docs/loader.md |
+| Kickstart | RAM copy at $F80000; modules without hardware disabled, modules for Mac hardware replaced, frequent chip register writes redirected | DESIGN.md D3, D4 |
+| Cartridge | $F00000; access fault handling of the custom chip and CIA pages, interrupts, devices | DESIGN.md D2, D5; boot/docs/cartridge.md |
+| Renderer | native screens to the frame buffer | boot/docs/cartridge.md |
+| Mac.card | RTG screens, Picasso96 2.0 | boot/docs/p96.md |
+| Modules | loaded from the startup disk into fast RAM on demand: Early Startup Control, drives, Kickstart files, Akiko, Chunky, save states, game pads, renderer extensions | boot/docs/bootmenu.md, boot/docs/cartridge.md |
 
 ## Functions
 
-A function applies to both machines of version 0.1 unless one is named. On the SE/30 every function is pending.
+Scope: both machines, unless one is named. SE/30: pending.
 
 ### Chip set
 
@@ -128,8 +124,7 @@ Documents: boot/docs/devices.md, boot/docs/drives.md, boot/docs/cd-hfs.md, boot/
 | BlueSCSI shared folder | volume `shared:`; files read and written, not deleted or renamed |
 | Disk images under AmigaOS | diskimage.device: ADF, HDF and ISO files |
 
-DF0: to DF3: are disk images in RAM, served by trackdisk.device and by the emulated floppy controller. A changed image is
-written back to its file.
+DF0: to DF3: hold disk images in RAM. Access: trackdisk.device, emulated floppy controller. Changed images: written back to their files.
 
 | Image | Extent |
 |---|---|
@@ -197,7 +192,7 @@ Documents: boot/docs/cartridge.md, boot/docs/cd-hfs.md "CD32 programs".
 
 ### Early Startup Control
 
-Opened with the mouse button held during startup. Document: boot/docs/bootmenu.md.
+Access: mouse button held during startup. Document: boot/docs/bootmenu.md.
 
 | Page | Contents |
 |---|---|
@@ -214,11 +209,11 @@ Opened with the mouse button held during startup. Document: boot/docs/bootmenu.m
 | Profiles | up to eight named configurations; one chosen by a number key at startup |
 | Hardware Diagnostic, Full Check | "Diagnostics" below |
 
-Main page: Boot, Boot With No Startup-Sequence. Automatic: value set from the capability table. Entries not available on the machine are ghosted.
+Main page: Boot, Boot With No Startup-Sequence. Automatic: value set from the capability table. Entries not available on the machine: ghosted.
 
 ### Extras
 
-Installed from the installer CD, by the image tool or with `InstallExtras`. Document: boot/docs/install.md "Extras".
+Installation: installer CD, image tool, `InstallExtras`. Document: boot/docs/install.md "Extras".
 
 | Extra | Group | Selection |
 |---|---|---|
@@ -262,7 +257,7 @@ Location of the reports: HFS partition of the startup disk.
 
 ## Disk images and installer CDs
 
-`aos68kmac/aosmac.py` is a Python program for macOS, Linux and Windows. Its window is opened by one of:
+`aos68kmac/aosmac.py`: Python program for macOS, Linux and Windows. Window:
 
 | Host | Start |
 |---|---|
@@ -271,8 +266,8 @@ Location of the reports: HFS partition of the startup disk.
 | Linux | `sh aos68kmac/aos68kmac.command` |
 | any | `python3 aos68kmac/aosmac.py window` |
 
-Requirements: Python 3.7 or later; for the window tkinter with Tk 8.6 or later. The packed tool holds the compiled parts and
-amitools (aos68kmac/README.md "The packed tool").
+Requirements: Python 3.7 or later; window: tkinter with Tk 8.6 or later. Packed tool, with the compiled parts and amitools: aos68kmac/README.md
+"The packed tool".
 
 | Command | Output | Document |
 |---|---|---|
@@ -286,23 +281,17 @@ amitools (aos68kmac/README.md "The packed tool").
 | `aosmac.py export` | a Kickstart as a file: 256, 512 or 1024 KB, byte-swapped or as a pair for EPROMs | aos68kmac/README.md "Kickstart export" |
 | `aosmac.py edit` | a changed Kickstart: with modules switched off, replaced, added, moved or removed, or with bytes changed | aos68kmac/README.md "Kickstart editor" |
 
-Image formats: .hda, .img, .img.gz, .img.zip, .img.xz. A startup image holds the Mac part (partition map, disk driver, HFS volume with
-the loader and the cartridge) and a copy of the volume with the port's additions.
-
-The Mac boots from the installer CD. The CD holds one read-only partition for each AmigaDOS volume given. The installer partitions hard drives of at
-least 32 MB, copies a volume of the CD to each Workbench partition with the extras chosen for it, or installs extras on an existing Workbench
-partition. A drive that is not marked is not written to.
-
-Use of an image:
-
-- Quadra 800 with a BlueSCSI: the image on the SD card under the name `HDx0_512.hda`, x being the SCSI ID (bluescsi.com/docs/Usage).
-- qemu: the build made by `boot/qemupatches/build_qemu.sh`, with the command line that `aosmac.py qemu` prints.
-
-Pending: one startup disk and one installer CD for the Quadra 800 and the SE/30.
+| Subject | Extent |
+|---|---|
+| Image formats | .hda, .img, .img.gz, .img.zip, .img.xz |
+| Startup image | Mac part: partition map, disk driver, HFS volume with loader and cartridge; copy of the volume with the port's extras |
+| Installer CD | bootable; one read-only partition per AmigaDOS volume |
+| Installer | partitioning of hard drives of at least 32 MB; volumes of the CD to Workbench partitions, extras per partition; extras on an existing Workbench partition; drives not marked: no write access |
+| BlueSCSI | image name `HDx0_512.hda`, x: SCSI ID (bluescsi.com/docs/Usage) |
+| qemu | build by `boot/qemupatches/build_qemu.sh`, command line by `aosmac.py qemu` |
+| Pending | one startup disk and one installer CD for the Quadra 800 and the SE/30 |
 
 ## Files not included
-
-The repository holds no Kickstart, Workbench or Mac ROM. An image is built from files supplied by the user:
 
 | File | Use |
 |---|---|
@@ -311,32 +300,28 @@ The repository holds no Kickstart, Workbench or Mac ROM. An image is built from 
 | Picasso96 2.0, the Aminet archive | optional; RTG screens |
 | Quadra 800 ROM image | needed for qemu only |
 
-- **Volumes.** No volume is refused for its release. Name, size and version numbers are shown as read. A condition that keeps
-  a volume from starting is reported, and the image is built (aos68kmac/README.md "What is read from a volume").
-- **Kickstarts.** A Kickstart file is accepted or refused by its contents, a refusal with its reason
-  (boot/docs/bootmenu.md "Kickstart files").
-- **AROS ROM.** `boot/rom/aros/` holds the Kickstart replacement ROM of the AROS Development Team
-  (https://aros.sourceforge.io), unmodified, under the AROS Public License 1.1. Licence, source and the changes made to its
-  RAM copy: `boot/rom/aros/NOTICE.md`.
+- **Volumes.** Accepted regardless of release; name, size and version numbers as read; conditions that prevent a start reported
+  (aos68kmac/README.md "What is read from a volume").
+- **Kickstarts.** Accepted or refused by content, with the reason (boot/docs/bootmenu.md "Kickstart files").
+- **AROS ROM.** `boot/rom/aros/`: Kickstart replacement ROM of the AROS Development Team (https://aros.sourceforge.io), unmodified, AROS Public
+  License 1.1. Licence, source, changes to the RAM copy: `boot/rom/aros/NOTICE.md`.
 
 ## Limits
 
-- Processor time is shared between the program, the trapped accesses and the renderer. Frames are omitted from the display when a render exceeds the frame time.
+- Processor time: shared by program, trapped accesses and renderer. Display: frames omitted when a render exceeds the frame time.
 - Instruction timing: that of the Mac's processor, independent of the CPU presented.
 - Disk DMA: about 60 times the speed of a drive (boot/docs/floppy.md).
 - Not supported: 68080 instructions, PowerPC programs.
 
 ## Status
 
-In development. Version 0.1 is not released.
-
-- **qemu.** The port is run in qemu 11.1.2 with the project's patches (boot/docs/bench.md). What was run of a function, and with what result, is stated in
-  its document. Speed and memory figures: boot/docs/test-results.md. qemu counts instructions, not bus cycles.
-- **Quadra 800.** No run on the machine is recorded.
-- **Peripherals.** No run is recorded with a BlueSCSI, an ADB game pad, a MIDI interface, a modem, a printer, an Ethernet network on the built-in port, a disk in the
-  built-in floppy drive or a further display card.
-- **SE/30.** In an emulator the cartridge starts a Kickstart up to its insert-disk screen. Disk driver, sound, floppy drive and the renderer for the
-  black-and-white display are to be written.
+| Subject | State |
+|---|---|
+| Release | none |
+| qemu 11.1.2 with the project's patches | test machine (boot/docs/bench.md); results in the document of each function; speed and memory figures in boot/docs/test-results.md, counted in instructions, not bus cycles |
+| Quadra 800 | no run recorded |
+| BlueSCSI, ADB game pads, MIDI interfaces, modems, printers, Ethernet, built-in floppy drive, further display cards | no run recorded on the hardware |
+| SE/30 | insert-disk screen in an emulator; pending: disk driver, sound, floppy drive, renderer for the black-and-white display |
 
 ## Build
 
