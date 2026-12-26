@@ -10,7 +10,7 @@ Early Startup Control pages: bootmenu.md. Floppy disk images, file picker: flopp
 
 ## Disk image files
 
-Disk image file (HDF) on a partition that the Kickstart extension can read before DOS runs: a hard drive, that is, a macscsi.device unit
+Disk image file (HDF) on a partition that the cartridge can read before DOS runs: a hard drive, a macscsi.device unit
 whose blocks are the blocks of the file, read and written in place.
 
 | | |
@@ -79,7 +79,7 @@ menu writes no record.
 drives/drives.c, `$(O)/drives.mod`: AmigaDOS load file of one hunk, module 1 of the module table (mkimage.py --drives), built and loaded
 like the menu module (bootmenu.md).
 
-- Loading: by the extension's stub (cart/bootmenu/bm_stub.c dv_stub_init), which the RomTag "trackdisk images" (cart/floppy/fd_tag.S;
+- Loading: by the cartridge's stub (cart/bootmenu/bm_stub.c dv_stub_init), which the RomTag "trackdisk images" (cart/floppy/fd_tag.S;
   priority 5: after macscsi.device, before the strap) calls after its other work. Loaded at the first cold start after a Mac startup; after
   that, only while the record names something or a disc is in the CD-ROM drive. Freed when it returns.
 - First step: start of the Kickstart file that the record names, when it is not the running one (Kickstart(); bootmenu.md "Kickstart
