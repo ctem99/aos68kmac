@@ -965,8 +965,7 @@ addmonitor.c, makeentry.c, monitorstuff.h, multiscan.h) with m68k-elf-gcc (DESIG
   -icount; tests/ref/40.063/speed.txt): programs that redraw the whole screen are slow there. While such renders follow each other the
   virtual CIAs owe counts (cart/vecs.c cia_owed) and pay them back after, so the E-clock stands back and then runs
   fast, at either time unit. CIA-A's TOD counts the counts paid (cia_count), so it keeps step with the timers.
-  A program that polls a timer or a TOD sees them pass 8192 counts at most (11.5 ms) from one access to the next, however much is owed and however many
-  ticks came between (cia_poll; "A start that stood" below).
+  The ticks between two accesses of a program to a timer or a TOD pay 8,192 counts (11.5 ms) together ("The CIAs' registers", polled timers).
 
 ### Line-A sites
 
@@ -1383,14 +1382,26 @@ CIA pages traps, whatever its vector table and level:
 - A read of a timer, a TOD, ICR or a control register (TALO on) first counts the timers and TODs up to that moment, as the 8520
   shows "the present contents of the timer counter" (HRM appendix F): 1000 reads of a running timer give 1000 values; with the cells
   read as memory, 2 (qemu, -icount).
-- A start that stood (2026-12-26). Graphics' initialization (cpwrup.c, the test whether CIA-A's TOD runs with the syncs stopped) starts CIA-A's timer A
-  one-shot from $FFFF and loops until TAHI is below $80. A one-shot timer reloads its latch at the underflow and stops, so the loop ends only if a read
-  falls into the lower half, 46 ms; an Amiga held up for that long there would stand too. Counts owed after a stall or a long redraw were paid 8192 at each tick
-  and at each read. The loop reads TODLO and TAHI, so two reads and three ticks between them were enough to pass the lower half unseen: TAHI
-  $FF, CRA $08, ICR's TA flag set, heartbeats, no display. Seen twice on a host with a load of 100 and more, qemu without -icount: the host gives the
-  processor's thread its time in pieces, and each begins with a tick due. Now the ticks between two accesses pay 8192 together.
-  At a fixed speed of the processor (-icount shift=5 to 7; 7 is 128 ns an instruction) the loop reads at least @R7@ times between two ticks, so a Mac,
-  whose processor nobody stops, does not get there by itself. Checked with a throwaway build whose ticks find timer 2 up to 58,000 clocks further on, at random: @SCAN@.
+- Polled timers. A one-shot timer reloads its latch at the underflow and stops (START 0), so a loop on its count ends only if a read falls into the
+  range it waits for. Graphics' initialization (graphics/c/cpwrup.c, test of CIA-A's TOD with the syncs stopped) starts CIA-A's timer A from $FFFF and
+  reads TODLO and TAHI until TAHI is below $80: a window of 32,768 counts, 46 ms. Counts owed after a stall or a redraw (vecs.c cia_owed) were paid at 8,192 a
+  tick and 8,192 a read. Two reads and three ticks between two reads of TAHI passed the window, and the start stood: TAHI $FF, CRA $08, ICR $01,
+  heartbeats, no display. The ticks between two accesses of a program to a timer, a TOD or a control register now pay 8,192 together (cia_poll, cia_pay).
+  The limit ends after 24 ticks with counts owed and no such access.
+  Cause of the ticks: a loaded host under qemu without -icount, which runs the processor's thread in pieces, a tick due at the start of each. Without
+  stalls, 2 to 3 of the loop's reads lie between two ticks at 128 ns an instruction (-icount shift=7) and 6 to 7 at 64 ns (shift=6), so a Mac's processor
+  does not reach the state by itself (counted in qemu; unverified on a Mac).
+  A tick costs 60 ns more than before (25.95 us), a trapped read of a timer, a TOD or a control register some 0.35 us more (qemu -icount shift=5).
+  Measured on 2026-12-26 in qemu from the kernel, before and now; stall: timer 2 found up to 58,000 clocks further on by a tick of the loop, at random (throwaway build):
+
+  | Start | Stood before | Now |
+  |---|---|---|
+  | stalls, -icount shift=5 | 4 of 320 | 0 of 320 |
+  | stalls, -icount shift=6 | 10 of 320 | 0 of 320 |
+  | stalls, -icount shift=7 | 118 of 320 | 0 of 320 |
+  | unchanged build without -icount, the qemu process halted 1 to 70 ms at a time | 3 of 35 | 0 of 80 |
+  | unchanged build without -icount, host load alone | 0 of 300 | 0 of 300, 150 of them from the Mac ROM |
+
 - A write to one of them counts first as well, so a timer started between two ticks loses nothing of the tick before: 5000
   clocks take 5252 to 5561, before 2311 to 5679.
 - A read of ICR returns the flags and clears them ("When you read the DATA register, its contents are cleared"). A flag that
