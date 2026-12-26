@@ -964,13 +964,16 @@ static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 /* A frame begins in a render, where no list is read, or with the same COP1LC and another COP2LC: its acting moves are those of the list kept
  * under both. Two lists that name each other (a field each) else had the last one's made once more: the next field ran the same list, and
  * from then on each ran in the other's field. For the same reason one that is not kept makes no move until it is read: by the tick the
- * render is left for (cop_read), into the room that the render does not use (cl_rd) */
+ * render is left for (cop_read), into the room that the render does not use (cl_rd). While a list is being read (ci_rd) ci and ci_n are the
+ * reader's: the frame's turn is made behind it (copper_run) */
 static u8 cl_rd = 0xFF;                      /* the kept list a render draws from; 0xFF: none, or not yet */
 static __attribute__((noinline, optimize("Os"))) int cl_room(void) { return mb_set && mbit_self == 1 && !(rnd_band & 4) && !cl_s[0].big; }     /* for another one beside it */
+static u8 ci_rd;                             /* bit 0: a list is being read; bit 1: a frame began meanwhile */
 static __attribute__((noinline, optimize("Os"))) void ci_turn(void)
 {
 	struct cslot *s = cl_s;
 	int i;
+	if (ci_rd) { ci_rd = 3; ci_next = 2 * (int)ci_half; return; }
 	if (!s || cop_jl || (ci_lc != cop_st && !in_render)) return;
 	for (i = 0; i < 2; i++, s++)
 		if (s->ok && s->key[0] == cop_st && s->key[1] == CRL(0x084) && !s->key[8]) { ci = s->ci; ci_n = (int)s->cin; ci_lc = cop_st; return; }
@@ -3955,7 +3958,7 @@ static u32 copper_run(void)
 	COP_L();
 	/* the same list as before keeps the frame's progress (its earlier moves were applied already) */
 	if (new) ci_done = 0;
-	ci_next = 2 * (int)ci_half; ci_n = 0; ci_lc = lc;     /* a tick meanwhile carries out none */
+	ci_rd |= 1; ci_next = 2 * (int)ci_half; ci_n = 0; ci_lc = lc;     /* a tick meanwhile carries out none */
 	ci_w = 0; cop_be = 0; cop_b[0] = CR(0x040); cop_b[1] = CR(0x042); cop_b[14] = CR(0x05C);
 again:
 	while (n < ev_max && pc && pc <= chip_mask) {
@@ -4033,9 +4036,16 @@ again:
 		ci[ci_n++] = c1m[n1];
 	}
 	cop_c2 = c2;
-	if (!ci_off) ci_go();
 	if (s) cl_kept(s, pc, n);
 	if (old) s->ok = 0;                         /* its next frame has the new ones */
+	{
+		const u16 sr = sr_raise();
+		const int turn = ci_rd & 2;
+		ci_rd = 0;
+		if (!ci_off) ci_go();
+		if (turn) ci_turn();
+		sr_restore(sr);
+	}
 out:
 	ev_new |= 1 << EV_BEAM;
 	/* read as it begins to run: the moves the beam has passed are made with these values, whatever the program writes there from now on */
