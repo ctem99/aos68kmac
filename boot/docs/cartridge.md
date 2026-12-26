@@ -36,9 +36,17 @@ An interrupt pending and enabled at an ENABLE is taken at once, as on an Amiga, 
 INTENA write: intena_on's A-line word (cart.S intena_al) enters aline_hook, which dispatches it when its level is above
 the caller's IPL (cart/vecs.c vecs_enable), as it does after an INTENA write with SET at a Line-A site. Left to the next
 VIA1 tick, a caller that sits in Disable() most of the time (ReadEClock called back to back) was found disabled by
-nearly every tick, and timer.device's E-clock went back (tests.md eclock). A write of INTENA or INTREQ with SET that
-traps or is a Line-A site does the same (cart/chip.c irq_new; cart.S trap_irq, aline_hook): the interrupt comes before the next
-instruction. trap_irq makes the level's format 0 frame of the end of the trap's own (format 7, or format 2 after a
+nearly every tick, and timer.device's E-clock went back (tests.md eclock). A program's own write of INTENA or INTREQ with SET, which
+traps or is a Line-A site, does the same one instruction later (cart/chip.c irq_new, cart/vecs.c vecs_enable; cart.S trap_irq, aline_hook):
+the chips' request reaches the CPU only after the write is over. WinUAE 6.1.0 (custom.cpp doint_delay_intena) has the IPL lines change half a
+colour clock after it, and a 68000 needs one clock more; a 68040 takes a request held for two clocks (M68040 UM 7.5) and goes on with the
+next instructions before a write is over (UM 7.7). So the instruction behind the write is let through with trace on at IPL 7, as one of a trap
+is (chip.c trace_one), and the interrupt comes at its end, also when that instruction took the bit out of INTENA or INTREQ again; a
+Line-A site there looks itself. Before an instruction with SR or CCR, TRAP, STOP, RTE, CHK, a division, one of the FPU, one at the start of
+a page, in the ROM, and in a program that traces, the interrupt comes at once. Agony enables VERTB, one pending, and writes DMACON
+in the next instruction; its handler, with fire held, puts another address into its frame and never goes back there. With the interrupt
+between the two the blitter's DMA stayed off, and since a blit without DMA waits ("Blits" below) the program's wait for BBUSY had no end:
+fire held for some seconds while the title loads stopped the game. Bench traptest counts both ways of asking. trap_irq makes the level's format 0 frame of the end of the trap's own (format 7, or format 2 after a
 traced instruction), so a handler finds the stack an Amiga gives it; an access fault frame whose SSW has CP, CU, CT or
 CM set stays, and the tick dispatches. Alien Breed II asks for its COPER handler by INTREQ and turns COPER off in INTENA two
 instructions on; with the tick alone the handler, which copies the drawn map into both display buffers by blits,

@@ -845,8 +845,8 @@ extern void paula_ser_brk(int on) __attribute__((weak));
  * table, leaves them too. */
 const u32 cus_plain[8] = { 0xF0DBFFFFu, 0xFFFF4FFFu, 0xC0C0006Fu, 0x0000C0C0u,
                            0x0000FF80u, 0x00000000u, 0x00000000u, 0xBFFBBFFFu };
-/* INTENA or INTREQ written with SET: an interrupt this lets through is taken at the write's end, as on an Amiga after the
- * instruction (cart.S trap_irq, aline_hook). Alien Breed II asks for its COPER handler with INTREQ $8010, whose blits
+/* INTENA or INTREQ written with SET: an interrupt this lets through is taken behind the instruction after the write, as on an
+ * Amiga (vecs.c vecs_enable; cart.S trap_irq, aline_hook). Alien Breed II asks for its COPER handler with INTREQ $8010, whose blits
  * copy what the CPU has drawn, and turns COPER off in INTENA two instructions later: left to the next tick, the
  * interrupt never came and most of the level's first screen was missing. */
 u16 irq_soft;                                        /* INTREQ bits that a write set and INTREQR showed clear before (a
@@ -872,7 +872,7 @@ void custom_write(u32 off, u16 v)
 	case 0x09A:
 		s = sr_raise(); intena = (u16)(setclr(intena, v) & 0x7fff); CW(0x01C) = intena; CW(0x09A) = v;
 	irq_set:
-		irq_new |= (signed char)(v >> 8);
+		irq_new |= (signed char)(v >> 8 & 0x80);              /* -128: by such writes alone (vecs.c vecs_enable) */
 		sr_restore(s);
 		break;
 	case 0x09C:
@@ -1297,7 +1297,7 @@ static inline void cia_note(u32 frame, int cia, u32 fa, u16 ssw, int wb)
  * vector table) finds the frame at IPL 7 already. The IPL trace_c restores is the one of the first
  * trap; taken from the second frame it is 7, and the program runs on with no interrupt and no VIA1
  * tick (Zool 2 waits for a vertical blank in its main loop). */
-static void trace_one(u32 frame)
+void trace_one(u32 frame)
 {
 	if (tracing) return;
 	trace_ipl = (u16)(F16(0) & 0x0700);
@@ -1639,6 +1639,7 @@ int acc_fault_c(u32 frame)
 #endif
 	r = acc_take(frame);
 	if (r && !tracing) loop_probe(frame);
+	if (!r && irq_late & LATE_T1) (void)trace_c(frame);  /* the program's own fault, at its own IPL; the tick dispatches */
 	return r;
 }
 
@@ -1658,6 +1659,7 @@ int trace_c(u32 frame)
 	tracing = 0;
 	lp_n = 0;                                   /* the instruction completed (fault-loop guard) */
 	F16(0) = (u16)((F16(0) & 0x38ff) | trace_ipl);
+	if (irq_late) { irq_late &= (u16)~LATE_T1; irq_new = -1; }   /* the one behind an INTENA or INTREQ write (vecs.c vecs_enable) */
 	/* every kind the instruction trapped for (one instruction can take several: a custom-page read
 	 * on VBR 0 and a write into page 0 or a CIA page) */
 	if (low_tr) {

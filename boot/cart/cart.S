@@ -790,8 +790,8 @@ trace_hook:
 	beq.s	1f
 	rte
 1:	jmp	([trace_orig])
-/* the write of a trap just completed set INTENA or INTREQ bits (chip.c irq_new): the interrupt that is due now is
- * dispatched, its level's frame (format 0, which l6_disp's handlers return with) made of the trap's at that one's end:
+/* the write of a trap just completed set INTENA or INTREQ bits (chip.c irq_new), or it is the one behind such a write: the interrupt
+ * that is due now (vecs.c vecs_enable) is dispatched, its level's frame (format 0, which l6_disp's handlers return with) made of the trap's at that one's end:
  * format 2 (the trace, 12 bytes) or 7 (the access fault, 60) */
 trap_irq:
 	move.l	16(%sp), %a0			/* the frame */
@@ -803,9 +803,7 @@ trap_irq:
 	and.b	#0xF0, %d0
 	bne.w	.Ldone
 1:	move.l	%a1, -(%sp)
-	moveq	#7, %d0				/* 7 too while an instruction is let through and traced (chip.c tracing) */
-	and.b	(%a0), %d0
-	move.l	%d0, -(%sp)
+	move.l	%a0, -(%sp)			/* the SR's IPL is 7 while an instruction is let through and traced (chip.c tracing) */
 	jsr	vecs_enable
 	addq.l	#4, %sp
 	move.l	(%sp)+, %a1
@@ -962,7 +960,7 @@ aline_hook:
 	btst	#8, %d1
 	bne.s	1f
 	move.w	%d2, -0x1000(%a1)		/* the cell through its alias $DFE000 */
-	bra.s	.Lal_done
+	bra.s	.Lal_plain
 1:	addq.w	#1, %d3				/* a long: the next register too */
 	move.w	%d3, %d4
 	lsr.w	#5, %d4
@@ -972,7 +970,11 @@ aline_hook:
 	btst	%d3, %d5
 	beq.s	.Lal_slow
 	move.l	%d2, -0x1000(%a1)
-	bra.s	.Lal_done
+.Lal_plain:					/* the instruction behind an INTENA write (vecs.c vecs_enable)? */
+	tst.b	irq_new
+	bpl.s	.Lal_done
+	addq.l	#1, aline_n
+	bra.w	.Lal_disp
 .Lal_cw:					/* a register with side effects: cpu_write(offset, word), a long as two */
 	move.l	%a0, trap_fr		/* the frame, for the writer's SR and PC (chips.c cw_write, chip.c blit_start) */
 	btst	#8, %d1
@@ -990,7 +992,7 @@ aline_hook:
 	move.l	%d6, -(%sp)
 	bsr.w	cpu_write
 	addq.l	#8, %sp
-	tst.b	irq_new				/* INTENA or INTREQ with SET: an interrupt due is taken now */
+	tst.b	irq_new				/* INTENA or INTREQ with SET, or the write behind it (vecs.c vecs_enable) */
 	bpl.s	.Lal_done
 	addq.l	#1, aline_n
 	bra.w	.Lal_disp
@@ -1034,11 +1036,8 @@ aline_hook:
 	move.l	64(%sp), %a0
 .Lal_en:					/* intena_on's A-line word: on after it */
 	addq.l	#2, 2(%a0)
-.Lal_disp:					/* vecs.c vecs_enable(IPL of the stacked SR): l6_disp's bit, or -1 */
-	move.l	64(%sp), %a0			/* the frame (cpu_write took a0) */
-	moveq	#7, %d0
-	and.b	(%a0), %d0
-	move.l	%d0, -(%sp)
+.Lal_disp:					/* vecs.c vecs_enable(the frame): l6_disp's bit, or -1 */
+	move.l	64(%sp), -(%sp)			/* the frame (cpu_write took a0) */
 	jsr	vecs_enable
 	addq.l	#4, %sp
 	tst.l	%d0

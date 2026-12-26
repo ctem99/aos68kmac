@@ -1062,11 +1062,13 @@ static int disp_set(int b)
 /* INTREQ bit b into the Amiga side from another interrupt (serial.device's SCC interrupt, IPL 7, cart.S
  * l6_disp): pending and enabled, its level above the interrupted ipl, not inside a tick (a tick
  * dispatches at its end, and a redraw takes none) */
+u16 irq_late;                       /* vecs_enable */
+static u32 late_pc;                 /* the instruction it waits for */
 /* the order the tick dispatches pending bits in (vecs_service1, vecs_enable) */
 static const u8 disp_order[14] = { 13, 12, 11, 10, 9, 8, 7, 5, 6, 4, 3, 2, 1, 0 };
 /* bit b dispatched (disp_set): taken for the CIA flags pending, if any (PORTS is also raised for the Mac-native devices'
  * replies, romdev.c) */
-static inline __attribute__((always_inline)) int disp_take(int b)
+static __attribute__((noinline)) int disp_take(int b)
 {
 	if (b == 3 && pend_a) deliv_a = 1;
 	if (b == 13 && pend_b) deliv_b = 1;
@@ -1595,6 +1597,10 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	if (in_render) return -1;                           /* nested in a redraw (IPL 3): after it */
 	if (ev_new || intena & 0x3FFF & ~ev_ie || (s32)(ev_first - clk_c) < 240) ev_due(pc, late);
 	if (!(intena & 0x4000)) return -1;
+	if (irq_late) {                                      /* it comes behind the instruction at late_pc (vecs_enable) */
+		if (pc == late_pc) return -1;
+		irq_late = 0;                                    /* that one went elsewhere */
+	}
 	{
 		static int last_bit = -1;
 		static u32 same_c;
@@ -1621,19 +1627,23 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 }
 
 /* An ENABLE (cart.S intena_on) or an INTENA or INTREQ write with SET, trapped (cart.S trap_irq) or at a Line-A site
- * (aline_hook), by code at ipl: the INTREQ bit the tick would dispatch, pending, enabled and above ipl, dispatched now
- * (cart.S l6_disp), or -1. On an Amiga the CPU takes such an interrupt after the write; left to the next VIA1 tick, a
+ * (aline_hook), by the code whose SR is at f, its PC behind it: the INTREQ bit the tick would dispatch, pending, enabled and above
+ * the code's IPL, dispatched now (cart.S l6_disp), or -1. Left to the next VIA1 tick, a
  * caller that re-disables at once (ReadEClock back to back) was found disabled by nearly every tick (cart.S intena_on).
  * Not inside a tick (it dispatches at its end, a redraw takes none). */
-static __attribute__((noinline, optimize("Os"))) int due_at(int ipl, u16 p)
+static __attribute__((noinline, optimize("Os"))) int due_bit(int ipl, u16 p)
 {
 	int k;
-	if (!p || in_tick || in_render || !(intena & 0x4000)) return -1;
-	for (k = 0; k < 14; k++) {
+	if (p && !in_tick && !in_render) for (k = 0; k < 14; k++) {
 		int b = disp_order[k];
-		if ((p >> b) & 1 && lev[b] > ipl) return disp_take(b);
+		if ((p >> b) & 1 && lev[b] > ipl) return b;
 	}
 	return -1;
+}
+static __attribute__((noinline, optimize("Os"))) int due_at(int ipl, u16 p)
+{
+	int b = intena & 0x4000 ? due_bit(ipl, p) : -1;
+	return b < 0 ? b : disp_take(b);
 }
 /* The end of a trap whose write started a long blit (go 1, chip.c blit_start), or the Line-A word of a program that waits for its rows (go 2,
  * blit_back), code at ipl: the bit of a handler to enter between two rows, or -1 when all are moved. Rows are moved between
@@ -1655,9 +1665,43 @@ static __attribute__((noinline, optimize("Os"))) int blit_gaps(int ipl)
 		return r;
 	}
 }
-int vecs_enable(int ipl)
+/* A program's own write: the chips' request reaches the CPU only after the write has ended (WinUAE 6.1.0 custom.cpp doint_delay_intena: the
+ * IPL lines change half a colour clock after it, and a 68000 needs one clock more; a 68040 wants them for two clocks, UM 7.5, and goes on
+ * with the next instructions before a write is over, UM 7.7), so the instruction behind the write is still carried out. Agony counts on it:
+ * DMACON is written there, and its handler, entered with a vertical blank that was pending, does not go back there while fire is held.
+ * That instruction is let through as one of a trap is (chip.c trace_one); at its end (trace_c, or a Line-A site's end) the interrupt comes, also when the
+ * instruction took the bits away: irq_late, the INTREQ bits due at the write. At once, as before, where the trace would show or could go astray:
+ * before an instruction with SR or CCR, TRAP, STOP, RTE, CHK, a division, the FPU's, one in another page, in the ROM, and in a program that traces. */
+extern void trace_one(u32 frame);
+static __attribute__((noinline, optimize("Os"))) int late_set(u16 *f, int ipl)
 {
+	u32 pc = *(u32 *)(f + 1);
+	u16 op, p = irq_due();
+	if (f[0] & 0xC000 || pc - 0x00F00000u < 0x100000u || !(pc & 0xFFE) || pc & 1) return 0;
+	if (!(intena & 0x4000) || due_bit(ipl, p) < 0) return 0;
+	op = *(volatile u16 *)pc;
+	switch (op >> 12) {
+	case 0: if ((op & 0x3F) == 0x3C) return 0; break;
+	case 4:
+		if ((op & 0xF9C0) == 0x40C0 || (op & 0xF140) == 0x4100 || (op & 0xFFC0) == 0x4C40) return 0;
+		if (op - 0x4E40u < 0x40 && op != 0x4E71 && op != 0x4E75) return 0;
+		break;
+	case 5: if ((op & 0xF8) == 0xF8) return 0; break;
+	case 8: case 15: return 0;
+	}
+	late_pc = pc;
+	irq_late = p;
+	if (op >> 12 != 10) { irq_late |= LATE_T1; trace_one((u32)f); }   /* a Line-A site looks at irq_new itself */
+	irq_new = -1;
+	return 1;
+}
+int vecs_enable(u16 *f)
+{
+	int ipl = f[0] >> 8 & 7, wr = irq_new == -128;
+	u16 l = irq_late;
+	if (l & LATE_T1) return -1;                                     /* that instruction is not over */
 	irq_new = 0;
+	irq_late = 0;
 	if (blt.go > 0) return blit_gaps(ipl);
 	if (intena & 0x3FFF & ~ev_ie && !in_tick && !in_render) {       /* a source enabled now: when it interrupts */
 		u16 s;
@@ -1665,6 +1709,8 @@ int vecs_enable(int ipl)
 		ev_next();
 		__asm__ volatile("move.w %0,%%sr" :: "d"(s) : "memory");
 	}
+	if (l) return (ipl = due_bit(ipl, l | irq_due())) < 0 ? ipl : disp_take(ipl);
+	if (wr && late_set(f, ipl)) return -1;
 	return due_at(ipl, irq_due());
 }
 /* the end of a handler entered as exec enters it (cart.S .Lexit), of code at ipl: the bit to dispatch of those a write set */
