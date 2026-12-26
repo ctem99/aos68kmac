@@ -885,13 +885,14 @@ volatile u8 in_render;
  * - Memory written behind its look at a page has the M bit set again: the next render draws those lines.
  * - In its beginning it is left between two lines of the frame scan (not in a frame with the CPU's writes among the moves, whose cells
  *   are the frame's until cw_back, nor in an interlaced one, whose field is told at the first line), then from the first line shown on. */
+extern u32 rnd_band;
 u8 rnd_on;                                   /* a render is begun and not through */
 static volatile u8 rnd_want;                 /* the way out is asked for */
 static u8 rnd_ipl, rnd_lo;                   /* the IPL of the code it stands over; the first INTREQ bit above that */
 static u8 rnd_pin;                           /* its copper list's place in cl_s + 1, 3: no room beside it; 0: free */
 static int rnd_y;                            /* the line it is left at */
 static u32 rnd_sp;
-static u32 rnd_gen;                          /* c2p_gen as it began */
+static u32 rnd_gen, rnd_rows0;               /* c2p_gen, rnd_rows as it began */
 /* the copper's DMA is off: nothing of the list in ci is carried out, whose memory need not hold one any more. Brian the Lion turns
  * the DMA off and unpacks its next part over the list COP1LC still names; the code read as a list held BLTSIZE moves, and their
  * blits cleared pieces of that part. On again in the same frame, the copper goes on where it stood */
@@ -1728,8 +1729,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	icr_out(in_render && rnd_on ? rnd_ipl : ipl);
 	if (in_render && !rnd_on) return -1;                /* nested in a stretch of the save states' module (IPL 3): after it */
 	if (in_render) {                                    /* in a render: it is left for an interrupt due, and for a new frame's list */
-		if ((intena & 0x4000 && irq_due() >> rnd_lo) || (!cl_s[0].big && ci_lc != COP_LC())) rnd_want = 1;
-		if (rnd_want) return -1;
+		if ((intena & 0x4000 && irq_due() >> rnd_lo) || (rnd_pin != 3 && ci_lc != COP_LC())) { rnd_want = !(rnd_band & 0x40); return -1; }
 	}
 	if (ev_new || intena & 0x3FFF & ~ev_ie || (s32)(ev_first - clk_c) < 240) { if (!in_render) ev_due(pc, late); else { ev_next(); return -1; } }
 	if (in_render) return -1;
@@ -3449,7 +3449,6 @@ static u32 ev_half, ci_half;           /* half the room taken */
  * frame reads the list as before; so does a list that reads page 0, whose writes go through an alias while it is
  * write-protected (chip.c low_open, vbr.c vbr_guard_low), which leaves its own M bit clear. */
 static int cl_cur;                              /* the one in ev_buf and ci */
-extern u32 rnd_band;
 /* the renderer's line of 24-bit pixels (vecs_render, MAXW + 16 longs) and its line's sprite pixel colours (spc, MAXSP
  * bytes): behind the moves (rnd_alloc); none before that */
 #define RGBL_N 2064
@@ -4247,7 +4246,8 @@ static const u8 *dpf_map(u16 c2, u16 c3, u16 c4)
  * one long frame. */
 static u32 last_sig, roll;
 u32 rnd_band;                                   /* diag.h D_RND_BAND: bit 0 the rolling band, also with M bits; bit 1 no reuse for scrolling; bit 2 no copper list reuse;
-                                                * bit 3 no idle frames; bit 4 a new buffer drawn whole (line_f); bit 5 the blits' ranges with M bits too */
+                                                * bit 3 no idle frames; bit 4 a new buffer drawn whole (line_f); bit 5 the blits' ranges with M bits too;
+                                                * bit 6 a render is not left for an interrupt (A render beside the program) */
 u32 rnd_mpages, rnd_mlines;                     /* diag.h D_RND_MPAGES, D_RND_MLINES: written pages found, lines they drew */
 u32 rnd_scroll, rnd_scrrows;                    /* diag.h D_RND_SCROLL, D_RND_SCRROWS: frames reused for scrolling, rows moved */
 #define PG_BITS 2048                            /* chip RAM pages (8 MB) */
@@ -5327,7 +5327,10 @@ static __attribute__((noinline, optimize("Os"))) int rnd_park(int y, const u16 *
 	__asm__ volatile ("move.w #0x2600,%%sr" ::: "memory", "cc");
 	rnd_pin = !cl_keep() || cl_s[0].big ? 3 : rnd_pin ? rnd_pin : (u8)(cl_cur + 1);
 	rnd_y = y;
+	const u32 n = rnd_rows, d = y != 0;             /* a program that reads the counters finds this render in none of them yet */
+	rnd_rows = rnd_rows0; renders -= d;
 	co_sw(&rnd_sp);
+	rnd_rows = n; renders += d;
 	spr_clxp = &spr_clx;                            /* a read of CLXDAT turned it (chips/chips.c cx_add) */
 	__asm__ volatile ("move.w #0x2300,%%sr" ::: "memory", "cc");
 	if (!RTGINFO[6]) return 0;
@@ -5434,7 +5437,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	const struct evl *const cpw = co ? co->cw_merge(ev, nev, r) : 0;
 	if (cpw) { ev = cpw->e; nev = cpw->n; }
 	rnd_lap(RP_COPPER);
-	rnd_gen = c2p_gen;
+	rnd_gen = c2p_gen; rnd_rows0 = rnd_rows;
 	const u8 arm = spr_arm, hit = cl_hit;                   /* the scan may be left for the program */
 	const u32 slot = (u32)cl_cur, dmaw = dmacon;
 	for (p = 0; p < 8; p++) pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p];
