@@ -97,7 +97,7 @@ Module table block: 2 blocks before the settings block; first block, block count
 | 8 | parts of the custom chips outside the cartridge | cartridge.md "The chips' module" |
 | 9 | ADB game pad | cartridge.md "Game pad module" |
 
-Call table (struct bm_calls, bm_calls.h; BMC_VERSION 12): everything that the menu uses from the cartridge goes through it, so the module and the cartridge are built
+Call table (struct bm_calls, bm_calls.h; BMC_VERSION 14): everything that the menu uses from the cartridge goes through it, so the module and the cartridge are built
 separately.
 
 | Part | Contents |
@@ -106,7 +106,7 @@ separately.
 | Menu | handoff page (HWINFO); the RomTag name that the menu leaves for the next start; block I/O on the startup disk (settings block); console; chip set; joystick layer; memory figures; Hardware Diagnostic; floppy drives; the file picker's reader (cart/floppy/fdf.h) |
 | Drives module (version 7) | file units of macscsi.device, DiagArea of the boot nodes, module loader |
 | Kickstart file module (version 8) | exec's restart code (goaway) |
-| Akiko, Chunky, save states, the chips' module (versions 9, 10, 11, 12) | what each of these modules takes from the cartridge |
+| Akiko, Chunky, save states, the chips' module (versions 9, 10, 11 with 13 and 14, 12) | what each of these modules takes from the cartridge |
 
 An entry is only added at the end, and BMC_VERSION counts up with it. A module refuses a table older than its own version.
 
