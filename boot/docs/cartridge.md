@@ -45,7 +45,7 @@ is (chip.c trace_one), and the interrupt comes at its end, also when that instru
 Line-A site there looks itself. Before an instruction with SR or CCR, TRAP, STOP, RTE, CHK, a division, one of the FPU, one at the start of
 a page, in the ROM, and in a program that traces, the interrupt comes at once. Agony enables VERTB, one pending, and writes DMACON
 in the next instruction; its handler, with fire held, puts another address into its frame and never goes back there. With the interrupt
-between the two the blitter's DMA stayed off, and since a blit without DMA waits ("Blits" below) the program's wait for BBUSY had no end:
+between the two the blitter's DMA stayed off, and since a blit without DMA waits ("The end of a blit" below) the program's wait for BBUSY had no end:
 fire held for some seconds while the title loads stopped the game. Bench traptest counts both ways of asking. trap_irq makes the level's format 0 frame of the end of the trap's own (format 7, or format 2 after a
 traced instruction), so a handler finds the stack an Amiga gives it; an access fault frame whose SSW has CP, CU, CT or
 CM set stays, and the tick dispatches. Alien Breed II asks for its COPER handler by INTREQ and turns COPER off in INTENA two
