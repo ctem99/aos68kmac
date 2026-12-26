@@ -15,7 +15,7 @@ Form: `HWProbe <command> [arguments] [switches]`.
 | Command | Output |
 |---|---|
 | Probe set | report S:Probe/<set>.txt, also shown in the Shell (`QUIET`: headings and failures only) |
-| Probe set with `TO=<file>` | report in that file; a missing drawer in its name is created, one level |
+| Probe set with `TO=<file>` | report in that file in place of S:Probe/<set>.txt, shown likewise; a missing drawer in its name is created, one level |
 | Monitor command | Shell; with `TO=<file>` also in that file |
 
 Ctrl-C ends a set.
@@ -45,18 +45,18 @@ Probe sets:
 
 | Set | Contents | Changes |
 |---|---|---|
-| `FLOPPY` | SWIM mode at entry, IWM-to-ISM switch, SWIM or SWIM2, ISM registers, the parameters (SWIM2: four, of which the chip keeps the high digits of late and early only; time 0 and time 1 shown and marked), the clock of a SWIM2 (16 or 32 MHz, from the time of 21 bytes written with no drive enabled), the 16 status lines of both drives | controller mode, restored |
-| `FLOPPY MOTOR [CYL=n] [HEAD=n] [MODE=n]` | also: motor on, tacho rate, SETMFM, recalibration, seek; 450 ms captures (two revolutions) of the track in ten read modes: ISM MFM at setup `$28`, `$38`, `$20` with DD parameters, at `$28` with the HD parameters and with the parameters at entry, at `$28` restarted after each sector; IWM read at mode `$1F`, `$17`, `$0F`, `$07` (on a SWIM2 captures 1, 2 and 6 only, with its own four parameters and setup bit 3 by its clock: `$28` with 32 MHz, `$20` with 16 MHz); per capture bytes, mark bytes, `$A1` mark bytes, error register, first Amiga sector header with its header checksum or IBM ID; files S:Probe/Track_<cyl>_<head>_<capture>.bin (`MODE=n`: capture n only) | moves the drive; setup, parameter RAM and controller mode, restored; no write, no eject |
+| `FLOPPY` | SWIM mode at entry; IWM-to-ISM switch; SWIM or SWIM2; ISM registers; parameters (SWIM2: four, of which the chip keeps the high digits of late and early only; time 0 and time 1 shown and marked); clock of a SWIM2 (16 or 32 MHz, from the time of 21 bytes written with no drive enabled); the 16 status lines of both drives | controller mode, restored |
+| `FLOPPY MOTOR [CYL=n] [HEAD=n] [MODE=n]` | also: motor on, tacho rate, SETMFM, recalibration, seek; 450 ms captures (two revolutions) of the track in ten read modes ("Captures" below; `MODE=n`: capture n only) | moves the drive; setup, parameter RAM and controller mode, restored; no write, no eject |
 | `FLOPPY MOTOR TRACKS [MODE=n]` | the capture of `MODE=n` (1 by default) on cylinders 0-79, heads 0 and 1 | as above; Ctrl-C ends it |
 | `SOUND` | sound chip registers, cartridge mixer state, `$804` bits per 1 ms while the FIFOs are fed with silence (all at once, 22254, 11127, 44509 bytes/s; cartridge mixer held), the four set-ups of the cartridge (tones of 440, 554, 659, 880 Hz) | tones; set-up 1 restored |
 | `SERIAL [EXTLOOP]` | SCC read registers and baud rates, serial.device units, the MIDI clock at both ports ("MIDI clock" below), channel A internal loopback at 300-57600 baud (characters, errors, measured rate); `EXTLOOP`: the same through a loopback plug | channel A, only while serial.device unit 0 is closed; channel B (clock only), only with the debug console off and unit 1 closed; loader set-up restored |
 | `TIMERS` | VIA1 T1 latch, VIA2 T2, the cartridge tick, timer.device E-clock, CIA TOD, DateStamp over 1 s of VIA1 T2; timer.device requests; clock chip against the system time | none |
 | `ADB [SECS=n]` | Talk R3 of addresses 1-15 (handler IDs), then every Talk reply with data for n seconds (5 by default) | none |
-| `SCSI [FILES] [WRITETEST=<drawer> WRITE] [SIZE=KB]` | per ID 0-6: INQUIRY (vendor-specific bytes), unit serial number, TEST UNIT READY, REQUEST SENSE in words, READ CAPACITY, MODE SENSE pages (geometry, caching, Apple page `$30`, BlueSCSI page `$31`), READ(10) rate at 512 bytes, 8 KB and 64 KB per command with errors and retries, CMD_READ rate; BlueSCSI Toolbox (after page `$31`): capabilities, device types, working drawer, debug flag, CD images | none; `FILES`: shared file count and list (the firmware creates its shared drawer when absent); `WRITETEST`: writes, reads back and deletes HWProbe.tmp in the drawer |
+| `SCSI [FILES] [WRITETEST=<drawer> WRITE] [SIZE=KB]` | Per ID 0-6: INQUIRY (vendor-specific bytes), unit serial number, TEST UNIT READY, REQUEST SENSE in words, READ CAPACITY, MODE SENSE pages (geometry, caching, Apple page `$30`, BlueSCSI page `$31`). Rates: READ(10) at 512 bytes, 8 KB and 64 KB per command with errors and retries; CMD_READ. BlueSCSI Toolbox (after page `$31`): capabilities, device types, working drawer, debug flag, CD images | none; `FILES`: shared file count and list (the firmware creates its shared drawer when absent); `WRITETEST`: writes, reads back and deletes HWProbe.tmp in the drawer |
 | `SCSI UNIT=id DEBUGLOG=0\|1 NEXTCD=n WRITE` | Toolbox debug flag (`$D6`) and next CD image (`$D8`) of that ID | BlueSCSI settings |
-| `DAYNA [SCAN]` | DaynaPORT by INQUIRY (Dayna or AmigaNET, type 3): MAC address and counters (`$09`), current Wi-Fi network, BSSID, RSSI, channel (`$1C`/04), scan state and results (`$1C`/02, 03); `SCAN`: a new scan (`$1C`/01); SANA-II view through daynaport.device (device query, station address, global and type statistics, online state) | `SCAN`: Wi-Fi scan; opening daynaport.device |
+| `DAYNA [SCAN]` | DaynaPORT by INQUIRY (Dayna or AmigaNET, type 3). `$09`: MAC address and counters. `$1C`/04: current Wi-Fi network, BSSID, RSSI, channel. `$1C`/02, 03: scan state and results. `SCAN`: a new scan (`$1C`/01). SANA-II view through daynaport.device: device query, station address, global and type statistics, online state | `SCAN`: Wi-Fi scan; opening daynaport.device |
 | `CACHE` | ALU loop, reads, writes and a copy timed on VIA1 T2: caches as found, data cache off, both off, the test buffer write-through and copyback | CACR and the buffer's page descriptors, restored |
-| `CART` | handoff page, boot settings, INTENA/INTREQ/DMACON/ADKCON, custom register cells, both copper lists decoded, CIA cells, the cartridge's counters and state per part (blitter, renderer, MMU, CIAs, Paula, audio.device, serial.device, ADB, joystick layer, SCSI), the trapped custom-register writes by register and site (development builds), the interrupts per Mac level claimed by no source of the cartridge ("Unexpected interrupts by level": [0] the spurious interrupt, [1] and [6] VIA1 without its shift register or timer 1 flag, [2] and [3] every one, [4] the SCC without serial.device, [5] the sound chip without a status bit, [7] the level 7 autovector, passed on to the Amiga table), RAM chunks and reserved ranges, MMU translation ranges; the RAM log to S:Probe/RAMLog.txt | none |
+| `CART` | handoff page; boot settings; INTENA/INTREQ/DMACON/ADKCON; custom register cells; both copper lists decoded; CIA cells; the cartridge's counters and state per part (blitter, renderer, MMU, CIAs, Paula, audio.device, serial.device, ADB, joystick layer, SCSI); the trapped custom-register writes by register and site (development builds); "Unexpected interrupts by level" (below); RAM chunks and reserved ranges; MMU translation ranges; the RAM log to S:Probe/RAMLog.txt | none |
 | `RAMLOG` | the RAM log ring to S:Probe/RAMLog.txt | none |
 | `SYSTEM` | exec (tasks with stack use, libraries, devices, resources, interrupt vectors and servers, memory), DOS list, screens, ChipRevBits0, display database, Picasso96 boards and modes | none |
 | `TEST [SIZE=KB]` | blitter patterns against a reference (copy, descending copy, minterm, fills, five lines), copper COPER timing (native display only), CIA timers against VIA1 T2, audio.device tone, Paula DMA tone with its interrupt rate, channel A loopback, free fast RAM test, SCSI read verify (two reads, READ(10) against CMD_READ) | tones; COP2LC restored; serial as SERIAL |
@@ -68,12 +68,36 @@ Probe sets:
 | `SPEED [TICK] [WRITES] [RENDER] [MACCARD] [SCSI] [PAULA] [WORKBENCH] [VBR0] [FORMS] [BLITTER] [CPU] [MACMODE] [UNIT=id] [ICON=x,y] [WRITE] [FORCE]` | the costs of the cartridge's chip set emulation and of the Mac drivers, the write forms, the blitter, exceptions, flushes and VIA accesses ("Speed set"), into S:Probe/Speed.txt | screens and windows opened and closed; Paula level set per measurement and restored; caches off for some measurements and restored; the write forms' cells and page 0's vectors 252-255 written and restored; `WRITE`: SCSI writes to unit `UNIT=`; `FORCE`: the write forms without a run on a real 68040; VBR 0 last |
 | `DAFB` | the DAFB and Swatch registers as found, decoded; the current line; the three Swatch interrupts (assertion, clear address, period); colour registers, page mode and the block write map on a saved VRAM area; VRAM timing with page mode off and on; the CLUT read, compared and written back without NOP ("DAFB set") | at IPL 7, each part put back: VRAM test area, colour registers, page mode, block write, interrupt mask, cursor and animation lines; CLUT rewritten with the values read, only when they are the palette in use |
 | `DISPLAY50 [SECS=n]` | 50 Hz trial, on request only: 512 active lines at 50 Hz with the running line timing, into S:Probe/Display50.txt ("DAFB set"); not part of ALL | Swatch VHLINE, VSYNC, VFP, VFPEQ; put back at once when the frame period does not become 20 ms, else after n seconds (10) without Return; a timing confirmed with Return stays until the next restart |
-| `PDMA [UNIT=id] [SIZE=KB] [WRITE]` | the blind transfers of macscsi.device against polled reads ("PDMA, EASC and NMI sets"): SIZE KB (2048) read in commands of 1-128 blocks over the whole drive (the startup disk, or `UNIT=`: a disk, CD-ROM or optical drive of 512, 1024 or 2048-byte blocks), each polled, blind into a long-aligned buffer and into one at 2 mod 4, compared; READ(10) past the last block, TEST UNIT READY and a compared read after it; with `WRITE` also a WRITE(10) past the end and patterns written to the scratch area (long and word moves in turn, SIZE KB at least two passes), read back polled and blind, compared; KB/s and the longest command per kind | `WRITE`: the scratch area |
-| `EASC` | the sound chip ("PDMA, EASC and NMI sets"): registers as found; the rate per time increment (as found, `$2000`, `$4000`, `$8000`, `$812F`, `$C000`, `$E000`, `$FFFF`) from FIFO B's refills and from the read pointer; six pan steps of a 440 Hz tone (1 s each, judged by ear); record at 11 and 22 kHz (A's write pointer, the status bits, 512 samples), record with a tone on FIFO B | tones; at IPL 5 with the cartridge's mixer held; `$80A`, increments, scales and FIFO control put back |
+| `PDMA [UNIT=id] [SIZE=KB] [WRITE]` | Subject: the blind transfers of macscsi.device against polled reads ("PDMA, EASC and NMI sets"). Drive: the startup disk, or `UNIT=`: a disk, CD-ROM or optical drive of 512, 1024 or 2048-byte blocks. Reads: SIZE KB (2048) in commands of 1-128 blocks over the whole drive, each polled, blind into a long-aligned buffer and into one at 2 mod 4, compared. Past the last block: READ(10), then TEST UNIT READY and a compared read. With `WRITE`: a WRITE(10) past the end; patterns written to the scratch area (long and word moves in turn, SIZE KB at least two passes), read back polled and blind, compared. Shown: KB/s and the longest command per kind | `WRITE`: the scratch area |
+| `EASC` | Subject: the sound chip ("PDMA, EASC and NMI sets"). Registers: as found. Rate per time increment (as found, `$2000`, `$4000`, `$8000`, `$812F`, `$C000`, `$E000`, `$FFFF`): from FIFO B's refills and from the read pointer. Pan: six steps of a 440 Hz tone (1 s each, judged by ear). Record: at 11 and 22 kHz (A's write pointer, the status bits, 512 samples); with a tone on FIFO B | tones; at IPL 5 with the cartridge's mixer held; `$80A`, increments, scales and FIFO control put back |
 | `NMI [SECS=n]` | the level 7 interrupt ("PDMA, EASC and NMI sets"): a counting handler in slot 31 of the Amiga table for a window of n seconds (15) for the interrupt button, then one for Command-Power: entries per window against the cartridge's count, bursts with the time the level was taken again; not part of ALL | slot 31 of the Amiga table during the windows, put back |
 | `COHERENCY` | cache coherency ("Coherency and FPU sets"): in chip and in fast memory, code written as data through the data cache and run without a push, after CPUSHA BC, after CPUSHL DC only and after CINVL IC; CACR written by MOVEC while a line is dirty, read with the caches off, after CACR back and after a push; a 6-byte loop with a rewrite of its first instruction, at +0 and +4 of a half-line, with CACR 0 and with the data cache only | at IPL 7 for each case; CACR put back |
 | `FPU` | the FPU instructions an MC68040 leaves to software ("Coherency and FPU sets"): twelve instructions against host-computed results with slot 11 of the Amiga table as found (68040.library) and its entries counted, then with the set's handler there, as without 68040.library (trapped or not, frame, stacked PC, FSAVE frame); FSAVE after FRESTORE of a null frame and after an FMOVE | slot 11 of the Amiga table under Disable, put back; the FPU registers kept |
 | `ALL [FLOPPY]` | SYSTEM, CART, CPU, REGS ALL, TIMERS, SOUND, EASC, SERIAL, ADB, SCSI, PDMA, DAYNA, FLOPPY, CACHE, COHERENCY, FPU, DAFB, TEST in S:Probe/All.txt, then RAMLOG; `FLOPPY`: with floppy motor, seek and reads | as the sets |
+
+`FLOPPY MOTOR`, captures. File: S:Probe/Track_<cyl>_<head>_<capture>.bin.
+
+| Capture | Read | Setup or mode | Parameters |
+|---|---|---|---|
+| 1, 2, 3 | ISM MFM | setup `$28`, `$38`, `$20` | DD |
+| 4 | ISM MFM | setup `$28` | HD |
+| 5 | ISM MFM | setup `$28` | those at entry |
+| 6 | ISM MFM, restarted after each sector | setup `$28` | DD |
+| 7, 8, 9, 10 | IWM | mode `$1F`, `$17`, `$0F`, `$07` | |
+
+SWIM2: captures 1, 2 and 6 only, with its own four parameters and setup bit 3 by its clock: `$28` with 32 MHz, `$20` with 16 MHz. Shown per capture:
+bytes, mark bytes, `$A1` mark bytes, error register, first Amiga sector header with its header checksum or IBM ID.
+
+`CART`, "Unexpected interrupts by level": interrupts per Mac level claimed by no source of the cartridge.
+
+| Index | Counted |
+|---|---|
+| [0] | the spurious interrupt |
+| [1], [6] | VIA1 without its shift register or timer 1 flag |
+| [2], [3] | every one |
+| [4] | the SCC without serial.device |
+| [5] | the sound chip without a status bit |
+| [7] | the level 7 autovector, passed on to the Amiga table |
 
 Switches:
 
@@ -82,13 +106,13 @@ Switches:
 | `WRITE` | monitor writes, Toolbox settings, file write test, PROFILE; in VALIDATE, SPEED and PDMA as in the table above |
 | `FORCE` | Toolbox commands without page `$31`; in SPEED the write forms |
 | `TO=<file>`, `QUIET`, `UNIT=<id>`, `SIZE=<KB>`, `SECS=<n>`, `CYL=<n>`, `HEAD=<n>`, `MODE=<n>`, `TRACKS` | as in the tables above |
-| `KEYS=<n>` | VALIDATE: key window, 10 s |
+| `KEYS=<n>` | VALIDATE: length of the key window in seconds (10) |
 | `POWEROFF` | VALIDATE: Mac switched off after the report |
 | `PENDING` | VALIDATE: runs only when stage 2 ran the Mac part at this Mac startup (HWINFO[22] bit 2, cleared by the run); `C:HWProbe VALIDATE PENDING` is put into S:User-Startup by bench/hwprobe/install.py |
 
 Source of the cartridge's state: its diagnostic table (cart/diag.h; address in RTGINFO[15]), which holds numbered cells only; the labels are in the
-probe's string table. ADB requests go through the cartridge's one-shot request byte, the replies come from its transaction log (cart/adb.c); the
-probe does not drive the VIA1 shift register.
+probe's string table. ADB requests go through the cartridge's one-shot request byte, the replies come from its transaction log (cart/adb.c), so
+the probe does not drive the VIA1 shift register.
 
 Reports hold numbers as read. Under qemu the floppy status lines, the SCC loopback rate, the cache timings and the sound chip status bits do not show
 Quadra 800 behaviour.
@@ -159,9 +183,9 @@ RENDER, per display mode:
 | Scrolling frame | bitmap 64 pixels wider and 32 lines taller than the display, so that the stop of its display window lies past $1FF; ScrollVPort by a line and by a pixel each step; the first also with every frame drawn whole (bits 1 and 4 of D_RND_BAND) |
 
 Scrolling frame. Each step waits, frame by frame and 12 at most, until its own frame is drawn (the rows drawn or the reused renders have risen). The
-value is the renderer's clock for each drawn frame, the median of three groups of eight steps. Beside it stand the frames drawn in the eight steps: 8 is
-right; more: a frame drawn once too often; fewer: a step whose frame did not come. Further lines: the three groups with their counts, the drawn frames
-reused, the rows moved, and the rows of a reused frame unlike a full redraw.
+value is the renderer's clock for each drawn frame, the median of three groups of eight steps. Beside it stand the frames drawn in that group's eight
+steps: 8 is right; more: a frame drawn once too often; fewer: a step whose frame did not come. Further lines: the three groups with their counts, the
+drawn frames reused, the rows moved, and the rows of a reused frame unlike a full redraw.
 
 RENDER, on the lores screen only:
 
@@ -169,7 +193,7 @@ RENDER, on the lores screen only:
 |---|---|
 | Unchanged and full frame, both caches off | |
 | Unchanged frame with the rolling band | the cartridge's rolling band cell set, diag.h D_RND_BAND |
-| Full frame without MOVE16 | the cartridge's MOVE16 cell set, diag.h D_MOVE16: rows copied and filled by longs instead of MOVE16 lines |
+| Full frame without MOVE16 | the cartridge's MOVE16 cell set, diag.h D_MOVE16: rows copied and filled by longs instead of MOVE16 lines, for comparison |
 | M-bit scan of its five planes | through the cartridge's collector: with no page written since the last scan, and with every page written before it |
 | Frames until a change drawn into a bitplane by the CPU shows on the Mac screen | again with the rolling band cell set |
 | CPU share lost while 32 of its lines change each frame | the tick part's counting loop under Disable(), the VIA1 tick and the renderer, over 6 frames against the loop at IPL 7; with Display Updates every frame and every second frame (diag.h D_RENDER_DIV set for the measurement) |
@@ -347,7 +371,7 @@ control 0 then `$80` around the increment `$812F`). Each step runs at IPL 5 unde
 | Rate | FIFO B refilled by 256 bytes whenever `$804` bit 2 shows it less than half full. Bytes a second between the first and the last refill; the read pointer's movement; 44100 x increment / 65536, an inference not confirmed (whether `$FFFF` takes a 44.1 kHz feed) |
 | Pan | six steps of 1 s: a tone on FIFO A with A's scales left only, right only, both full, both `$40`; then on FIFO B left only and right only. The side heard at each step is noted by the operator |
 | Record (`$80A` bit 0, bit 1 = 22 kHz) | A's write pointer over the first 40 ms after a clear (1024 samples last 46 ms at 22 kHz); the status bits per 1 ms; 512 bytes read from FIFO A (minimum, maximum, mean, distinct values) |
-| Record with a tone | record at 22 kHz with a tone on FIFO B (both rates) |
+| Record with a tone | record at 22 kHz with a tone on FIFO B; both rates shown: A's write pointer and FIFO B's refills (easc.c easc_record) |
 | Version `$BB` | also the byte at `$1000` (NetBSD's record address there) |
 
 qemu: 22257 bytes a second whatever the increment (single steps vary with the host audio timer); the `+$F00` registers kept as written, the pointers do
@@ -515,8 +539,8 @@ Floppy research.
 | Captures of `FLOPPY MOTOR` | Result shown |
 |---|---|
 | 1-3 | whether a read started before the gap keeps byte frame through the following sectors |
-| 6 | whether the short sector preamble resynchronises it |
-| 7-10 | the VIA1 T2 time of each byte |
+| 6 | whether the short sector preamble resynchronises the read |
+| 7-10 (IWM) | the VIA1 T2 time of each byte |
 
 `python3 -I bench/hwprobe/mfmscan.py [--adf FILE] [--out FILE] FILE...`: Amiga and IBM sectors decoded from the capture files and from raw MFM bit
 streams. qemu's SWIM has register sets only: every capture is empty.
@@ -586,22 +610,22 @@ COHERENCY. Each case runs in supervisor mode at IPL 7 on a block of chip and one
 C1, code written as data. The instruction cache does not snoop the data cache (M68040 UM 4.5); a copyback write miss loads the line and leaves it dirty
 (UM 4.4.2). Start: `moveq #3; rts` pushed to memory, `moveq #1` written over it.
 
-| Run | Result and meaning |
-|---|---|
-| Without a push | 3: the instruction fetch read memory while the new code was still in the data cache |
-| After CPUSHA BC | 1 |
-| `moveq #2` written while the instruction cache holds the line, without a push | 1: the instruction cache's old line |
-| After CPUSHL DC only | still 1 when the instruction line stays valid |
-| After CINVL IC | 2 |
+| Run | As written | Other reading |
+|---|---|---|
+| Without a push | 1 | 3: the instruction fetch read memory while the new code was still in the data cache |
+| After CPUSHA BC | 1 | |
+| `moveq #2` written while the instruction cache holds the line, without a push | 2 | 1: the instruction cache's old line |
+| After CPUSHL DC only | 2 | still 1 when the instruction line stays valid |
+| After CINVL IC | 2 | |
 
 C2, CACR written by MOVEC, as a program does it. cart.S cc_hook sees only exec's CacheControl; a disabled cache is bypassed but keeps its contents (UM
 4.2). Start: `$11111111` in memory, `$22222222` dirty in the data cache. Nothing touches the stack between the two MOVECs.
 
-| Step | Result and meaning |
-|---|---|
-| MOVEC 0 to CACR, read | `$11111111`: memory without the dirty line |
-| `$33333333` written with the caches off, CACR back, read | `$22222222`: the old dirty line seen again |
-| CPUSHL DC, read with the caches off | `$22222222`: the old line pushed over the newer data |
+| Step | As written | Other reading |
+|---|---|---|
+| MOVEC 0 to CACR, read | `$22222222` | `$11111111`: memory without the dirty line |
+| `$33333333` written with the caches off, CACR back, read | `$33333333` | `$22222222`: the old dirty line seen again |
+| CPUSHL DC, read with the caches off | `$33333333` | `$22222222`: the old line pushed over the newer data |
 
 C3, the cache line register (UM 4.2: "Even if the instruction cache is disabled, the M68040 can cache instructions because of an internal cache line
 register. This happens for instruction loops that are completely resident within the first six bytes of a half-line"). The loop `move.w d2,(a0); dbf d1`
@@ -647,8 +671,8 @@ under Disable, twice:
 On a 68040 the eight trap with format 2, vector offset `$02C`, PC + 4 and an unimplemented instruction frame, and give the right results only with the
 library.
 
-Last, the check of the handler, which also traps in qemu: the F-line word `$F800` (coprocessor 4, present in neither) gives a format 0 frame with the
-word's own PC, and an FPU register set before it reads the same after it.
+Last, the check of the handler, which also traps in qemu: the F-line word `$F800` (coprocessor 4, present neither in a 68040 nor in qemu) gives a
+format 0 frame with the word's own PC, and an FPU register set before it reads the same after it.
 
 qemu: none of the twelve traps; all equal or within 4 ulp (FTAN, FATAN, FASIN 1 ulp) both times; FSAVE null and idle; handler check trapped (format 0,
 `$02C`, + 0, FSAVE idle, registers kept). 68040.library 37.30 loaded; the Amiga table moved from 0 (at `$00258944` in the test, slot 11 `$0025D808`).
@@ -704,12 +728,21 @@ Part 2, the ROM left (IPL 7, the test's vector table, MMU off, I/O non-cachable 
 Results: on the screen, on both serial ports (9600 8N1) and in Hardware test.txt (written through the 53C96). A key or the mouse button then restarts the
 Mac.
 
-qemu (q800, 11.1): every part runs.
+qemu (q800, 11.1): every part runs. Not modelled, so that the items fail or stay unmeasured:
 
 | Subject | In qemu |
 |---|---|
-| Not modelled; items fail or stay unmeasured | cache timing (no cache); the SCC baud rates (characters move at once) and RR15; the 53C96 selection timeout; the floppy drive (register sets only: no motor, index or data); slot cards (slot 0 only, without a CRC in its format block; one more with bench.md "A second display"); sound input; MMU used and modified bits; the VIA1 tick rate (about 2700 Hz); the custom-chip write trap's speed; Quadra 800 SCSI rates |
-| As on the Mac | the sound chip, the SONIC loopback, ADB, the clock chip, parameter RAM, video modes and patterns, CPU, FPU, MMU walk and RAM tests |
+| Cache timing | no cache |
+| SCC | baud rates: characters move at once; RR15 |
+| 53C96 | selection timeout; Quadra 800 SCSI rates |
+| Floppy drive | register sets only: no motor, index or data |
+| Slot cards | slot 0 only, without a CRC in its format block; one more with bench.md "A second display" |
+| Sound input | |
+| MMU | used and modified bits |
+| VIA1 tick rate | about 2700 Hz |
+| Custom-chip write trap | its speed |
+
+As on the Mac: the sound chip, the SONIC loopback, ADB, the clock chip, parameter RAM, video modes and patterns, CPU, FPU, MMU walk and RAM tests.
 
 ## Status overlay
 
@@ -804,12 +837,13 @@ Receiver: `python3 boot/netlog.py` on a computer on the same network (UDP port 6
 
 | Option | Function |
 |---|---|
-| none | prints the text. Gaps are named on stderr: frame numbers missing (lost on the network), bytes lost in the ring |
-| `--out <file>` | appends the text to the file; before a new boot a line `==== netlog: boot <n> ====` |
+| none | prints the text |
+| `--out <file>` | appends the text to the file; before each boot after the first a line `==== netlog: boot <n> ====` |
 | `--report <file>` | writes a JSON summary at the end (Ctrl-C) |
 | `--frames <host>:<port>` | takes raw Ethernet frames as qemu's `-netdev dgram` sends them and checks their headers and checksums |
 | `--crash-dir <folder>` | stores each crash record received whole as `crash-<n>-<number>.txt` (n: the n-th boot received) and its dump as `.bin` |
 | `--counters` | prints the counters on stderr each second in the form of the overlay's line, rates between two records: `Lost ticks 0  Render 50/s 102 us  Traps 194/s  DF- -  SCSI 1 (291 commands)` |
 
-New boot: a frame number 0 or another boot count. A crash record received whole is printed as by `reports.py --crash` (the text, then the dump records
-decoded); one not received whole is named on stderr and in the report.
+Gaps, named on stderr: frame numbers missing (lost on the network), bytes lost in the ring. New boot: a frame number 0 or another boot count. A crash
+record received whole is printed as by `reports.py --crash` (the text, then the dump records decoded); one not received whole is named on stderr and in
+the report.
