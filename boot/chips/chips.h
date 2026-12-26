@@ -9,7 +9,7 @@
 #define CHIPS_H
 
 /* a move of the copper (cart/vecs.c copper_run), in the order the beam meets them */
-struct cev { u16 line, reg, val; };     /* reg: bits 8-1 the register, bits 15-9 where on its line (EV_AT), 0: at its start */
+struct cev { u16 line, reg, val; };     /* reg: bits 8-1 the register, bits 15-9 where on its line (EV_AT), 0: at its start; bit 0: the first behind a WAIT with BFD 0 */
 #define EV_REG(e) ((e).reg & 0x1FEu)
 #define EV_AT(e) ((e).reg >> 9)
 #define EV_KEY(e) (((u32)(e).line << 20) ^ ((u32)(e).reg << 16))      /* line, place and register, for the signatures */
@@ -26,7 +26,7 @@ struct cslot {
 	u32 nr, lo[CL_RN], hi[CL_RN];               /* the bytes read: nr runs [lo, hi); CL_RN + 1: too many */
 	u32 sig, esig, ssg;                         /* vecs_render's signatures of the moves (sok bit 0), scr_sig's part (bit 1) */
 	u32 top;                                    /* its first moves, made already as the frame began to run it (copper_run) */
-	u8 ok, sok, big, pad;                       /* ok: the moves are those of the list in memory; big: more than half the room */
+	u8 ok, sok, big, bw;                        /* ok: the moves are those of the list in memory; big: more than half the room; bw: one is behind a WAIT with BFD 0 */
 };
 
 /* the frame CLUT (cart/vecs.c, the comment above xm) */
@@ -108,6 +108,13 @@ struct ch_cart {
 	unsigned char *spr_arm, *ci_off;                /* ci_off: the copper's DMA was off as the list was read */
 	struct cslot **cl_s;                            /* the two lists kept, 0: none */
 
+	/* moves behind a WAIT for the blitter */
+	const struct blt *blt;                          /* the last blit */
+	const volatile unsigned int *clk_c;             /* the VIA clock at the last tick, */
+	const unsigned short *vpos_c;                   /* the beam's line then, */
+	const unsigned int *t2_acc, *beam_lq;           /* the part of it gone, a line: VIA clocks x 65536; */
+	const unsigned short *beam_hcc;                 /* a line's colour clocks */
+
 	/* sprites */
 	struct sp_lines *sp_r;
 	const struct cop_ln *(*line_cop)(const unsigned short *r, unsigned short dm, unsigned int y);    /* the copper's cycles of line y */
@@ -151,6 +158,9 @@ struct ch_ops {
 	                                                 * the palette as at the frame's top; 0: the copper's alone, nothing changed */
 	unsigned int (*cw_line)(void);                  /* a strobe of the copper is at work: its line, 0: the frame's top */
 	void (*cw_back)(void);                          /* after it, before the lines are drawn: the cells and the palette as they are now */
+
+	/* moves behind a WAIT for the blitter */
+	const struct evl *(*bf_hold)(const struct cev *ev, unsigned int nev);        /* the copper's moves as the last blit holds them, before cw_merge; 0: it holds none */
 
 	/* sprites: the lines without bitplanes that are drawn all the same (sp_r) */
 	int (*sp_line)(int y, int sm, unsigned int e, const unsigned short *r, unsigned short dm, int vw);

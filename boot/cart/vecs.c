@@ -3738,8 +3738,8 @@ static u8 cop_halt;                      /* the last list read ended at a move t
 static u32 cop_jn;                       /* copper_run: the moves read before the last jump */
 /* The copper's waits with BFD 0 ([HRM] hard_2 "The Blitter Finished Disable Bit": it waits "until the beam counter comparison is
  * true and the blitter has finished"). For a blit of the list's own its end is worked out as the list is read (ci_put; cop_meet):
- * cop_be: line << 16 | colour clock, cop_b: $040-$05E as the list leaves them. For the CPU's: ci_w, a move behind such a WAIT has
- * bit 0 set in its reg (ci_apply) */
+ * cop_be: line << 16 | colour clock, cop_b: $040-$05E as the list leaves them. For the CPU's: ci_w, the move behind such a WAIT has
+ * bit 0 set in its reg, in ci (1; ci_apply) and in ev (2; chips/chips.c bf_hold; 4: the list has one) */
 static HIBSS u16 cop_b[16];
 static u32 cop_be;
 static u8 ci_w;
@@ -3752,7 +3752,7 @@ static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u
 	cl_range(s, pc, 0);
 	ok = (s->nr || !pc) && s->nr <= CL_RN && !cop_be;             /* its blits may go by registers of the program's */
 	for (j = 0; j < CL_K; j++) s->key[j] = cl_k[j];
-	s->n = n; s->cin = (u32)ci_n; s->c2 = cop_c2;
+	s->n = n; s->cin = (u32)ci_n; s->c2 = cop_c2; s->bw = ci_w >> 2;
 	for (j = 0; ok && j < s->nr; j++) if (cl_look(s->lo[j], s->hi[j])) ok = 0;
 	s->ok = (u8)(ok ? 1 + cop_halt : 0);
 	if (s == cl_s && (s->big = n >= ev_half || (u32)ci_n >= ci_half)) cl_s[1].ok = 0;     /* its moves lie over the second list's */
@@ -3765,7 +3765,7 @@ static __attribute__((noinline, optimize("Os"))) void cl_kept(struct cslot *s, u
 static __attribute__((noinline, optimize("Os"))) u32 cop_meet(u32 a, u32 b, u32 line, u32 h, u32 fl)
 {
 	if (!(b & 0x8000)) {
-		if (!(b & 1)) ci_w = 1;
+		if (!(b & 1)) ci_w = 7;
 		if (cop_be > (line << 16 | h)) { line = cop_be >> 16; h = (u16)cop_be; }
 	}
 	b |= 0x8000; a &= b;
@@ -3820,11 +3820,13 @@ static __attribute__((noinline, optimize("Os"))) void ci_put(u32 line, u32 reg, 
 {
 	struct cim *m = &ci[ci_n];
 	u32 v = *(volatile u16 *)at;
-	if (ci_n < ci_max) { m->line = (u16)line; m->reg = (u16)(reg | ci_w); m->at = at; ci_n++; ci_w = 0; }
+	if (ci_n < ci_max) { m->line = (u16)line; m->reg = (u16)(reg | (ci_w & 1)); m->at = at; ci_n++; ci_w &= 6; }
 	if (reg < 0x060) cop_b[(reg - 0x040) >> 1] = (u16)v;
 	if ((v = blit_size(reg, v, cop_b[14]))) {
 		v = blit_cc(cop_b[0], cop_b[1], v) + (u32)cop_at(l, (int)s);
-		cop_be = (line + v / beam_hcc) << 16 | ((v % beam_hcc + 1) & ~1u);
+		line += v / beam_hcc;
+		if (line > frame_lines) line = frame_lines;                    /* behind the frame's last: a WAIT for it is not met */
+		cop_be = line << 16 | ((v % beam_hcc + 1) & ~1u);
 	}
 }
 static u32 copper_run(void)
@@ -3873,7 +3875,8 @@ again:
 			x = (u32)(reg - 0x140) < 0x40 ? 0 : sl >= L->lim || (sl >= L->plm && (((u32)(reg - 0x0E0) < 0x2C && reg != 0x106) || reg == 0x096));
 			if (n < top && !((ev[n].reg ^ reg) & 0x1FE) && b != ev[n].val) { b = ev[n].val; old = 1; }     /* made as the frame began, before the program changed it */
 			for (k = n; k && ev[k - 1].line > line + x; k--) ev[k] = ev[k - 1];      /* in the order of the lines */
-			ev[k].line = (u16)(line + x); ev[k].reg = x ? reg : (u16)(reg | sl << 9); ev[k].val = b;
+			ev[k].line = (u16)(line + x); ev[k].reg = (u16)((x ? reg : reg | sl << 9) | (ci_w >> 1 & 1)); ev[k].val = b;
+			ci_w &= 5;
 			/* colours, pointers and the rest of $0A0 up: recorded only (most of a list) */
 			if (reg >= 0x0DC && reg != 0x100 && reg != 0x1FC) { n++; continue; }
 			if (reg >= 0x0A0 && reg < 0x0DC) {                                  /* audio: kept for ci_apply as well */
@@ -5453,6 +5456,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	 * no rows moved and is no idle one, and cw_back writes the cells */
 	const u32 ncop = nev;
 	const struct cev *ev = ev_buf;
+	const struct evl *const bfw = co ? co->bf_hold(ev, nev) : 0;       /* behind a WAIT for the CPU's blit: at its end */
+	if (bfw) { ev = bfw->e; nev = bfw->n; }
 	const struct evl *const cpw = co ? co->cw_merge(ev, nev, r) : 0;
 	if (cpw) { ev = cpw->e; nev = cpw->n; }
 	rnd_lap(RP_COPPER);
@@ -6287,6 +6292,9 @@ const struct ch_cart ch_cart = {
 	/* CPU writes at their line */
 	.beam_live = beam_live, .trap_fr = &trap_fr, .s_firstp = &s_firstp, .s_lastp = &s_lastp, .vbr_virt0 = &vbr_virt0, .cop_ln = &cop_ln, .cop_j = &cop_j, .cop_jl = &cop_jl, .ci_off = &ci_off,
 	.aga_pal = aga_pal, .pal_gen = &pal_gen, .spr_arm = &spr_arm, .cl_s = &cl_s,
+
+	/* moves behind a WAIT for the blitter */
+	.blt = &blt, .clk_c = &clk_c, .vpos_c = &vpos_c, .t2_acc = &t2_acc, .beam_lq = &beam_lq, .beam_hcc = &beam_hcc,
 
 	/* sprites */
 	.sp_r = &sp_r, .line_cop = line_cop, .cop_at = cop_at,
