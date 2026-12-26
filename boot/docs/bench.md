@@ -63,6 +63,20 @@ Repeatability, with -icount sleep=off and qemu-icount-warp.patch: two runs from 
 Cause of the differences: the clock could be moved on before the instructions of a processor that had just stopped were counted. With that moment stretched to 200 and
 1000 us the pictures stay the same with the patch and differ without it.
 
+Starts that stand: without -icount the guest's clocks follow the host's, and a loaded host takes time from the guest's processor. With -icount
+sleep=off the clocks follow the instructions, and the host's load has no effect.
+
+| Sign | Value |
+|---|---|
+| up | console line `[vecs] aga line`, or `[vecs] frame` with bplcon0 8201 |
+| stands | heartbeat with frame 0002ee or above and no such line |
+| no result | qemu ended, or no heartbeat: the start is repeated |
+
+- A start without -icount that stands is repeated under `-icount shift=5,sleep=off`. If it stands there too, the fault is the port's or the program's; if not, the time taken by the host is part of the cause.
+- A program that stands after the start is judged by a run under -icount only.
+- Evidence of a start that stands: log, `info registers` several times, `info via`, `memsave 0xdfc000 0x2000 "<file>"` (CIA-B's registers at $000 + $100 n, CIA-A's
+  at $1001 + $100 n), `memsave 0xf00000 0x100000 "<file>"` (the cartridge's variables, addresses from vecs.elf). A file name in quotes: the monitor reads / as a division.
+
 ## Test volume
 
 Built in a scratch folder <d> (xdftool and python of the amitools venv, one per host architecture: Makefile VENVPY):
