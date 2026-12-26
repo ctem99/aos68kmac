@@ -1399,7 +1399,7 @@ CIA pages traps, whatever its vector table and level:
   arrives whole; before, a code overwritten between the program's reads of ICR and SDR lost some of them.
 - SDR in output mode (SPMODE, CRA bit 6, set), both CIAs (vecs.c struct ciat ser): the byte is "shifted out on the SP pin at 1/2 the underflow rate
   of Timer A", an interrupt comes "After eight CNT pulses", and a byte written before it is loaded then "and transmission will continue" (HRM
-  appendix F, "Serial Shift Register (SDR)", Output Mode; Commodore's CIA specification p. 9):
+  appendix F, "Serial Shift Register (SDR)", Output Mode, p. 324; Commodore's CIA specification p. 9):
 
   | Subject | Data |
   |---|---|
