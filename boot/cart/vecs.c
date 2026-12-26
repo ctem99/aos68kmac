@@ -1184,11 +1184,25 @@ __attribute__((optimize("Os"))) int vecs_disp(int ipl, int b)
  * than that at once (a long redraw with ticks nested in it, console output from the tick, a
  * stalled host) took the counter past 0, the one-shot timer stopped at $FFFF, and the loop never
  * ended. The counts not taken stay owed (cia_owed) and later ticks and reads take them, so the
- * timers lose no time. CIA-A's TOD counts the counts taken, not the clock: counted at once, it stood still while a timer
+ * timers lose no time. The loop reads TODLO and TAHI, a step each: with counts owed, three ticks between two of its reads of
+ * TAHI passed the window (a loaded host: the processor runs now and then, each time with a tick due). So the ticks between two accesses
+ * of a program to a timer, a TOD or a control register (cia_poll) take one step together. The limit ends after CIA_QUIET ticks with
+ * counts owed and no such access (cia_pay). ICR is left out: music on a CIA timer has to catch up after a redraw.
+ * CIA-A's TOD counts the counts taken, not the clock: counted at once, it stood still while a timer
  * started after a redraw or a stall took what was owed, 32768 counts in about a millisecond. Kickstart 1.3's timer.device waits for TODLO to
  * change with CIA-B's timer B run from $FFFF and gives alert $15000002 (AN_TMBadSupply) when TBHI falls below $80 first ($FE8F8E-$FE8FAC). */
 #define CIA_STEP 0x2000
-static u32 cia_owed;
+#define CIA_SMALL 512                            /* up to here nothing is owed: a tick's own counts are 183 */
+#define CIA_QUIET 24
+static u32 cia_owed, cia_room = CIA_STEP;       /* cia_room: the counts that may be taken at once */
+static u8 cia_seen;                              /* calls of cia_pay left to the end of a program's poll */
+/* the counts to take now of those owed */
+static __attribute__((noinline, optimize("Os"))) u32 cia_pay(void)
+{
+	u32 n = cia_owed > cia_room ? cia_room : cia_owed;
+	if (cia_seen) cia_room = --cia_seen ? cia_room - n : CIA_STEP;
+	return n;
+}
 static u16 eclk_k = 59347;          /* the E-clock in VIA clocks x 65536 (agnus_live) */
 static u8 tod_k = 50;               /* CIA-A TOD in Hz, and the E-clock's: a count every eclk_hz / tod_k E-clocks */
 static u32 eclk_hz = 709379;
@@ -1201,7 +1215,7 @@ static inline __attribute__((always_inline)) void cia_count(u32 d, u32 lines)
 {
 	u32 cdec, n;
 	cia_acc += d * eclk_k; cia_owed += cia_acc >> 16; cia_acc &= 0xffff;
-	cdec = in_render ? 0 : cia_owed > CIA_STEP ? CIA_STEP : cia_owed;
+	cdec = in_render ? 0 : cia_owed > CIA_SMALL ? cia_pay() : cia_owed;
 	cia_owed -= cdec;
 	n = tick_timer(&CIAA(4), &CIAA(5), &CIAA(0xE), &ta_a, &pend_a, 0x01, 0x20, (u16)cdec, 0);
 	tick_timer(&CIAA(6), &CIAA(7), &CIAA(0xF), &tb_a, &pend_a, 0x02, 0x60, (u16)cdec, n);
@@ -1255,6 +1269,13 @@ __attribute__((optimize("Os"))) void cia_live(void)
 	if (fd_tick) pend_b |= fd_tick(d, -1);
 	icr_out(6);
 }
+/* before a program's access to the CIA register at a, TALO on (chip.c); of a timer, a TOD, a control register: it sees one CIA_STEP pass at most
+ * until the next (cia_count) */
+__attribute__((noinline, optimize("Os"))) void cia_poll(u32 a)
+{
+	cia_live();
+	if ((a & 0xE00) != 0xC00) { cia_room = CIA_STEP; cia_seen = CIA_QUIET; }
+}
 /* timer.device's ReadEClock and GetSysTime (cart.S clk_al), at any IPL: at least one count past the last. Each reads CIA-A's timer B
  * three times ([V40] kickstart/timer/micro.asm ReadEClockTime), so on an Amiga no two calls find the same count; a program divides
  * by the difference (WolfPac's frame limiter). Two VIA clocks are 1.8 counts. */
@@ -1262,6 +1283,7 @@ void cia_now(void)
 {
 	u16 t = live_d ? live_t2 : t2_last;
 	while ((u16)(t - t2_now()) < 2) ;
+	cia_room = CIA_STEP;                         /* none left: the same count as the call before */
 	cia_live();
 }
 /* ---- Events: the tick at the time an interrupt is due ----
