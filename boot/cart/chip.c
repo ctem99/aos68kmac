@@ -1127,7 +1127,7 @@ static void do_wb1(u32 a, u32 d, u32 size, int slot1, int custom_only, int skip_
 	if (cia) {
 		u32 al = (cia == 1 ? 0x00DFD000 : 0x00DFC000) + (a & 0xFFF), n = size == 0 ? 4 : size == 1 ? 1 : 2;
 		if (skip_custom) return;
-		if ((a & 0xF00) >= 0x400) cia_live();    /* what ran until this write, before it stops, starts or sets it */
+		if ((a & 0xF00) >= 0x400) cia_poll(a);    /* what ran until this write, before it stops, starts or sets it */
 		if (size == 0) *(volatile u32 *)al = d;
 		else if (size == 2) *(volatile u16 *)al = (u16)d;
 		else *(volatile u8 *)al = (u8)d;
@@ -1350,13 +1350,13 @@ static inline __attribute__((always_inline)) void acc_range(u32 fa, u16 ssw, u32
 }
 
 /* A read of the bytes [a, e) in CIA page cia (1 CIA-A, 2 CIA-B) by code at ipl, before the instruction is let through: the
- * timers and TODs counted up to now for a register from TALO on (vecs.c cia_live), the flags of ICR taken, the TOD latched
+ * timers and TODs counted up to now for a register from TALO on (vecs.c cia_poll), the flags of ICR taken, the TOD latched
  * for TODHI, for TODLO its latch freed in trace_c. A register read at another address than its own (cia_wrote) has its
  * byte put there. */
 static __attribute__((noinline, optimize("Os"))) void cia_rd_regs(int cia, u32 a, u32 e, int ipl)
 {
 	volatile u8 *c = cia == 1 ? ciaa_p - 1 : ciab_p;
-	if ((a & 0xF00) >= 0x400) cia_live();
+	if ((a & 0xF00) >= 0x400) cia_poll(a);
 	for (; a < e; a++) {
 		u32 r = a & 0xF00;
 		if ((a ^ cia) & 1) continue;
@@ -1520,7 +1520,7 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 		acc_range(fa, ssw, pg, &lo, &hi, &ehi);
 		/* the read cycle of a TAS or CAS as the read path takes it; else what ran until this write, as do_wb1 has it */
 		if (ssw & 0x0200) { cia_rd |= cia; cia_rd_regs(cia, lo, ehi, (F16(0) >> 8) & 7); }
-		else if ((lo & 0xF00) >= 0x400) cia_live();
+		else if ((lo & 0xF00) >= 0x400) cia_poll(lo);
 		cia_tr = cia; cia_tr_a = lo; cia_tr_n = hi - lo;
 		pte_put(cia == 1 ? pte_ciaa : pte_ciab, cia_pte_v[cia - 1] & ~4u, pg);
 		trace_one(frame);
