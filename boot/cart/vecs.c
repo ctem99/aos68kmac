@@ -5621,7 +5621,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		int hk, hb;                                      /* hb: a HAM line held in bytes */
 		u32 lsig;
 		nlc = 0;
-		if (y >= nxe) {                                  /* the copper's moves of this line (nxe: the next one's line) */
+		if (y >= nxe) {                                  /* the copper's moves of this line (nxe: the next one's line, or that of another window) */
 		while (e < nev && ev[e].line <= y) {
 			lay = 0; lm_next = 0;
 			u16 reg = (u16)EV_REG(ev[e]);
@@ -5655,8 +5655,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			e++;
 		}
 		nxe = e < nev ? ev[e].line : 0xFFFF;
+		if (dwq) {                                       /* another window, from this line on or later */
+			while ((int)y >= dwq[1].line) { dwq++; lay = 0; }
+			if (nxe > (u32)dwq[1].line) nxe = (u32)dwq[1].line;
 		}
-		if (dwq) while ((int)y >= dwq[1].line) { dwq++; lay = 0; }
+		}
 		LLAP(RP_LEND);
 		if (!lay) {
 			npl = 0;
@@ -6013,7 +6016,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			hk = ham ? 2 + (planes == 8) : ehb;                        /* what T->pal holds: pal_ehb */
 			hb = ham && fbdepth == 8 && clut_mode == 1;
 			/* colours changed within the line's pixels */
-			int lc = out && s_multi && (nlc || (nxe == y + 1 && EV_LATE(ev[e]))) && co ?
+			int lc = out && s_multi && (nlc || (nxe == y + 1 && e < nev && ev[e].line == nxe && EV_LATE(ev[e]))) && co ?
 				co->lc_set(nlc, y, e, dmac, w, (hstart << res) + cut, res, hk | (hb ? LC_HB : 0) | (eshr ? LC_ES : 0) | (dec ? LC_DEC : 0)) : 0;
 			lpal = clut_direct || hb || lc ? 0 : T->pal;
 			if (out && ham) {
