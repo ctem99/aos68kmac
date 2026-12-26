@@ -807,7 +807,7 @@ static u32 via_elapsed(void)
  * to INTREQ is how a copper list raises COPER or signals a program), to INTENA ($09A) and
  * DMACON ($096), which programs switch from their list at a line, to the blitter ($040-$07E: a list sets up the
  * registers and starts a blit with BLTSIZE, or BLTSIZV and BLTSIZH) and to Paula's audio channels ($0A0-$0DA:
- * AUDxLC, LEN, PER, VOL, DAT). The display model runs the list once per frame (copper_run); these moves take effect
+ * AUDxLC, LEN, PER, VOL, DAT), to ADKCON ($09E) and, the last one of a list, to BPLCON3 (con3_see). The display model runs the list once per frame (copper_run); these moves take effect
  * when the beam reaches their line: in the tick as the line count passes them (ci_apply), and when a program reads
  * the custom page (beam_live); custom_write carries each out as a CPU write, so a BLTSIZE or BLTSIZH there starts the
  * blit at that line. The blitter's range is gated by COPCON CDANG (bit 1; the cell at $02E) as the manual has it:
