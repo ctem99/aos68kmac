@@ -3010,6 +3010,18 @@ static COLD void mi_unmapped(void)
 		}
 	}
 }
+/* exec's header of its $C00000 memory lies at $C00000 itself (coldstart.asm). In a list of memory headers one there means the internal
+ * expansion of an A500, which an ECS Agnus shows as chip RAM at $80000 too: programs look for it and play samples out of it
+ * (QuadraComposer "Fake Chipmem"). No machine with a 68040 has that memory, and here Paula finds nothing at $80000. So the header moves
+ * into a piece of its own memory; exec goes by mh_Lower and mh_Upper, wherever a header lies */
+static COLD void move_ext_header(u32 h)
+{
+	u32 r[6] = { 32, 0, h, 0, 0, 0 }, n = lvo_call(*(volatile u32 *)4, -186, r), i, s, p;      /* Allocate */
+	if (!n) return;
+	for (i = 0; i < 32; i += 4) { u32 v = *(volatile u32 *)(h + i); __asm__ volatile("" : "+d"(v)); *(volatile u32 *)(n + i) = v; }
+	s = *(volatile u32 *)h; p = *(volatile u32 *)(h + 4);
+	*(volatile u32 *)(s + 4) = n; *(volatile u32 *)p = n;
+}
 static COLD void add_fast_ram(void)
 {
 	const struct mm_rec *r = MREC;
@@ -3035,6 +3047,7 @@ static COLD void add_fast_ram(void)
 	for (n = *(volatile u32 *)(eb + 322); n && *(volatile u32 *)n; n = *(volatile u32 *)n) {   /* MemList */
 		u32 lo = *(volatile u32 *)(n + 20), hi = *(volatile u32 *)(n + 24);                /* mh_Lower, mh_Upper */
 		res_add(n < lo ? n : lo, hi);
+		if (n == EXT_LO) move_ext_header(n);
 	}
 	if (fd_reserve) fd_reserve(ram_mapped, res_add);      /* floppy images kept across a ColdReboot */
 	for (k = 0; k < fr_n; k++) {
