@@ -44,7 +44,7 @@ Differences of the emulated machine that concern the tests: no model of the cach
 
 ## Suite totals
 
-Order: by time, up to the removal of the suite. Number of tests: that of the suite on the date. "Second run": a test that failed in the whole run and
+Order: by time, up to the removal of the suite. The number of tests grew with the port. "Second run": a test that failed in the whole run and
 passed when repeated. Contents: totals on record; later runs, without a recorded total, in "Runs since 2026-12-17" below.
 
 | Date | Conditions | Passed | Failures and repeats |
@@ -56,13 +56,13 @@ passed when repeated. Contents: totals on record; later runs, without a recorded
 | 2026-12-01 | MIDI and serial added | 30 of 31 | paula, timing of a qemu without the patch qemu-darwin-poll |
 | 2026-12-01 | disk driver and installer CD added | 33 of 33 | |
 | 2026-12-05 | | 41 of 41 | |
-| 2026-12-05 | two further AmigaOS installations for the test sysfolder | 44 of 44 | |
+| 2026-12-05 | two further volume images for the test sysfolder (ClassicWB ADVSP, OS 3.9) | 44 of 44 | |
 | 2026-12-07 | | 41 of 42 | hwtest, a fault of the tone measurement; passed after its correction |
 | 2026-12-10 | first run on arm64 | 39 of 43 | faults of the test harness and one of the cartridge: midi, xfer and macvol passed after correction, paula failed |
 | 2026-12-11 | 4 MB of chip RAM | 40 of 49 | faults and outdated references, corrected afterwards |
 | 2026-12-11 | host load 33 to 123 | 40 of 44 | release, paula, hwtest, sound |
 | 2026-12-11 | 4 MB of chip RAM | 48 of 49 | paula |
-| 2026-12-11 | two further AmigaOS installations for the test sysfolder | 52 of 53 | ramfree, 16 bytes below the reference |
+| 2026-12-11 | two further volume images for the test sysfolder (ClassicWB ADVSP, OS 3.9) | 52 of 53 | ramfree, 16 bytes below the reference |
 | 2026-12-11 | | 49 of 49 | |
 | 2026-12-17 | | 52 of 52 | |
 | 2026-12-17 | 4 MB of chip RAM | 52 of 52 | 50 in the whole run; auto and ramfree after correction of the tests |
@@ -91,7 +91,7 @@ suite on 9 perturbed memory layouts. Not listed: tests of work that is not merge
 | 2026-12-17 | NTSC chip set: ntsc, menu, profiles, traps, sound, paula, wb_bench, auto, records, hwprobe, eclock, beam, speed; layouts | passed; 9 of 9 |
 | 2026-12-19 | whole suite, 8 MB of chip RAM | passed except ramfree, short of its reference by the same amount at the default size; layouts 9 of 9 |
 | 2026-12-19 | speed after that change, 216 values | 211 equal, the others within +1.0 % |
-| 2026-12-19 | whole suite with two further AmigaOS installations, for the drives and folders | carried out before the merge; result not recorded in figures |
+| 2026-12-19 | whole suite with two further volume images (ClassicWB ADVSP, OS 3.9), for the drives and folders | carried out before the merge; result not recorded in figures |
 | 2026-12-19 | installer, Mac volumes: profile, cdfs, macvol | passed |
 | 2026-12-21 | disc changer: cdchange, cdfs, cdinstall, toolbox, extras, macvol; layouts | passed; 9 of 9 |
 | 2026-12-21 | window of the image tools: gui, aosmac, cdinstall | passed |
