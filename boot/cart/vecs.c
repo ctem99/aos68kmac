@@ -1521,7 +1521,7 @@ static __attribute__((noinline, optimize("Os"))) void frame_end(void)
 	if (beam_hold) { beam_hold--; render_due = 0; }
 }
 /* d VIA clocks and so many lines have gone by (the tick, cus_late) */
-static __attribute__((noinline)) void beam_on(u32 d, u32 lines)
+static inline __attribute__((always_inline)) void beam_on(u32 d, u32 lines)
 {
 	if (key_wait) {                                      /* the keyboard */
 		if (pend_a & 0x08 && !key_ack) key_wait = KEY_SYNC;
@@ -2637,12 +2637,12 @@ u32 own_alert[2];                       /* the alert's number (0 none), the fram
 extern u32 m68k_regs[];                 /* m68k.c: d0-d7, a0-a6 of the program */
 #define EXC_ROOM 60                     /* cart.S */
 extern u32 m68k_sp, trace_give(u32 frame, u32 at);  /* m68k.c, chip.c */
-extern void trace_off(u32 frame);       /* chip.c */
+extern int tracing; extern void trace_off(u32 frame);       /* chip.c */
 __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 {
 	u16 sr, fv = *(volatile u16 *)(frame + 6);
 	u32 pc = *(volatile u32 *)(frame + 2), v = (fv & 0xfff) >> 2, h;
-	trace_off(frame);
+	if (tracing) trace_off(frame);
 	sr = *(volatile u16 *)frame;
 	/* the level 7 autovector (the interrupt button, or a source without a documented level): counted, passed on */
 	if (v == 31) { irq_unexp[7]++; return m68k_handler(31); }
