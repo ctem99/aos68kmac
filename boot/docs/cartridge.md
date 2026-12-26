@@ -281,16 +281,16 @@ table", at address 0 as on a 68000.
   Before, the moving counters made it find a genlock ($0016, $0302: ERSY and GAUD in every display's BPLCON0, and
   the modes of an added monitor without DIPF_IS_GENLOCK marked not available, addmonitor.c db_avail).
 - A copper move shows on the line it is made on, for the whole line; one made less than 8 colour clocks (16 lores pixels)
-  before the window's right edge, or after it, shows from the next line (cart/vecs.c cop_lines). Shadow of the Beast's sky
-  sets COLOR00 to $678 at HP $40 and to 0 at HP $D0 of each line, with the window's edge at $D8. Two kinds of move show
+  before the window's right edge, or after it, shows from the next line (cart/vecs.c cop_lines). Two kinds of move show
   from the pixel the beam is at instead (cart/vecs.c "Moves within a line"):
   - SPRxPOS, SPRxCTL, SPRxDATA and SPRxDATB after the sprite's DMA slots: the sprite as it stood stays where its position
     was met before the move (cart/sprite.c spr_cut), up to 23 such pieces a line. Battle Squadron's score panel is sprites
     0 and 1 moved up to twelve times along each line.
-  - Colours, on a line with up to 8 colour moves from colour clock 56 on (the panel's three gradients in colour 17). A line
-    with more (copper chunky lists) keeps the last value of each; so do HAM lines, ECS super-hires, EHB's half colours and
-    a machine with chip RAM alone. In six games looked at in play (Battle Squadron, Shadow of the Beast, Turrican 2, Lotus
-    2, Lemmings, Xenon 2; 2026-12-21) only Battle Squadron changes a colour inside the window in a way that shows.
+  - Colours, however many of them a line has, in every mode (HAM, half colours, two playfields, ECS super-hires) and in the border
+    too, up to the line's end (chips/chips.c "colours within a line" and "the border"; "The chips' module" below). Battle Squadron's
+    panel has three gradients in colour 17 on each line; Shadow of the Beast's sky sets COLOR00 to $678 at HP $40 and to 0 at HP $D0,
+    with the window's edge at $D8; a copper chunky picture has some 40 moves a line. Without the module, or on a machine with chip RAM
+    alone, a line shows the last value of each.
   The beam's place comes from the copper's cycles beside the bitplane fetches (cop_at, cop_ix), measured in WinUAE 6.1.0;
   bench/sprtest phase 5 checks it. All other registers have one value a line.
 - Plane registers and DMACON written behind a line's last bitplane fetch count for the next line (cart/vecs.c plm); a sprite's
@@ -303,8 +303,9 @@ table", at address 0 as on a 68000.
 - The border, above, below and beside the window and on every line without bitplanes, has COLOR00 line by line (chips/chips.c
   The border, "The chips' module" below; HRM 3, The Background Color: COLOR00 "is also displayed outside the defined display
   window, in the border area"). Lemmings' list sets COLOR00 to $003 at line $20 and to 0 further down: the rows below its window
-  are black. A colour set within a line (from colour clock 56 on) is the one right of the picture and of the lines below; left of
-  it the line keeps the colour it began with, and a line without bitplanes has that one from end to end.
+  are black. A colour set within a line shows from its place on, left and right of the picture and on a line without bitplanes, in
+  steps of 8 lores pixels; so do BRDRBLNK and the other registers that change the border. A programmed beam has the
+  colour of the line's start on the left and that of its end on the right.
   On an 8-bit screen whose CLUT the cartridge loads, a border colour that the picture has not takes an entry no line shows; with
   none free the nearest colour is shown (a picture of 256 colours with bars in the border).
   Without the module the border has one colour a frame, COLOR00 at line $20 (cart/vecs.c s_bg24, bord_px).
@@ -1231,11 +1232,15 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   and chips.c: a part is added under its own, by name; bm_calls.h, bm_stub.c, the Makefile and mkimage.py stay as they are. The
   entry compares the sizes of both structures.
 - The border (cart/vecs.c vecs_render calls it): bd_runs, when the frame's moves were scanned (vecs_render's scan_ssig and
-  last_esig: not while the list and its colours stay), makes a list of runs of lines with one colour left and one right of the
-  picture. bd_fill, when the frame is drawn, looks at the rows that may differ and writes those whose border is not on the
-  screen yet (bd_row), rows alike in one block (move16.h m16_fill): all rows when a run changed or, with more than one run, the
-  picture lies elsewhere; else those that the picture left. An interlaced frame writes both fields' rows, as the picture's lines
-  do.
+  last_esig: not while the list and its colours stay), makes a list of runs of lines with the same border: the pixel at the left edge
+  of the Mac screen, the one at its right edge, and the pieces between them, a colour clock and a pixel each (bd_pc, as many as the
+  list has moves). The colour clock becomes a column on the scale of the frame's first line with a picture (bd_scale), moved as the
+  picture is (dw_shift); a new scale or shift has the next frame scanned. bd_fill, when the frame is drawn, looks at the rows that
+  may differ and writes those whose border is not on the screen yet (bd_row; bd_h, the signature of a row's pieces beside its picture's
+  columns), rows alike in one block (move16.h m16_fill), a run with pieces as one line made in rgbl and copied to its rows (bd_put): all rows
+  when a run changed or, with more than one run, the picture lies elsewhere; else those that the picture left. A line whose
+  row had a picture from edge to edge in the frame before gets no pieces, since none would show (bd_hid); when its row is not covered after all,
+  the next frame is scanned again. An interlaced frame writes both fields' rows, as the picture's lines do.
 - The display window's place ("Place of a line" above): dw_line, once for each different line setup of a frame, gives the first
   Mac column, the pixels cropped at the left and those shown; dw_end, when the frame is drawn, works out the picture's move for the next one.
   Cost (HWProbe SPEED as below, two runs before, two after): a frame that goes through its lines about 0.1 ms more, some nine instructions
@@ -1246,6 +1251,21 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   COLOR00 on every second line about 1 ms of 79 (redrawn row 164.0 -> 167.4 us). The first
   colour of the border that the picture has not makes a table of the picture's colours; without a free CLUT entry the nearest
   one is searched, at most 32 times a frame.
+- Colours within a line (cart/vecs.c vecs_render calls it): vecs_render has one palette for a line, the one at its end, and notes
+  what each move within the line changed (lcol, 64 a line; a move so early that it lies before the line's first pixel is not noted).
+  lc_set, for a line that is drawn, turns the moves' copper cycles into pixels and keeps those that lie within the line. lc_draw
+  sets the line's table to the colours it begins with and gives the pixels theirs from one move to the next, one entry changed at each: the
+  frame CLUT's map, the palette's pixels, HAM's table, with the half colours and ECS super-hires' two halves that hang on a register. HAM
+  goes on holding its colour across a move. AGA shows a colour one hires pixel later than the other chip sets (the A1200 photograph of vAmigaTS
+  Denise/Registers/COLOR rulevern), so there a lores line with such moves is drawn with twice the pixels.
+  A move in the last 16 lores pixels counts for the next line, as all registers' do, but carries its place (chips.h EV_LATE, EV_PL): lc_set
+  shows a colour's in the last pixels of its line, bd_runs in the border. lc_top gives the frame its first palette when the first line with colours changes some
+  within it. On an 8-bit screen the frame CLUT has all these colours when they fit, else the line is shown in RGB332.
+  Not shown: a late colour on the picture's last line when no other colour changes in the picture.
+  Cost (qemu, 32 ns an instruction, 640x480 at 8 bits, every frame drawn whole, the renderer's own time a frame; before -> after): 40 moves
+  of COLOR00 on each of 256 lines 255 -> 295 ms, of which the lines 98 -> 141; the same without bitplanes, one colour a line before, 98 -> 173; 22
+  colours on each line of 5 planes, half of them within it, 146 -> 196. A drawn line without such moves takes 7,092 instructions, before 7,055 (5 planes, a
+  colour set at its start). The pieces take 74 KB of fast RAM.
 - CPU writes at their line (cart.S cpu_write and vecs_render call it): cw_write notes a write in the picture with its line and the
   register's value before and after (cw_r, 640 in each of the last two frames that had any); cw_start finds the line for the first
   of a burst; cw_irq keeps when a level 3 handler is entered and for which line. A colour stands with all its bits under its

@@ -29,20 +29,31 @@ static const struct ch_cart *cc;
  * defined display window, in the border area" (HRM 3, Forming a Basic Playfield, The Background Color), and BRDRBLNK
  * (BPLCON3 bit 5, with BPLCON0's ENBPLCN3) makes that area black (HRM C). Both hold from the place where the copper writes
  * them, and a line without bitplanes is border from end to end (vAmigaTS Denise/Registers/BPLCON3 brdrblnk1 and 2, with an
- * A1200's photographs). bd_runs makes the border's colours of a scanned frame a list of runs: a first line, and the pixel
- * left and right of the picture, which are the colour at EV_AT 28 (what cart/vecs.c takes as a line's start, LCOL_N) and
- * the one at the line's end. bd_row knows what each row of the Mac screen shows there, and bd_fill writes only the rows
- * where a run says otherwise: nothing when neither the colours nor the picture's rows changed.
+ * A1200's photographs). bd_runs makes the border's colours of a scanned frame a list of runs: a first line, the pixel at the left
+ * edge of the Mac screen and the one at the line's end, and between them the line's pieces (bd_pc): where on the screen
+ * the border changes, and to which pixel. The place of a move is that of the picture's colours (below), on the scale of the
+ * frame's first line with a picture. bd_row and bd_h know what each row of the Mac screen shows there, and bd_fill writes only the rows
+ * where a run says otherwise: nothing when neither the colours nor the picture's rows changed. Pieces behind the picture count as none, and a line whose
+ * rows had a picture from edge to edge in the last frame gets none (BD_HID): should one show all the same, the next frame is scanned again.
+ * A beam of the program's own has no pieces: its lines lie in the middle, not at a place.
  * On 8 bits with a palette of our own a colour the picture does not have takes an entry of the CLUT that no line shows,
  * the last ones first, in the order of the lines: colours that change from frame to frame keep their entries, so that the
  * CLUT alone is written. Without a free entry the nearest one is shown. */
 #define BD_RUNS 640
 #define BD_NEAR 32                              /* searches for the nearest entry a frame (some 0.2 ms each); then the run before it */
-static struct bd_run { u32 line, px[2]; } bd_run[BD_RUNS];
+#define BD_HID 0xFFFF                           /* bd_run's pc: moves without pieces, behind the picture */
+#define BD_PIECES EV_BIG                        /* a move makes one at most */
+static struct bd_run { u32 line, px[2]; u16 pc, np; } bd_run[BD_RUNS];     /* np pieces from bd_pc[pc] on; pc 0: none */
+static u32 bd_pc[BD_PIECES];                    /* bits 31-24 the colour clock (bd_col), 23-0 the pixel from there on */
 static u32 bd_n;                                /* 0: no frame scanned yet */
 static u32 bd_row[MAXROWS][2];
+static u32 bd_ph;                               /* how many of these are not 0 */
+static u32 bd_h[MAXROWS];                       /* the row has pieces: their signature with their picture's columns (bd_see); else 0 */
 static u32 bd_lo, bd_hi = MAXROWS;              /* the rows to be looked at: all others have what the runs say */
-static u8 bd_side;                              /* a run with two pixels */
+#define DW_MID ((0x81 + 160) * 4)               /* the Mac screen's middle column, in 35 ns (the display window, below) */
+static u8 bd_side;                              /* a run with two pixels, or with pieces */
+static u16 bd_sc, dw_sc;                        /* the scale of the pieces and that of the frame's first line: Mac pixels a pixel << 8 | the pixel's log2 in 35 ns */
+static s32 dw_shift;
 static int bd_map[5];
 static s32 bd_free;                             /* the next entry to look at for a free one */
 static u32 bd_near;
@@ -104,25 +115,86 @@ static void bd_look(u32 y0, u32 y1)             /* rows y0 to y1 - 1 are to be l
 	if (y1 > bd_hi) bd_hi = y1;
 }
 /* the runs being made: how many, the last one's colours and pixels, whether one differs from the frame's before */
-static struct { u32 n, rgb[2], px[2]; int direct; u8 chg, side; } bw;
-static u32 bd_long(u32 v)                       /* the pixel of colour v as a long of whole pixels, as bd_rows gets it */
+static struct { u32 n, rgb[2], px[2], pc, np, lpc, lnp; int direct; u8 chg, side, hid, lhid; } bw;      /* pc: the line's first piece, np: how many; lpc, lnp: the last run's */
+static u32 bd_px4(u32 v) { return fbdepth == 8 ? (v & 0xFF) * 0x01010101u : fbdepth == 16 ? (v & 0xFFFF) * 0x10001u : v; }     /* a pixel as a long of whole pixels */
+static u32 bd_long(u32 v)                       /* that of the colour v, as bd_rows gets it */
 {
 	if (v == bw.rgb[1]) return bw.px[1];
 	if (v == bw.rgb[0]) return bw.px[0];
-	v = bd_px(v, bw.direct, bw.px[1]);
-	return fbdepth == 8 ? (v & 0xFF) * 0x01010101u : fbdepth == 16 ? (v & 0xFFFF) * 0x10001u : v;
+	return bd_px4(bd_px(v, bw.direct, bw.px[1]));
 }
-static void bd_line(u32 y, u32 l, u32 r)        /* from line y on the colours l and r */
+static void bd_line(u32 y, u32 l, u32 r)        /* from line y on: the colours l and r, and the line's pieces */
 {
-	struct bd_run *q = &bd_run[bw.n];
-	u32 pl, pr;
-	if ((l == bw.rgb[0] && r == bw.rgb[1]) || bw.n >= BD_RUNS) return;
+	struct bd_run *q;
+	u32 pl, pr, i, n = bw.np;
+	const u32 odd = n | bw.lnp | (u32)(bw.hid ^ bw.lhid);         /* pieces here or in the run before */
+	if (l == bw.rgb[0] && r == bw.rgb[1]) {
+		if (!odd) return;
+		for (i = 0; n == bw.lnp && i < n && bd_pc[bw.pc + i] == bd_pc[bw.lpc + i]; i++) ;
+		if (n == bw.lnp && i == n && bw.hid == bw.lhid) { bw.np = 0; return; }
+	}
+	if (bw.n >= BD_RUNS) { bw.np = 0; return; }
 	pl = bd_long(l); pr = r == l ? pl : bd_long(r);
 	bw.rgb[0] = l; bw.rgb[1] = r;
-	if (bw.n && pl == bw.px[0] && pr == bw.px[1]) return;
+	if (bw.n && pl == bw.px[0] && pr == bw.px[1] && !odd) return;
 	bw.px[0] = pl; bw.px[1] = pr;
-	bw.side |= pl != pr;
-	if (++bw.n > bd_n || q->line != y || q->px[0] != pl || q->px[1] != pr) { q->line = y; q->px[0] = pl; q->px[1] = pr; bw.chg = 1; }
+	i = n ? bw.pc : bw.hid ? BD_HID : 0;
+	if (odd | i) { bw.np = 0; bw.side = 1; bw.lhid = bw.hid; bw.lpc = bw.pc; bw.lnp = n; bw.pc += n; }
+	else bw.side |= pl != pr;
+	q = &bd_run[bw.n];
+	if (++bw.n > bd_n || q->line != y || q->px[0] != pl || q->px[1] != pr || q->np != n || q->pc != i) {
+		q->line = y; q->px[0] = pl; q->px[1] = pr; q->np = (u16)n; q->pc = (u16)i; bw.chg = 1;
+	}
+}
+/* the Mac column where a move at colour clock c shows; AGA shows a colour half a lores pixel later (WinUAE drawing.cpp expand_drga_early) */
+static u32 bd_e0;                               /* a move with a place before this one is left of the screen */
+static int bd_x[256];                           /* made anew with another scale or shift, by a scan (dw_end and bd_scale ask for one) */
+static void bd_cols(void)
+{
+	static u32 key;
+	const u32 k = (((u32)bd_sc << 16 | (u32)*cc->chip_aga) ^ fbw << 1) + ((u32)dw_shift << 20) + 1;
+	int c;
+	if (k == key) return;
+	key = k;
+	for (c = 0; c < 256; c++) bd_x[c] = (int)(fbw / 2) + (((8 * c + (*cc->chip_aga ? 2 : 0) - DW_MID) * (bd_sc >> 8)) >> (bd_sc & 255)) + dw_shift;
+	for (bd_e0 = 1; bd_e0 < 29 && bd_x[2 * bd_e0 - 2] <= 0; bd_e0++) ;
+}
+#define bd_col(c) (bd_x[c])
+/* where the move e on line y shows: its colour clock, -1: left of the Mac screen or at the line's start, -2: right of the screen */
+static int bd_hid(u32 y)                        /* line y had a picture from edge to edge */
+{
+	const struct rtab *const T = *cc->rtab;
+	const int *const m = bd_map;
+	int s = ((int)y - m[0]) * (m[4] == 2 ? 2 : 1);
+	if (m[0] == VF_NONE || m[1] <= 0 || s < 0) return 0;
+	s = m[3] >= 0 ? m[3] + s : m[4] == 2 ? s * (int)fbh / (2 * m[2]) : s * (int)fbh / m[1];
+	return s < (int)*cc->rlim && s < MAXROWS && !T->row_x0[s] && T->row_x1[s] >= fbw;
+}
+static u16 bd_r[256];                           /* the registers that the copper's cycles go by (cart/vecs.c line_cop), before the move bd_e; */
+static const u16 *bd_r0;                        /* those of the frame's top, until bd_r is asked for */
+static const struct cev *bd_e;
+static u32 bd_dm;
+static const struct cop_ln *bd_l;               /* the line's cycles, 0: not asked for yet; bd_2: copper cycle s is colour clock 2 s all along */
+static int bd_2;
+static int bd_at(const struct cev *e, u32 y)
+{
+	const u32 at = EV_PL(*e);
+	int c, x;
+	const int bd_w = (int)fbw;
+	if (*cc->beam_var) return at <= 28 ? -1 : -2;
+	if (bd_r0) { for (c = 0; c < 256; c++) bd_r[c] = bd_r0[c]; bd_r0 = 0; }
+	for (; bd_e < e; bd_e++) {
+		const u32 reg = EV_REG(*bd_e), v = bd_e->val;
+		if (reg - 0x180 < 0x40) continue;
+		bd_l = 0;
+		if (reg == 0x096) bd_dm = v & 0x8000 ? bd_dm | v : bd_dm & ~v;
+		else bd_r[reg >> 1] = (u16)v;
+	}
+	if (!bd_l) { bd_l = cc->line_cop(bd_r, (u16)(bd_dm & 0x7FFF), y); bd_2 = cc->cop_at(bd_l, 127) == 254; }     /* a cycle taken puts off all behind it */
+	c = bd_2 ? 2 * (int)at - 2 : cc->cop_at(bd_l, (int)at - 1);
+	if (c > 255) return -2;
+	x = bd_col(c);
+	return x <= 0 ? -1 : x >= bd_w ? -2 : c;
 }
 static int cw_on;                               /* the list has writes of the CPU in it (cw_merge) */
 static u32 cw_b0, cw_b1;                        /* the last redraw's first and last line, counted through the frames */
@@ -130,24 +202,29 @@ static u16 cw_t2; static u8 cw_go;              /* VIA timer 2 at the last write
 #define CW_BEAM (CRL(0x004) >> 8 & 0x7FF)       /* a tick old at most */
 #define CW_LINES (*cc->ci_frame * *cc->rnd_nl + CW_BEAM)
 #define SP_BORD(c0, c3) (((c3) & 0x22) == 2 && ((c0) & 1) && *cc->chip_aga)
-static int bd_runs(const struct cev *ev, u32 nev, const u16 *r, int direct)
+static int bd_runs(const struct cev *ev, u32 nev, const u16 *r, int direct, u32 dm)
 {
 	const struct cev *e = ev, *const end = ev + nev;
-	u32 c = (*cc->rtab)->pal0[0], y = 0, line, reg = 0, l, q;
+	u32 c = (*cc->rtab)->pal0[0], y = 0, line, reg = 0, l, m, q, k;
+	int at = 0;                                     /* the line: 0 not looked at yet, 1 shows pieces, 2 hid */
 	u16 c0 = r[0x100 >> 1], c2 = r[0x104 >> 1], c3 = r[0x106 >> 1];
 #define BD_NOW (!*cc->chip_ecs ? c : (c0 & 1) && (c3 & 0x20) ? 0 : (c0 & 0x40) && !*cc->chip_aga ? cc->ecs_shres24(c, 1) : c)
 	bd_free = 256; bd_near = 0;
-	bw.n = bw.chg = bw.side = 0; bw.rgb[0] = bw.rgb[1] = ~0u; bw.px[0] = bw.px[1] = 0; bw.direct = direct;
-	l = q = BD_NOW;                                 /* the line's colours */
+	if (!bd_sc) bd_sc = fbw >= 640 ? 2 << 8 | 2 : 1 << 8 | 2;
+	bd_cols();
+	bd_r0 = r; bd_e = ev; bd_dm = dm; bd_l = 0;
+	bw.pc = 1; bw.n = bw.np = bw.lpc = bw.lnp = 0; bw.chg = bw.side = bw.hid = bw.lhid = 0; bw.rgb[0] = bw.rgb[1] = ~0u; bw.px[0] = bw.px[1] = 0; bw.direct = direct;
+	l = m = q = BD_NOW;                             /* the line's colours: at the screen's left edge, at its right edge, at its end */
 	cc->sp_r->on = SP_BORD(c0, c3) != 0; cc->sp_r->dat = 0;
 	for (;; e++) {
 		for (; e < end; e++) { reg = EV_REG(*e); if (reg == 0x180 || ((reg & 0x1F8) == 0x100 && reg != 0x102) || reg == 0x110) break; }
-		line = e < end ? e->line : ~0u;
+		line = e < end ? e->line - EV_LATE(*e) : ~0u;
 		if (line > y) {                         /* line y is whole; those up to the next with a move keep its last colour */
-			bd_line(y, l, q);
+			bd_line(y, l, m);
+			bw.hid = 0;
 			if (line > y + 1) bd_line(y + 1, q, q);
 			if (e >= end) break;
-			y = line; l = q;
+			y = line; l = m = q; at = 0; bd_l = 0;
 		}
 		if (reg == 0x180) { if (!*cc->chip_aga || !(c3 >> 13)) cc->aga_setcol(&c, 0, e->val, c3, c2); }
 		else if (reg == 0x100) c0 = e->val;
@@ -155,8 +232,22 @@ static int bd_runs(const struct cev *ev, u32 nev, const u16 *r, int direct)
 		else if (reg == 0x106) c3 = e->val;
 		else if (EV_AT(*e)) cc->sp_r->on = cc->sp_r->dat = 9;
 		if (SP_BORD(c0, c3)) cc->sp_r->on |= 1;
-		q = BD_NOW;
-		if (EV_AT(*e) <= 28) l = q;
+		k = BD_NOW;
+		if (k == q) continue;
+		q = k;
+		k = EV_LATE(*e) ? 64 : EV_PL(*e);
+		if (k < bd_e0) { l = m = q; bw.np = 0; continue; }      /* the CPU's as well: whatever stands before it */
+		if (!at) at = !*cc->beam_var && bd_hid(y) ? 2 : 1;
+		if (at == 2) { bw.hid = 1; m = q; continue; }
+		k = (u32)bd_at(e, y);
+		if (k == ~0u) { l = m = q; bw.np = 0; }
+		else if (k == ~1u) { if (*cc->beam_var) m = q; }
+		else if (bw.pc + bw.np < BD_PIECES) {
+			m = q;
+			k = k << 24 | (bd_long(q) & 0xFFFFFF);
+			if (bd_pc[bw.pc + bw.np] != k) { bd_pc[bw.pc + bw.np] = k; bw.chg = 1; }
+			bw.np++;
+		}
 	}
 	if (bw.n != bd_n) { bd_n = bw.n; bw.chg = 1; }
 	bd_side = bw.side;
@@ -169,7 +260,7 @@ static void bd_rows(u32 y0, u32 y1, u32 v)
 	if (y1 > MAXROWS) y1 = MAXROWS;
 	if (y0 >= y1) return;
 	bd_look(y0, y1);
-	for (; y0 < y1; y0++) bd_row[y0][0] = bd_row[y0][1] = v;
+	for (; y0 < y1; y0++) { bd_row[y0][0] = bd_row[y0][1] = v; if (bd_h[y0]) { bd_h[y0] = 0; bd_ph--; } }
 }
 
 /* the rows' fill, rows alike joined into one block */
@@ -189,6 +280,47 @@ static void bd_add(struct bd_blk *q, u32 y, u32 xa, u32 xb, u32 v)
 	}
 	q->b = y + 1;
 }
+/* The run's pieces beside a picture in the columns [x0, x1): their signature, 0 when either side has one colour; p: the pixels at the
+ * screen's left edge and at x1 */
+static u32 bd_see(const struct bd_run *q, u32 x0, u32 x1, u32 *p)
+{
+	const u32 *v = &bd_pc[q->pc], *const ve = v + q->np;
+	u32 h = (2166136261u ^ (x0 << 16 | x1)) * 16777619u;
+	int a = 0;
+	p[0] = p[1] = q->px[0];
+	for (; v < ve; v++) {
+		const u32 x = (u32)bd_col(*v >> 24);
+		if (x <= x1) p[1] = bd_px4(*v & 0xFFFFFF);
+		if (x < x0 || x > x1) a = 1;
+		h = (h ^ (x < x0 || x > x1 ? *v : p[1])) * 16777619u;
+	}
+	return a ? h | 1 : 0;
+}
+/* the run's border on row y beside [x0, x1); bd_b: the run whose whole line is in rgbl */
+static const struct bd_run *bd_b;
+static __attribute__((noinline)) void bd_put(const struct bd_run *q, u32 y, u32 x0, u32 x1)
+{
+	const u32 n = fbdepth >= 24 ? 4 : fbdepth >> 3, w = fbw, row = fb + y * fbrow;
+	const u32 *v = &bd_pc[q->pc], *const ve = v + q->np;
+	u8 *const o = (u8 *)*cc->rgbl;
+	u32 x = 0, e, c = q->px[0];
+	const int mem = n && (w + 4) * n <= MAXW * 4;
+	if (!mem || bd_b != q) for (;; v++) {
+		e = v < ve ? (u32)bd_col(*v >> 24) : w;
+		if (!mem) {
+			if (x < x0) cc->fill_span(row, x, e < x0 ? e : x0, c);
+			if (e > x1) cc->fill_span(row, x > x1 ? x : x1, e, c);
+			x = e;
+		} else for (; x * n < e * n; x += 4 / n) *(u32 *)(void *)(o + x * n) = c;      /* up to 3 bytes too far: the next piece's */
+		x = e;
+		if (v >= ve) break;
+		c = bd_px4(*v & 0xFFFFFF);
+	}
+	if (!mem) return;
+	bd_b = q;
+	if (x0) bmc->row_move(row, (u32)o, x0 * n);
+	if (x1 < w) bmc->row_move(row + x1 * n, (u32)o + x1 * n, (w - x1) * n);
+}
 /* m: the frame's lines on the Mac rows (vecs_render's lmap: first line, lines, lines drawn, first row or -1, fields, field) */
 static __attribute__((noinline)) void bd_draw(const int *m, int full)
 {
@@ -199,6 +331,7 @@ static __attribute__((noinline)) void bd_draw(const int *m, int full)
 	struct bd_blk l = { 0, 0, 0, 0, 0 }, t = { 0, 0, 0, 0, 0 };
 	u32 i, k, g, p0, p1;
 	if (!bd_n) { *cc->last_sig = 0; return; }       /* loaded since the last scan */
+	bd_b = 0;
 	/* the lines lie on other rows: all the same to a border of one run */
 	for (i = 0; i < 5; i++) if (bd_map[i] != m[i]) { bd_map[i] = m[i]; if (bd_n > 1) bd_look(0, MAXROWS); }
 	/* rows that the picture has left: border from end to end (vecs_render finds none left to fill) */
@@ -223,13 +356,28 @@ static __attribute__((noinline)) void bd_draw(const int *m, int full)
 			if (s < b) b = s < a ? a : s;
 		}
 		p0 = q->px[0]; p1 = q->px[1];
+		const int odd = q->pc | bd_ph;
 		i = (u32)a; k = (u32)b;
-		if (p0 == p1) {                         /* else all: a row that has a picture now needs its right side */
+		if (p0 == p1 && !q->pc) {               /* else all: a row that has a picture now needs its right side */
 			if (i < bd_lo) i = bd_lo;
 			if (k > bd_hi) k = bd_hi;
 		}
 		for (; i < k; i++) {
 			u32 *c = bd_row[i], x0, x1;
+			if (odd) {                          /* pieces in this run, or somewhere on the screen */
+				u32 p[2] = { q->px[0], q->px[1] }, s = 0;
+				x0 = T->row_x0[i]; x1 = T->row_x1[i];
+				if (q->pc == BD_HID && (x0 || x1 < w)) *cc->last_sig = 0;
+				if (x0 >= x1) x0 = x1 = w;
+				if (q->np && (x0 || x1 < w)) s = bd_see(q, x0, x1, p);
+				p0 = p[0]; p1 = p[1];
+				if (s) {
+					if (s != bd_h[i]) { bd_ph += !bd_h[i]; bd_h[i] = s; bd_put(q, i, x0, x1); }
+					c[0] = p0; c[1] = p1;
+					continue;
+				}
+				if (bd_h[i]) { bd_h[i] = 0; bd_ph--; c[0] = c[1] = BD_NONE; }
+			}
 			if (c[0] == p0 && c[1] == p0 && p0 == p1) continue;
 			x0 = T->row_x0[i]; x1 = T->row_x1[i];
 			if (x0 >= x1) {
@@ -247,7 +395,8 @@ static __attribute__((noinline)) void bd_draw(const int *m, int full)
 static void dw_end(void);                       /* the display window */
 /* the frame drawn: nothing to look at when neither the display's setup nor a run changed */
 static void sp_end(void);
-static void bd_fill(const int *m, int full) { sp_end(); if (full || bd_lo < bd_hi) bd_draw(m, full); cw_b1 = CW_LINES; if (cw_go) cw_t2 = bmc->t2(); dw_end(); }
+static void bd_scale(void);
+static void bd_fill(const int *m, int full) { sp_end(); if (full || bd_lo < bd_hi) bd_draw(m, full); cw_b1 = CW_LINES; if (cw_go) cw_t2 = bmc->t2(); bd_scale(); dw_end(); }
 
 /* ---- the display window ----
  * DIWSTRT's horizontal start is a place on the screen: "A starting position of ($81,$2C) centers a normal size display"
@@ -259,11 +408,10 @@ static void bd_fill(const int *m, int full) { sp_end(); if (full || bd_lo < bd_h
  * frames drawn, so that lists shown in turn, or a window that moves, have one; while the older of them move the picture
  * otherwise than the last alone would, that many frames without a change end them (idl_left: they come not here). A beam of the
  * program's own (VARBEAMEN) has no such place: each line in the middle. */
-#define DW_MID ((0x81 + 160) * 4)               /* in 35 ns */
 #define DW_HALF (184 * 4)
 #define DW_KEEP 8
 static struct dw_ext { s32 lo, hi; } dw_now = { 9999, -9999 }, dw_new = { 9999, -9999 }, dw_old = { 9999, -9999 };
-static s32 dw_shift, dw_n, dw_wait;         /* dw_wait: idl_left is counting */
+static s32 dw_n, dw_wait;         /* dw_wait: idl_left is counting */
 
 /* a line's place: at the window's first shown pixel in 35 ns, wd pixels, each xs Mac pixels and 1 << s 35 ns wide.
  * {the first Mac column, the pixels cropped at the left, the pixels shown (0 or less: none)} */
@@ -271,6 +419,7 @@ static const int *dw_line(int at, int wd, int xs, int s)
 {
 	static int out[3];
 	int w = (int)fbw, ox, cx = 0, a, b, k;
+	if (!dw_sc) dw_sc = (u16)(xs << 8 | s);
 	if (*cc->beam_var) ox = (w - wd * xs) / 2;
 	else {
 		a = ((at - DW_MID) >> s) * xs; b = a + wd * xs; k = (DW_HALF >> s) * xs;
@@ -290,6 +439,12 @@ static s32 dw_move(const struct dw_ext *e)
 	s32 h = (s32)fbw / 2;
 	return e->hi - e->lo > 2 * h ? -(e->lo + e->hi) / 4 * 2 : e->lo < -h ? -h - e->lo : e->hi > h ? h - e->hi : 0;
 }
+/* the border's pieces on the scale of the frame's first line: with another one the next frame is scanned and drawn whole */
+static void bd_scale(void)
+{
+	if (dw_sc && dw_sc != bd_sc) { bd_sc = dw_sc; *cc->last_sig = 0; }
+	dw_sc = 0;
+}
 /* the frame is drawn: the shift for the next one, which is drawn whole when it changed */
 static void dw_end(void)
 {
@@ -308,7 +463,160 @@ static void dw_end(void)
 	if (++dw_n >= DW_KEEP) { dw_n = 0; dw_old = dw_new; dw_new = none; }
 }
 
-/* ---- colours within a line ---- */
+/* ---- colours within a line ----
+ * A colour register written by the copper counts from its place on the line on (HRM 2: "The MOVE and SKIP instructions require two
+ * memory cycles", of the odd ones alone: 4 colour clocks, 8 lores pixels). cart/vecs.c vecs_render has a palette for each line, as it is at
+ * its end, and notes in lc_c what each move within the line changed. lc_set keeps the moves that lie within the pixels drawn, with
+ * their places, and adds the late ones, which count for the next line and show in the last pixels of this one. lc_draw sets the line's table
+ * (the frame CLUT's map, the palette's pixels, the HAM table) to the colours of the line's start and gives the pixels their colours from one
+ * move to the next, one entry of it changed at each: a line costs one pass whatever the number of its moves, and leaves the table as
+ * it was. A move shows from lores pixel 2 c of Denise's counter on, c its colour clock (cop_at), on AGA half a pixel later (WinUAE
+ * drawing.cpp expand_drga_early; the photograph of vAmigaTS Denise/Registers/COLOR rulevern on an A1200): vecs_render draws a lores line with
+ * twice the pixels for it. */
+static struct lcol lc_c[LCOL_N + LCOL_N];
+static int lc_n, lc_l, lc_w, lc_k;              /* moves, those of the line itself before the late ones; the line's pixels, lc_set's kind */
+static u32 lc_24[256];                          /* fewer than 8 bits a pixel: the palette in 24 bits (cart/vecs.c out_rgb) */
+static const struct cev *cw_ev;
+static u32 cw_en;
+#define LC_MAP (bw.direct == 2 && *bmc->clut_own)                /* the line goes through the frame CLUT's map */
+#define LC_REG(e) (EV_REG(e) - 0x180 < 0x40)
+static u32 lc_ix(u32 reg, u32 c3) { return ((reg - 0x180) >> 1) + (*cc->chip_aga ? c3 >> 13 << 5 : 0); }
+static u32 lc_px(u32 c) { return fbdepth < 8 ? c : pix24(c); }
+/* colour n of the line's palette is c from here on */
+static void lc_tab(u32 n, u32 c)
+{
+	struct rtab *const T = *cc->rtab;
+	u32 *const t = fbdepth < 8 ? lc_24 : T->pal, i;
+	const int k = lc_k & 3;
+	if (k > 1) {                                    /* cart/vecs.c ham_tab */
+		c = fbdepth >= 16 || (lc_k & LC_HB) ? pix24(c) : c;
+		if (k == 3) { if (n < 64) T->pal[n << 2] = c; }
+		else if (n < 16) for (i = n; i < 256; i += 64) T->pal[i] = c;
+		return;
+	}
+	if (k == 1 && n - 32 < 32) return;              /* half of colour n - 32, whatever stands there */
+	for (;;) {
+		if (LC_MAP) { struct xmt *const x = *cc->xm; const u16 e = *xm_at(x, c); x->map[n] = e ? (u8)(e - 1) : x->m0[n]; }
+		else t[n] = lc_px(c);
+		if (k != 1 || n >= 32) break;
+		n += 32; c = *cc->chip_aga ? c >> 1 & 0x7F7F7F : (c >> 5 & 0x070707) * 17;     /* half24 */
+	}
+	if ((lc_k & LC_ES) && n < 32) {                 /* ecs_shres_pal */
+		i = n < 16 ? 64 + n : 80 + n;
+		t[i] = lc_px(cc->ecs_shres24(c, 0)); t[i + 16] = lc_px(cc->ecs_shres24(c, 1));
+	}
+}
+static int lc_set(int n, u32 y, u32 e, u32 dm, int w, int hs, int res, int kind)
+{
+	struct rtab *const T = *cc->rtab;
+	const u16 *const r = T->r;
+	const struct cop_ln *const l = cc->line_cop(r, (u16)dm, y);
+	const struct cev *q = cw_ev + e, *const qe = cw_ev + cw_en;
+	const int add = ((*cc->chip_aga << res) >> 1) - hs, two = cc->cop_at(l, 127) == 254;      /* no cycle taken: cycle s is colour clock 2 s */
+	u16 c2 = r[0x104 >> 1], c3 = r[0x106 >> 1];
+	int i, m = 0, k;
+#define LC_AT(at) (((two ? 4 * (int)(at) - 4 : 2 * cc->cop_at(l, (int)(at) - 1)) << res) + add)
+	for (i = 0; i < n; i++) {
+		k = LC_AT(lc_c[i].at);
+		if (k <= 0) continue;                       /* before the first pixel */
+		if (m != i) lc_c[m] = lc_c[i];
+		lc_c[m++].at = (u32)(k < w ? k : w);
+	}
+	lc_l = m;
+	for (; q < qe && EV_LATE(*q) && q->line == (u16)(y + 1); q++) {
+		if (EV_REG(*q) == 0x104) c2 = q->val;
+		if (EV_REG(*q) == 0x106) c3 = q->val;
+		if (!LC_REG(*q)) continue;
+		k = LC_AT(EV_PL(*q));
+		if (k >= w || m >= 2 * LCOL_N) break;
+		n = (int)lc_ix(EV_REG(*q), c3);
+		lc_c[m].rgb = T->fpal[n]; lc_c[m].n = (u32)n; lc_c[m].at = (u32)(k > 0 ? k : 0);
+		if (cc->aga_setcol(T->fpal, (EV_REG(*q) - 0x180) >> 1, q->val, c3, c2)) { lc_c[m].nw = T->fpal[n]; m++; }
+	}
+	for (i = m; i-- > lc_l; ) T->fpal[lc_c[i].n] = lc_c[i].rgb;             /* the late ones are the next line's */
+	lc_n = m; lc_w = w; lc_k = kind;
+	return m;
+}
+/* n pixels through the frame CLUT's map, in place (cart/vecs.c map8) */
+static inline void lc_map(u8 *p, int n, const u8 *t)
+{
+	u32 v = 0;
+#define LC_1 "move.b (%0),%1; move.b (%2,%1.l),(%0)+; "
+	for (; n >= 4; n -= 4) __asm__ volatile(LC_1 LC_1 LC_1 LC_1 : "+a"(p), "+d"(v) : "a"(t) : "cc", "memory");
+	for (; n > 0; n--) __asm__ volatile(LC_1 : "+a"(p), "+d"(v) : "a"(t) : "cc", "memory");
+}
+static int lc_draw(u8 *raw, int skip, int nsp)
+{
+	struct rtab *const T = *cc->rtab;
+	const u32 *const f = T->fpal;
+	u32 *const o = *cc->rgbl + skip;
+	u8 *const L = raw + skip;
+	const int ham = lc_k & 2, dec = (lc_k & (LC_ES | LC_DEC)) == (LC_ES | LC_DEC);         /* the pixels are half as many already */
+	const int by = fbdepth == 8 && (!ham || (lc_k & LC_HB)), w = lc_w >> dec, map = LC_MAP;
+	const u32 *const t = ham || fbdepth >= 8 ? T->pal : lc_24, *const keep = T->t4;
+	struct xmt *const x = *cc->xm;
+	const struct lcol *q, *const qe = lc_c + lc_n;
+	u32 had[8] = { 0, 0, 0, 0, 0, 0, 0, 0 }, v, h = 0;
+	int i, a = ham ? -skip : 0, b;
+	if (t == lc_24) {
+		for (i = 0; i < 256; i++) lc_24[i] = f[i];
+		for (i = lc_k & 3 || lc_k & LC_ES ? 32 : 0; i--; ) lc_tab((u32)i, f[i]);
+	}
+	for (q = lc_c; q < qe; q++) if (!(had[q->n >> 5] >> (q->n & 31) & 1)) { had[q->n >> 5] |= 1u << (q->n & 31); lc_tab(q->n, q->rgb); }
+	if (ham) h = t[0];
+	for (q = lc_c; ; q++) {
+		b = q < qe ? (int)q->at >> dec : w;
+		if (a < b) {
+			const u8 *s = L + a, *const e = L + b;
+			if (by) {
+				u8 *d = L + a;
+				if (map) lc_map(d, b - a, x->map);
+				else if (ham) for (; s < e; ) { v = *s++; h = (h & keep[v]) | t[v]; *d++ = (u8)h; }
+				else for (; s < e; ) { v = *s++; *d++ = (u8)t[v]; }
+			} else {
+				u32 *d = o + a;
+				if (ham) for (; s < e; ) { v = *s++; h = (h & keep[v]) | t[v]; *d++ = h; }
+				else for (; s < e; ) { v = *s++; *d++ = t[v]; }
+			}
+			a = b;
+		}
+		if (q >= qe) break;
+		if (map && !(lc_k & 1)) { const u16 g = *xm_at(x, q->nw); x->map[q->n] = g ? (u8)(g - 1) : x->m0[q->n]; }
+		else lc_tab(q->n, q->nw);
+	}
+	/* HAM holds its colour under a sprite: its pixels last, each with the colour at its place */
+	if (ham) for (i = 0; i < nsp; i++) {
+		const u32 at = T->spx[i], n = (*cc->spc)[i];
+		v = f[n];
+		for (q = qe; q-- > lc_c; ) if (q->n == n) { if (q->at <= at) { v = q->nw; break; } v = q->rgb; }
+		if (fbdepth >= 16 || by) v = pix24(v);
+		if (by) L[at] = (u8)v; else o[at] = v;
+	}
+	for (i = lc_n; i-- > lc_l; ) lc_tab(lc_c[i].n, lc_c[i].rgb);            /* the late ones are the next line's */
+	return !by;
+}
+static u32 lc_top(const struct cev *ev, u32 k, const u16 *r, u32 hs, u16 *c)
+{
+	struct rtab *const T = *cc->rtab;
+	u32 *const p = T->refpal, i, j, to, hit = 0;
+	u16 c2, c3;
+	for (j = k; j && ev[j - 1].line == ev[k - 1].line; j--) if (LC_REG(ev[j - 1]) && 4 * EV_AT(ev[j - 1]) > hs + 4) hit = 1;
+	if (!hit) return 0;
+	for (to = k; ; to = j) {                        /* twice: to its end, is one of them another colour; to its start */
+		for (i = 0; i < 256; i++) p[i] = T->pal0[i];
+		for (c2 = r[0x104 >> 1], c3 = r[0x106 >> 1], i = 0; i < to; i++) {
+			const u32 reg = EV_REG(ev[i]);
+			if (reg == 0x104) c2 = ev[i].val;
+			else if (reg == 0x106) c3 = ev[i].val;
+			else if (LC_REG(ev[i]) && cc->aga_setcol(p, (reg - 0x180) >> 1, ev[i].val, c3, c2) && i >= j && 4 * EV_AT(ev[i]) > hs + 4) hit = 2;
+		}
+		if (to == j) break;
+		if (hit < 2) return 0;
+	}
+	c[0] = c2; c[1] = c3;
+	return j + 1;
+}
+
 
 /* ---- CPU writes at their line ----
  * "On those occasions when the Copper's instructions do not suffice, you can interrupt the 680x0 and use its instruction
@@ -363,7 +671,8 @@ static u32 cw_ps[256], cw_pe[256];              /* the palette as it came; as th
 static u16 cw_cl[512], cw_cv[256];              /* the copper's last move: line (CW_NONE: none), value */
 static u8 cw_arm, cw_rarm;
 static struct { u32 n; struct cev e[CW_EV + 5 * CW_N]; } cw_l;     /* a colour: twice with BPLCON3, and that back at its line's end */
-static const struct cev *cw_ev;                 /* the frame's moves as they are drawn: the copper's, or cw_l */
+static const struct cev *cw_ev;                 /* the frame's moves as they are drawn: the copper's, or cw_l; */
+static u32 cw_en;                               /* how many */
 static struct cslot *cw_slot;                   /* the copper's list: its signatures are not the merged one's */
 static u32 cw_now(u32 k)                        /* key k's value: a colour, or a cell, with a sprite's arming in bit 16 */
 {
@@ -563,7 +872,7 @@ static const struct evl *cw_merge(const struct cev *ev, u32 nev, u16 *r)
 	const struct cwe *a, *b;
 	const u32 f = *cc->ci_frame, w = cw_b1 - cw_b0 > CW_LONG ? 1 : 4;
 	u32 i, j, k, m, n, t, v, arm, c2, c3, w3, lo, any = 0, cop;
-	cw_ev = ev;
+	cw_ev = ev; cw_en = nev;
 	cw_b0 = cw_b1 = CW_LINES;
 	cw_go = cw_bl && (u16)(cw_t2 - bmc->t2()) < CW_GAP;
 	if (c->fr != f) { p = c; c = 0; }               /* no write in the picture yet */
@@ -658,7 +967,7 @@ static const struct evl *cw_merge(const struct cev *ev, u32 nev, u16 *r)
 		if (c2 != c3) cw_put(&n, ln, 0x106, c2 = c3);
 	}
 	while (j < nev) cw_l.e[n++] = ev[j++];
-	cw_l.n = n; cw_on = 1; cw_ev = cw_l.e;
+	cw_l.n = cw_en = n; cw_on = 1; cw_ev = cw_l.e;
 	return (const struct evl *)(const void *)&cw_l;
 }
 /* the copper's last move to key k stands: no write of the CPU came after it in this frame */
@@ -1346,6 +1655,7 @@ static const struct ch_ops ops = {
 	.dw_line = dw_line,
 
 	/* colours within a line */
+	.lcol = lc_c, .lc_set = lc_set, .lc_draw = lc_draw, .lc_top = lc_top,
 
 	/* CPU writes at their line */
 	.cw_write = cw_write, .cw_irq = cw_irq, .cw_merge = cw_merge, .cw_line = cw_line, .cw_back = cw_back,
