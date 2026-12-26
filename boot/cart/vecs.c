@@ -5306,7 +5306,7 @@ static __attribute__((noinline, optimize("Os"))) void rnd_keep(const u16 *r, con
 	for (; q < end; q++) {
 		k = EV_REG(*q);
 		if (k == 0x106) b3 = q->val;
-		else for (i = 0; i < sizeof kept; i++) if ((u8)k == kept[i]) custom_write(k, q->val);
+		else if (k - 0x08E < 8 || k - 0x100 < 0x0E || k - 0x118 < 4 || k == 0x1E4 || k == 0x1FC) custom_write(k, q->val);
 	}
 	CW(0x100) = (u16)((CR(0x100) & ~6) | c0);
 	CW(0x106) = CON3_KEPT(c3, b3);
