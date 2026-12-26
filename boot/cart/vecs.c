@@ -968,6 +968,7 @@ static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
  * reader's: the frame's turn is made behind it (copper_run) */
 static u8 cl_rd = 0xFF;                      /* the kept list a render draws from; 0xFF: none, or not yet */
 static __attribute__((noinline, optimize("Os"))) int cl_room(void) { return mb_set && mbit_self == 1 && !(rnd_band & 4) && !cl_s[0].big; }     /* for another one beside it */
+static u32 ev_half, ci_half;                 /* half the room for a list's moves, for its acting ones (rnd_alloc) */
 static u8 ci_rd;                             /* bit 0: a list is being read; bit 1: a frame began meanwhile */
 static __attribute__((noinline, optimize("Os"))) void ci_turn(void)
 {
@@ -3612,7 +3613,6 @@ static const u8 bwsh[4] = { 0, 1, 1, 2 };        /* FMODE bits 1-0: bitplane fet
 #define CI_CHIP 512
 static struct cev *ev_buf;            /* read into a local (ev) by its users: a global pointer is loaded again at every use */
 static u32 ev_max;                    /* none (0) before rnd_alloc */
-static u32 ev_half, ci_half;           /* half the room taken */
 /* Copper list reuse: copper_run reads a list again only when it may give other moves.
  * A list's moves and ci moves are kept (struct cslot) with the key they were read under: its address (cop_lc), COP2LC, the line it was started on and the cells
  * copper_run starts from (BPLCON0, FMODE, DDFSTRT/STOP, DIWSTRT/STOP, DMACON's bitplane DMA bits, the chip set: the
