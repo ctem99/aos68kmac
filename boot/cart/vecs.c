@@ -966,7 +966,7 @@ static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
  * from then on each ran in the other's field. For the same reason one that is not kept makes no move until it is read: by the tick the
  * render is left for (cop_read), into the room that the render does not use (cl_rd) */
 static u8 cl_rd = 0xFF;                      /* the kept list a render draws from; 0xFF: none, or not yet */
-static int cl_room(void) { return mb_set && mbit_self == 1 && !(rnd_band & 4) && !cl_s[0].big; }     /* for another one beside it */
+static __attribute__((noinline, optimize("Os"))) int cl_room(void) { return mb_set && mbit_self == 1 && !(rnd_band & 4) && !cl_s[0].big; }     /* for another one beside it */
 static __attribute__((noinline, optimize("Os"))) void ci_turn(void)
 {
 	struct cslot *s = cl_s;
@@ -1682,6 +1682,46 @@ static __attribute__((noinline, optimize("Os"))) void cop_read(void)
 	__asm__ volatile ("move.w #0x2600,%%sr" ::: "memory", "cc");
 	in_render = 0;
 }
+/* A render over code at ipl, begun or gone on with until it is through or left */
+static __attribute__((noinline, optimize("Os"))) void rnd_run(int ipl)
+{
+	/* Draw at IPL 3, not 6: VIA1 ticks and ADB bytes (IPL 6), the sound chip (5) and the SCC
+	 * receive interrupt (4) nest during a long redraw, so time, input and serial input keep
+	 * going; in_render stops a nested tick from rendering. An Amiga interrupt that is due
+	 * has the render left for it (A render beside the program). */
+	static u32 dt, v0;                           /* its time so far, the frame it began in */
+	static u8 polled;
+	u32 t0 = clk_now();
+	in_render = 1;
+	if (rnd_on) { rnd_want = 0; co_sw(&rnd_sp); }
+	else {
+		dt = 0; v0 = vbl_n; polled = (u8)(vbr_virt0 && beam_rd);
+		render_due = 0; render_late = 0; beam_rd = 0;
+		rnd_go(ipl, 0, 0); rnd_on = 1; rnd_want = 0;
+		co_new(&rnd_sp, rnd_co, (u32)istack + CO_RND);
+	}
+	in_render = 0;
+	dt += clk_since(t0);                         /* a full redraw can take longer than T2 */
+	if (rnd_on) { render_wait = 0; cop_read(); beam_live(); return; }     /* a frame that began in it: its list, its moves so far */
+	beam_n = (u8)(beam_n + polled);
+	if (vbl_n != v0 && (~intena & 0x4020)) fld_late = 1;     /* else its VERTB was let in: VERTB_LATE tells */
+	if (polled && vbl_n != v0) {                   /* ran into the next frame of a beam poll: that frame undrawn (beam_rd) */
+		render_due = 0;
+		if (beam_pc) { beam_hold = 3; beam_see = 0; }
+	}
+	{
+		rnd_clk += dt; if (dt > rnd_max) rnd_max = dt;
+		if (render_div == UPD_AUTO) {                /* Display Updates Automatic (render_cur, AU_UP) */
+			au_clk += dt;
+			if (++au_n == AU_RENDERS) {
+				u32 m = au_clk / AU_RENDERS;
+				if (m > AU_UP) render_cur = 2;
+				else if (m < AU_DOWN) render_cur = 1;
+				au_n = 0; au_clk = 0;
+			}
+		}
+	}
+}
 static int vecs_service1(int ipl, u32 pc, u32 fv)
 {
 	const u16 ir_in = intreq;            /* INTREQ as this tick found it (for the never-cleared check) */
@@ -1781,45 +1821,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		 * without either when the frame before passed its wait undrawn (render_late: code at level
 		 * 3 or above from there to its end); or after 320 lines of waiting (render_wait; it restarts
 		 * at each frame, so only while every second frame is drawn). */
-		if (rnd_on ? (vb_wait(lines), !in_render && rnd_go(ipl, lines, pc)) : render_ok(ipl, lines, pc) && fld_ok()) {
-			/* Draw at IPL 3, not 6: VIA1 ticks and ADB bytes (IPL 6), the sound chip (5) and the SCC
-			 * receive interrupt (4) nest during a long redraw, so time, input and serial input keep
-			 * going; in_render stops a nested tick from rendering. An Amiga interrupt that is due
-			 * has the render left for it (A render beside the program). */
-			static u32 dt, v0;                           /* its time so far, the frame it began in */
-			static u8 polled;
-			u32 t0 = clk_now();
-			in_render = 1;
-			if (rnd_on) { rnd_want = 0; co_sw(&rnd_sp); }
-			else {
-				dt = 0; v0 = vbl_n; polled = (u8)(vbr_virt0 && beam_rd);
-				render_due = 0; render_late = 0; beam_rd = 0;
-				rnd_go(ipl, 0, 0); rnd_on = 1; rnd_want = 0;
-				co_new(&rnd_sp, rnd_co, (u32)istack + CO_RND);
-			}
-			in_render = 0;
-			dt += clk_since(t0);                         /* a full redraw can take longer than T2 */
-			if (rnd_on) { render_wait = 0; cop_read(); beam_live(); goto left; }     /* a frame that began in it: its list, its moves so far */
-			beam_n = (u8)(beam_n + polled);
-			if (vbl_n != v0 && (~intena & 0x4020)) fld_late = 1;     /* else its VERTB was let in: VERTB_LATE tells */
-			if (polled && vbl_n != v0) {                   /* ran into the next frame of a beam poll: that frame undrawn (beam_rd) */
-				render_due = 0;
-				if (beam_pc) { beam_hold = 3; beam_see = 0; }
-			}
-			{
-				rnd_clk += dt; if (dt > rnd_max) rnd_max = dt;
-				if (render_div == UPD_AUTO) {                /* Display Updates Automatic (render_cur, AU_UP) */
-					au_clk += dt;
-					if (++au_n == AU_RENDERS) {
-						u32 m = au_clk / AU_RENDERS;
-						if (m > AU_UP) render_cur = 2;
-						else if (m < AU_DOWN) render_cur = 1;
-						au_n = 0; au_clk = 0;
-					}
-				}
-			}
-		left:	;
-		}
+		if (rnd_on ? (vb_wait(lines), !in_render && rnd_go(ipl, lines, pc)) : render_ok(ipl, lines, pc) && fld_ok()) rnd_run(ipl);
 	}
 	if (!BEAM_STOPPED()) {                   /* ERSY: the counters stand (beam_live) */
 	CW(0x004) = (u16)(lof | (chip_aga ? 0x2300 : chip_ecs ? 0x2000 : 0) | (chip_ntsc << 12) | ((vpos_c >> 8) & 7));   /* VPOSR: LOF + V10-V8 (hard_c:154); Agnus id 0 (OCS PAL), $20 (ECS 8372 PAL) or $23 (Alice PAL), $10 more for NTSC (hard_c:160-162; WinUAE custom.cpp VPOSR 2516-2517) */
