@@ -850,6 +850,7 @@ static u16 cop_jl, cop_pl;                   /* 0: none; the last strobe's line 
 static u32 cop_jp;
 static u8 cop_js;
 #define COP_JN 8
+#define COP_MID 29                           /* the place on its line a strobe counts from: behind what the CPU wrote on it before (EV_AT, chips/chips.c cw_merge) */
 #define COP_TOP 20                           /* 0 for one above this, where no picture is and no sprite is fetched ([HRM] hard_4): the
                                               * same list then, whatever line of the vertical blank a program's handler comes to */
 /* The copper's DMA is off and a start fell due since it went off: at a frame's line 0 (bit 0) or by a strobe (bit 2; bit 1:
@@ -3648,6 +3649,7 @@ static u32 copper_run(void)
 	}
 	line = (u16)(cl_k[8] >> 16); jl = (u16)cl_k[8];         /* as the key has them: a tick may begin a frame meanwhile */
 	fl = jl ? jl : frame_lines;
+	if (line) sl = COP_MID;
 	cop_halt = 0;
 	cl_rs = pc;
 	ev = ev_buf;
@@ -3721,7 +3723,7 @@ again:
 	}
 	if (jl && fl == jl) {                       /* the strobe expected */
 		pc = cl_range(s, pc, cl_k[7] & chip_mask);
-		line = (u16)jl; sl = 0; fl = frame_lines; cop_halt = 0;
+		line = (u16)jl; sl = COP_MID; fl = frame_lines; cop_halt = 0;
 		COP_L();
 		goto again;
 	}
