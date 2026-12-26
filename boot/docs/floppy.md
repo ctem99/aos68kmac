@@ -255,6 +255,6 @@ disk, else 10. Workbench: a failure is shown in a requester.
 ### Limits of the Mac's drive
 
 - Without a SWIM2 controller or a drive the device does not open: PCFD: and MACFD: then stay without a filesystem, and nothing asks for a disk.
-- The controller has no DMA. While a sector is moved the processor does nothing else. Sound may break and serial and MIDI input may lose bytes
-  while a disk is read, written or formatted. The clock stays right.
+- The controller has no DMA and little time to spare: while a sector is moved the processor does nothing else. Sound may break and serial and
+  MIDI input may lose bytes while a disk is read, written or formatted. The clock stays right.
 - The disk drive's data path has run in an emulator only (MAME's Quadra 800).
