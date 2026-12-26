@@ -770,8 +770,9 @@ fix_tab:
 	.long	goaway_eth, goaway_eth_end, goaway_eth_end	/* a Mac without Ethernet */
 	.long	0
 
-/* trace (vector 9): end of a traced write to the custom page or a CIA page (IPL 7 as above) */
-	.globl	trace_hook, trace_orig
+/* trace (vector 9): end of a traced write to the custom page or a CIA page (IPL 7 as above). An instruction that the program
+ * traces, trapped or not, goes on to its own vector 9 */
+	.globl	trace_hook
 trace_hook:
 	ori.w	#0x0700, %sr
 	ISTACKM	trace_sp, 2
@@ -779,17 +780,30 @@ trace_hook:
 	move.l	16(%sp), -(%sp)			/* the frame */
 	jsr	trace_c
 	addq.l	#4, %sp
-	tst.l	%d0
-	beq.s	2f
-	tst.b	irq_new
+	cmp.w	#0x0800, trace_ipl		/* T1 or T0: the program traces, too, or alone */
+	bhs.s	2f
+1:	tst.b	irq_new
 	bmi.s	trap_irq
-	moveq	#1, %d0
-2:
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
 	move.l	(%sp), %sp
-	beq.s	1f
 	rte
-1:	jmp	([trace_orig])
+2:	clr.l	-(%sp)
+	move.l	20(%sp), -(%sp)			/* the frame */
+	jsr	trace_give			/* chip.c: the frame that enters the program's vector 9 */
+	addq.l	#8, %sp
+	subq.l	#1, %d0
+	bcs.s	1b
+	beq.s	3f
+	addq.l	#1, %d0
+	move.l	%d0, 16(%sp)
+	tst.b	irq_new
+	bpl.w	.Ldone
+	move.l	%d0, %a0
+	move.l	%d0, %a1			/* a frame of format 0 already */
+	bra.s	.Ltrap_a1
+3:	movem.l	(%sp)+, %d0-%d1/%a0-%a1
+	move.l	(%sp), %sp			/* no room for the handler: vecs.c exc_report, the restart */
+	bra.w	exc_hook
 /* the write of a trap just completed set INTENA or INTREQ bits (chip.c irq_new): the interrupt that is due now is
  * dispatched, its level's frame (format 0, which l6_disp's handlers return with) made of the trap's at that one's end:
  * format 2 (the trace, 12 bytes) or 7 (the access fault, 60) */
@@ -802,7 +816,9 @@ trap_irq:
 	move.b	12(%a0), %d0			/* SSW CP, CU, CT, CM: RTE has more to do with it, the next tick dispatches */
 	and.b	#0xF0, %d0
 	bne.w	.Ldone
-1:	move.l	%a1, -(%sp)
+1:
+.Ltrap_a1:
+	move.l	%a1, -(%sp)
 	moveq	#7, %d0				/* 7 too while an instruction is let through and traced (chip.c tracing) */
 	and.b	(%a0), %d0
 	move.l	%d0, -(%sp)
@@ -943,7 +959,8 @@ aline_hook:
 1:	tst.l	%d2
 2:	move.w	%ccr, %d3			/* N, Z as the MOVE sets them, V and C clear; X kept */
 	and.b	#0x0F, %d3
-	and.b	#0xF0, 1(%a0)
+	and.w	#0xFFF0, (%a0)
+	bmi.w	.Lal_tr				/* T1: the program traces it */
 	or.b	%d3, 1(%a0)
 	move.l	%a1, %d3
 	sub.l	#0x00DFF000, %d3
@@ -1001,6 +1018,9 @@ aline_hook:
 	addq.l	#4, %sp
 	move.l	(%sp), %sp
 	rte
+.Lal_tr:					/* traced: aline_wb takes any address; the instruction's own is kept for the trace */
+	or.b	%d3, 1(%a0)
+	move.l	%d0, %a4
 .Lal_slow:
 	moveq	#0, %d3
 	move.w	(%a0), %d3
@@ -1015,9 +1035,23 @@ aline_hook:
 	move.l	%a0, trap_fr
 	jsr	aline_wb			/* (address, value, size, sr) */
 	lea	16(%sp), %sp
+	move.l	64(%sp), %a0
+	tst.b	(%a0)
+	bmi.s	1f
 	tst.b	irq_new
 	bpl.s	.Lal_done
 	addq.l	#1, aline_n
+	bra.s	.Lal_disp
+1:	addq.l	#1, aline_n			/* on to the program's vector 9: chip.c trace_give */
+	move.l	%a4, -(%sp)
+	move.l	68(%sp), -(%sp)			/* the frame */
+	jsr	trace_give
+	addq.l	#8, %sp
+	subq.l	#4, 64(%sp)			/* the trace's own frame */
+	subq.l	#1, %d0
+	beq.w	.Lal_pass			/* no room for its handler */
+	addq.l	#1, %d0
+	move.l	%d0, 64(%sp)
 	bra.s	.Lal_disp
 .Lal_blt:					/* a program back at the rows of its blit (chip.c blit_park)? */
 	sub.l	#blt_al, %d0
@@ -1524,7 +1558,6 @@ sstate_orig:	.long	0
 ires_orig:	.long	0
 	.globl	super_probe_c
 super_probe_c:	.long	0
-trace_orig:	.long	0
 l6_sp:		.long	0			/* ISTACKM: the interrupted sp of each handler */
 acc_sp:		.long	0
 trace_sp:	.long	0

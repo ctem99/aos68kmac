@@ -1,4 +1,4 @@
-/* Floppy: disk images (ADF, 901120 bytes) into the floppy drives DF0:-DF3: and out again
+/* Floppy: disk images (ADF: 901120 bytes, or an extended image with raw tracks) into the floppy drives DF0:-DF3: and out again
  * (C:Floppy; Workbench tool "Floppy", amiga/install.py). The drives are trackdisk.device units
  * on images in RAM (cart/floppy/trackdisk.c); this program talks to it through its private
  * commands TDX_INSERT, TDX_INFO, TDX_PROTECT and TDX_SAVED.
@@ -26,6 +26,7 @@ typedef unsigned int u32;
 typedef int s32;
 
 #define ADF_SIZE   901120
+#define EXT_MAX    (4u << 20)            /* the longest extended image (cart/floppy/fd.h) */
 #define NAME_LEN   112
 #define TDX_INSERT  0xB0F0
 #define TDX_INFO    0xB0F1
@@ -50,7 +51,7 @@ static const struct {
 	" no drive\n", " no disk\n", ", write protected", ", modified", " (SCSI ID ", "\n", ": ",
 	" inserted ", " ejected\n", " written", " to ", " write protected\n", " not write protected\n",
 	"Not inserted: ", "Not ejected: ", "Not saved: ", "Not protected: ", "Not opened: ", " (", ")\n",
-	"not an 880 KB disk image", "no file of its own; SAVE names a file", "not enough memory", "no drive", "no image", "no disk",
+	"not a floppy disk image", "no file of its own; SAVE names a file", "not enough memory", "no drive", "no image", "no disk",
 	"Floppy", "Continue", "%s", "Insert Disk Image", "#?.adf",
 };
 
@@ -138,6 +139,15 @@ static int td_do(struct td *t, u16 cmd, u32 data, u32 len, u32 off, u32 count, u
 	return (int)(signed char)io[31];
 }
 struct info { u32 flags, counter; char name[NAME_LEN]; };
+/* the extended image in drive u (cart/floppy/drive.c FDINFO: flags, whose bits 24-31 are its buffer's size in 32 KB, and the
+ * buffer, at whose end the image's length stands), its length in *len; 0: a disk of 880 KB */
+static const u8 *ext_image(int u, u32 *len)
+{
+	volatile u32 *r = (volatile u32 *)0x00F7F400 + 4 + 32 * u;
+	u32 n = r[0] >> 24 << 15;
+	*len = n ? *(volatile u32 *)(r[1] + n - 4) : ADF_SIZE;
+	return n ? (const u8 *)r[1] : 0;
+}
 
 /* a packet (dos/dosextens.h) to the filesystem of DFu:; its result, 1 when none is started */
 static u32 fs_packet(int u, u32 type, u32 arg)
@@ -172,24 +182,32 @@ static void fs_uninhibit(int u, int inhibited) { if (inhibited) fs_packet(u, 31,
 static int save(struct td *t, int u, const struct info *in, const char *file)
 {
 	u8 *b;
-	u32 fh, n;
+	u32 fh, n, len, now;
+	int e, ext = ext_image(u, &len) != 0;
 	if (!file) {
 		if (!is_dos_src(in->flags)) { put(S.not_saved); put_drive(u); put(S.lp); put(S.nofile); put(S.rp); return -1; }
 		file = in->name;
 	}
-	b = (u8 *)ca(exec, -198, ADF_SIZE, 1, 0, 0);                        /* AllocMem(MEMF_PUBLIC) */
+	b = (u8 *)ca(exec, -198, len, 1, 0, 0);                             /* AllocMem(MEMF_PUBLIC) */
 	if (!b) { put(S.not_saved); put_drive(u); put(S.lp); put(S.nomem); put(S.rp); return -1; }
-	if (td_do(t, CMD_READ, (u32)b, ADF_SIZE, 0, 0, 0)) { ca(exec, -210, ADF_SIZE, 0, 0, (u32)b); put(S.not_saved); put_drive(u); put(S.lp); put(S.noimage); put(S.rp); return -1; }
+	if (ext) {                                                    /* the file as it lies in the drive's memory */
+		const u8 *img;
+		ca(exec, -132, 0, 0, 0, 0);                           /* Forbid */
+		e = !(img = ext_image(u, &now)) || now != len;
+		if (!e) ca(exec, -624, len, 0, (u32)img, (u32)b);      /* CopyMem */
+		ca(exec, -138, 0, 0, 0, 0);                           /* Permit */
+	} else e = td_do(t, CMD_READ, (u32)b, len, 0, 0, 0);
+	if (e) { ca(exec, -210, len, 0, 0, (u32)b); put(S.not_saved); put_drive(u); put(S.lp); put(S.noimage); put(S.rp); return -1; }
 	fh = dc(-30, (u32)file, 1006, 0, 0);                          /* Open(MODE_NEWFILE) */
-	n = fh ? dc(-48, fh, (u32)b, ADF_SIZE, 0) : 0;                 /* Write */
-	if (!fh || n != ADF_SIZE) {
+	n = fh ? dc(-48, fh, (u32)b, len, 0) : 0;                 /* Write */
+	if (!fh || n != len) {
 		put(S.not_saved); put_drive(u); put(S.lp); put(file); put(S.colon); put_ioerr(); put(S.rp);
 		if (fh) dc(-36, fh, 0, 0, 0);
-		ca(exec, -210, ADF_SIZE, 0, 0, (u32)b);
+		ca(exec, -210, len, 0, 0, (u32)b);
 		return -1;
 	}
 	dc(-36, fh, 0, 0, 0);
-	ca(exec, -210, ADF_SIZE, 0, 0, (u32)b);
+	ca(exec, -210, len, 0, 0, (u32)b);
 	if (file == in->name) td_do(t, TDX_SAVED, 0, 0, 0, 0, 0);
 	put_drive(u); put(S.saved); put(S.to); put(file); put(S.nl);
 	return 0;
@@ -221,7 +239,7 @@ static int insert(int u, const char *file, int prot, int nosave)
 {
 	struct td t;
 	u8 *b = 0;
-	u32 lock, fh = 0, ok = 0;
+	u32 lock, fh = 0, ok = 0, len = 0;
 	int inhibited;
 	static u32 fib[65];                                                /* FileInfoBlock, 260 bytes, longword aligned */
 	static char path[NAME_LEN];
@@ -229,23 +247,26 @@ static int insert(int u, const char *file, int prot, int nosave)
 	lock = dc(-84, (u32)file, (u32)-2, 0, 0);                     /* Lock(ACCESS_READ) */
 	if (!lock || !dc(-102, lock, (u32)fib, 0, 0)) goto ioerr;    /* Examine */
 	if (wb && !fib[31]) { ok = !eject(&t, u, nosave); goto out; }        /* fib_Size at +124 */
-	if (fib[31] != ADF_SIZE) {
+	len = fib[31];
+	if (len != ADF_SIZE && (len < 648 || len > EXT_MAX)) {
+bad:
 		put(S.not_inserted); put_drive(u); put(S.lp); put(file); put(S.colon); put(S.badsize); put(S.rp);
 		goto out;
 	}
 	if (!dc(-402, lock, (u32)path, NAME_LEN, 0)) { u32 i; for (i = 0; i < NAME_LEN - 1 && file[i]; i++) path[i] = file[i]; path[i] = 0; }   /* NameFromLock */
-	b = (u8 *)ca(exec, -198, ADF_SIZE, 1, 0, 0);
+	b = (u8 *)ca(exec, -198, len, 1, 0, 0);
 	if (!b) { put(S.not_inserted); put_drive(u); put(S.lp); put(S.nomem); put(S.rp); goto out; }
 	fh = dc(-30, (u32)file, 1005, 0, 0);                          /* Open(MODE_OLDFILE) */
-	if (!fh || dc(-42, fh, (u32)b, ADF_SIZE, 0) != ADF_SIZE) goto ioerr;   /* Read */
+	if (!fh || (u32)dc(-42, fh, (u32)b, len, 0) != len) goto ioerr;   /* Read */
+	if (len != ADF_SIZE && (*(u32 *)b != 0x5541452D || (b[4] != '1' && b[4] != '-'))) goto bad;      /* "UAE-1ADF", "UAE--ADF" */
 	if (before_out(&t, u, nosave, &inhibited) == 0) {
 		int e;
 		if (!inhibited) {                                     /* still written to: the drive empty for 2 s, as by hand */
 			td_do(&t, TD_EJECT, 0, 1, 0, 0, 0);
 			dc(-198, 100, 0, 0, 0);                       /* Delay */
 		}
-		e = td_do(&t, TDX_INSERT, (u32)b, ADF_SIZE, prot ? 1 : 0, FD_SRC_FILE, (u32)path);
-		if (e) { put(S.not_inserted); put_drive(u); put(S.lp); put(S.nomem); put(S.rp); }
+		e = td_do(&t, TDX_INSERT, (u32)b, len, prot ? 1 : 0, FD_SRC_FILE, (u32)path);
+		if (e) { put(S.not_inserted); put_drive(u); put(S.lp); put(e == -4 ? S.badsize : S.nomem); put(S.rp); }
 		else { put_drive(u); put(S.inserted); put(path); put(prot ? S.wprot : ""); put(S.nl); ok = 1; }
 	}
 	fs_uninhibit(u, inhibited);
@@ -255,7 +276,7 @@ ioerr:
 out:
 	if (fh) dc(-36, fh, 0, 0, 0);
 	if (lock) dc(-90, lock, 0, 0, 0);
-	if (b) ca(exec, -210, ADF_SIZE, 0, 0, (u32)b);
+	if (b) ca(exec, -210, len, 0, 0, (u32)b);
 	td_close(&t);
 	if (!ok) failed = 1;
 	return ok ? 0 : -1;
