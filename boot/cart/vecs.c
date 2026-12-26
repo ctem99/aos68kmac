@@ -5248,8 +5248,6 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	int bs = 0, bs0 = 0, bs1 = 0, pad = 0;             /* sprites in the border (BRDSPRT) */
 	int npl;                                    /* a line without bitplanes that is drawn all the same (chips/chips.c sp_line) */
 	int nlc;                                    /* moves of colours on the line (lcol) */
-	struct lcol *const lcol = co ? co->lcol : 0;
-	const int lcn = co ? LCOL_N : 0;            /* the room there */
 	u32 lcm = 0x200;                            /* the least reg of a move that can lie within the line */
 	s32 adv1 = 0, adv2 = 0;
 	s16 mod1 = 0, mod2 = 0;
@@ -5527,14 +5525,16 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			r[reg >> 1] = ev[e].val;
 			if (reg >= 0xE0 && reg < 0x100) { p = (reg - 0xE0) >> 2; pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p]; }
 			else if (reg >= 0x180 && reg < 0x1C0) {
-				u32 n = ((reg - 0x180) >> 1) + (chip_aga ? r[0x106 >> 1] >> 8 & 0xE0 : 0), o = T->fpal[n];
-				if (s_multi && aga_setcol(T->fpal, (u32)(reg - 0x180) >> 1, ev[e].val, r[0x106 >> 1], r[0x104 >> 1])) {
-					palok = 0;
-					if (ev[e].reg >= lcm) {
-						if (!EV_LATE(ev[e]) && nlc < lcn) { struct lcol *const q = &lcol[nlc++]; q->rgb = o; q->nw = T->fpal[n]; q->at = EV_PL(ev[e]); q->n = n; }
+				if (s_multi) {
+					const u32 n = ((reg - 0x180) >> 1) + (chip_aga ? r[0x106 >> 1] >> 8 & 0xE0 : 0), o = T->fpal[n];
+					if (aga_setcol(T->fpal, (u32)(reg - 0x180) >> 1, ev[e].val, r[0x106 >> 1], r[0x104 >> 1])) {
+						palok = 0;
+						if (ev[e].reg >= lcm) {
+							if (co && !EV_LATE(ev[e]) && nlc < LCOL_N) { struct lcol *const q = &co->lcol[nlc++]; q->rgb = o; q->nw = T->fpal[n]; q->at = EV_PL(ev[e]); q->n = n; }
+						}
+						else if (ev[e].reg < 0x200) nlc = 0;  /* the CPU's: from the line's start, and the moves before it too */
+						if (direct == 2 && e >= xm_k0) xm_mark(reg, r[0x106 >> 1]);     /* the frame CLUT's map */
 					}
-					else if (ev[e].reg < 0x200) nlc = 0;      /* the CPU's: from the line's start, and the moves before it too */
-					if (direct == 2 && e >= xm_k0) xm_mark(reg, r[0x106 >> 1]);     /* the frame CLUT's map */
 				}
 			}
 			else if (reg == 0x8E || reg == 0x90) { r[0x1E4 >> 1] &= ~DIWH_ON; lcm = 0x200; }
