@@ -1038,6 +1038,7 @@ static __attribute__((noinline, optimize("Os"))) void blit_tick(int ipl, u32 pc)
  * program's (the line "level n interrupts to a program's handler" names it once per level). */
 static u8 ivec_ks;
 static u32 disp_said[8];             /* the program's handler of each level looked at (disp_set) */
+static u8 disp_new;                  /* the levels whose handler is yet to be named (disp_say) */
 static int disp_set(int b)
 {
 	u32 slot = 24u + alev[b], h = vbr_get((int)slot);
@@ -1054,10 +1055,16 @@ static int disp_set(int b)
 	if (disp_prog && disp_said[alev[b]] != h) {
 		disp_said[alev[b]] = h;
 		m68k_patch_handler(h);
-		if (said_n < 16) said_n++; else return b;
-		logf_("[vecs] level \017 interrupts to a program's handler at $\010\n", alev[b], h);
+		if (said_n < 16) { said_n++; disp_new |= (u8)(1 << alev[b]); }
 	}
 	return b;
+}
+/* its line, by a tick some time after: written before the handler was entered it held that interrupt up for 200 us */
+static __attribute__((noinline, optimize("Os"))) void disp_say(void)
+{
+	int l;
+	for (l = 1; l < 7; l++) if (disp_new >> l & 1) logf_("[vecs] level \017 interrupts to a program's handler at $\010\n", l, disp_said[l]);
+	disp_new = 0;
 }
 /* INTREQ bit b into the Amiga side from another interrupt (serial.device's SCC interrupt, IPL 7, cart.S
  * l6_disp): pending and enabled, its level above the interrupted ipl, not inside a tick (a tick
@@ -1074,10 +1081,36 @@ static inline __attribute__((always_inline)) int disp_take(int b)
 	irq_soft &= (u16)~(1u << b);
 	return disp_set(b);
 }
-int vecs_disp(int ipl, int b)
+/* ---- An interrupt that waits behind a handler ----
+ * Only a bit above the interrupted code's IPL is dispatched. On the chips one that waits is taken as soon as the IPL falls, at the RTE of the
+ * handler before it (M68040 UM, page 8-12), which the cartridge does not see when the handler is a program's own. So a real interrupt
+ * waits with it: VIA2, level 2 of the CPU, whose timer 1 flag stands always (wait_init) and whose enable bit is the switch. The CPU takes it
+ * when the IPL falls below 2, at macirq_hook, and wait_take dispatches what is due (wait_on: the switch is on). Nothing is written
+ * while nothing waits. Behind a level 1 handler, or in code that runs on at IPL 2 or more, the tick dispatches.
+ * The interrupted code gets on: at one place (wait_pc) each bit is taken once (wait_did) until a tick finds code below IPL 2, or a source
+ * faster than its handler here would let that code never run. One that a write raised (irq_soft) is no such source. */
+static volatile u8 *via2;                   /* 0: no VIA2 whose timer's flag comes */
+static u8 wait_on;
+static u16 wait_did;
+static u32 wait_pc;
+static __attribute__((noinline, optimize("Os"))) void wait_set(int on)
+{
+	if (!via2 || on == wait_on) return;
+	wait_on = (u8)on;
+	via2[vIER] = on ? 0xC0 : 0x40;
+}
+/* Bit b is entered next, or none (-1), over code at ipl: the switch for the others that are due. Returns b. IPL 6 or 7 */
+static __attribute__((noinline, optimize("Os"))) int wait_for(int ipl, int b)
+{
+	u16 p = intena & 0x4000 ? irq_due() : 0;
+	if (b >= 0) { p &= (u16)~(1u << b); ipl = alev[b]; }
+	wait_set(ipl > 1 && p);
+	return b;
+}
+__attribute__((optimize("Os"))) int vecs_disp(int ipl, int b)
 {
 	if (in_tick || !(intena & 0x4000) || !((intreq & intena) >> b & 1) || lev[b] <= ipl) return -1;
-	return disp_set(b);
+	return wait_for(ipl, disp_set(b));
 }
 
 /* The virtual CIAs' timers and TODs, counted by every tick with its elapsed VIA1 T2 clocks d and
@@ -1274,13 +1307,14 @@ static __attribute__((noinline, optimize("Os"))) void ev_next(void)
 /* The tick at pc, late VIA clocks after timer 1's time, asks for the next event when one is near, has passed or changed.
  * The program gets on: an interrupt's handler longer than the time to the next event (the traps of its chip accesses count) would be
  * entered again without an instruction of the interrupted code between, which the regular tick alone never did. Each third such tick
- * in a row at one place gives the code there more time: 80 us, or T1_PER when a handler held the tick off (qemu's timer comes up to
- * 13 clocks late by itself, and finds a short loop always at one place). */
+ * in a row at one place, each behind one that dispatched an interrupt, gives the code there more time: 80 us, or T1_PER when a handler
+ * held the tick off (qemu's timer comes up to 13 clocks late by itself, and finds a short loop always at one place). */
+static u8 ev_took;                      /* the tick before dispatched an interrupt */
 static __attribute__((noinline, optimize("Os"))) void ev_due(u32 pc, s32 late)
 {
 	static u32 at;
 	static u8 same;
-	if (pc != at) { at = pc; same = 0; }
+	if (pc != at || !ev_took) { at = pc; same = 0; }
 	else if (++same > 2) { same = 0; ev_low = late > 14 ? T1_PER : 63; }
 	ev_next();
 	ev_low = EV_MIN;
@@ -1392,6 +1426,11 @@ int vecs_service(int ipl, u32 pc, u32 fv)
 	if (!nest) paula_t0 = t0;
 	r = vecs_service1(ipl, pc, fv);
 	in_tick--;
+	if (!nest) {
+		if (ipl < 2) wait_did = 0;
+		ev_took = r >= 0;
+		if (wait_on || (intena & 0x4000 && irq_due() & (r < 0 ? 0x3FFF : ~(1u << r)))) wait_for(ipl, r);
+	}
 	if (nest) rnd_part[RP_NEST] += clk_since(t0);    /* a tick nested in a render (diag.h RP_NEST) */
 	else if (t0) { paula_held += clk_since(t0); paula_t0 = 0; }      /* time the program that feeds Paula by hand did not have */
 	return r;
@@ -1451,6 +1490,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		if (con_pos != con_end && (*(volatile u8 *)(dual_scc ? scc : scc + 2) & 4)) con_send(con_pos + 1);
 #endif
 		if (!(ticks_c & 255)) {
+			if (disp_new) disp_say();
 			crash_tick();                /* crash.c: a crash report waiting for the SCSI bus (every 256th tick) */
 			if (istack[IST_CANARY - 1] != IST_FILL || istack[0] != IST_FILL || !(ticks_c & 4095))
 				istack_check(pc);        /* vbr.c: the interrupt stack's canary (65 ms) and deepest use (1 s) */
@@ -1627,13 +1667,14 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
  * Not inside a tick (it dispatches at its end, a redraw takes none). */
 static __attribute__((noinline, optimize("Os"))) int due_at(int ipl, u16 p)
 {
-	int k;
-	if (!p || in_tick || in_render || !(intena & 0x4000)) return -1;
-	for (k = 0; k < 14; k++) {
-		int b = disp_order[k];
-		if ((p >> b) & 1 && lev[b] > ipl) return disp_take(b);
-	}
-	return -1;
+	int k, b = -1;
+	if (in_tick || in_render || !(p | wait_on)) return -1;
+	if (p && intena & 0x4000)
+		for (k = 0; k < 14; k++) {
+			int i = disp_order[k];
+			if ((p >> i) & 1 && lev[i] > ipl) { b = disp_take(i); break; }
+		}
+	return wait_for(ipl, b);
 }
 /* The end of a trap whose write started a long blit (go 1, chip.c blit_start), or the Line-A word of a program that waits for its rows (go 2,
  * blit_back), code at ipl: the bit of a handler to enter between two rows, or -1 when all are moved. Rows are moved between
@@ -1668,7 +1709,37 @@ int vecs_enable(int ipl)
 	return due_at(ipl, irq_due());
 }
 /* the end of a handler entered as exec enters it (cart.S .Lexit), of code at ipl: the bit to dispatch of those a write set */
-int vecs_exit(int ipl) { return due_at(ipl, (u16)(irq_due() & irq_soft)); }
+__attribute__((optimize("Os"))) int vecs_exit(int ipl)
+{
+	u8 on = wait_on;
+	int b = due_at(ipl, (u16)(irq_due() & irq_soft));
+	if (b < 0) wait_set(on);                    /* the handler runs on to its RTE */
+	return b;
+}
+/* VIA2's timer flag came through (above, "An interrupt that waits"), over code at pc, at ipl (7: cart.S FIRSTINSN): the bit to dispatch, or -1. BLIT not
+ * where a program waits for its rows (blit_gaps) */
+static __attribute__((noinline, optimize("Os"))) int wait_take(int ipl, u32 pc)
+{
+	int b;
+	wait_set(0);
+	if (ipl > 1) return -1;
+	if (pc != wait_pc) { wait_pc = pc; wait_did = 0; }
+	b = due_at(ipl, (u16)(irq_due() & (~wait_did | irq_soft) & (blt.on == 3 ? 0x3FBF : 0x3FFF)));
+	if (b >= 0) wait_did |= (u16)(1u << b);
+	return b;
+}
+/* at the start: timer 1 free-running, so that a read of its counter (HWProbe's REGS) takes the flag for 84 ms at the most */
+static COLD __attribute__((noinline, optimize("Os"))) void wait_init(void)
+{
+	volatile u8 *v = have_hw ? (volatile u8 *)HWINFO[10] : (volatile u8 *)0x50F02000;
+	u16 t;
+	if (!v) return;
+	v[vIER] = 0x7F;
+	v[vACR] = (u8)((v[vACR] & 0x3F) | 0x40);
+	v[vT1LL] = 50; v[vT1CH] = 0; v[vT1LL] = 0xFF; v[vT1LH] = 0xFF;
+	for (t = t2_now(); !(v[vIFR] & 0x40); ) if ((u16)(t - t2_now()) > 7834) { puts_("[vecs] VIA2 timer 1 silent: waiting interrupts by the tick\n"); return; }
+	via2 = v;
+}
 
 /* ---- load-time ROM rewrite (D4 idea): the Kickstart's own CIA reads without a trap ---- */
 extern u32 icr_stubs_a[8], icr_stubs_b[8];
@@ -2555,16 +2626,19 @@ static void sonic_quiet(void)
 	SONIC_REG(0) = 0x0080;               /* CR: RST, the chip halts */
 }
 
-void macirq_report(u32 fv)
+__attribute__((optimize("Os"))) int macirq_report(int ipl, u32 pc, u32 fv)
 {
 	u32 lvl = ((fv & 0xfff) - 0x60) >> 2;
 	lvl &= 7;
-	if (lvl == 5) { l5_service(); return; }
+	if (lvl == 5) { l5_service(); return -1; }
+	/* off already: a tick came in before macirq_hook's first instruction and took what waited */
+	if (lvl == 2 && via2 && (wait_on || !(via2[vIFR] & 0x80))) return wait_take(ipl, pc);
 	irq_unexp[lvl]++;
 	if (macirq_count[lvl]++ == 0) { logf_("[vecs] Mac interrupt at level \001\016", lvl, lvl == 3 ? " (first; Ethernet: quieted)\n" : " (first)\n"); }
-	if (lvl == 2) { volatile u8 *v2 = (volatile u8 *)HWINFO[10]; v2[0x1C00] = 0x7f; v2[0x1A00] = 0x7f; }
+	if (lvl == 2) { volatile u8 *v2 = via2 ? via2 : (volatile u8 *)HWINFO[10]; v2[0x1C00] = 0x7f; v2[0x1A00] = 0x3f; }   /* T1's flag stands: wait_init */
 	if (lvl == 3) sonic_quiet();
 	if (lvl == 4) { volatile u8 *c = (volatile u8 *)(scc + 2); *c = 9; *c = 0; *c = 0; *c = 0x38; }  /* MIE off, reset IUS */
+	return -1;
 }
 
 /* Mac level 4, the SCC (cart.S scc_irq, IPL 7; ipl = the interrupted code's): serial.device's receive
@@ -2630,8 +2704,8 @@ static COLD void install_diag(void)
 	ivec_ks = *(volatile u32 *)(MM_KS + 0x18) != 0x41524F53u;   /* not "AROS" (disp_set) */
 	for (i = 0; i < sizeof vecs; i++) vbr_set(vecs[i], (u32)exc_hook);
 	vbr_set(10, (u32)aline_hook);    /* Line-A: the sites of vbr.c aline_site first, any other A-line word to exc_hook */
-	if (have_hw)                     /* levels 2-4 are Mac devices here; Amiga levels come from l6_handler */
-		for (i = 26; i <= 27; i++) vbr_set((int)i, (u32)macirq_hook);
+	vbr_set(26, (u32)macirq_hook);   /* level 2: VIA2 (wait_init) */
+	if (have_hw) vbr_set(27, (u32)macirq_hook);   /* levels 2-4 are Mac devices here; Amiga levels come from l6_handler */
 	vbr_set(28, (u32)scc_irq);       /* level 4: the SCC (both boot paths; serial.device) */
 	vbr_set(29, (u32)macirq_hook);    /* level 5: the sound chip (both boot paths) */
 	if (eb && ram_addr(eb) && *(volatile u16 *)(eb - 108) == 0x4EF9) {   /* Alert LVO -108: JMP abs.l */
@@ -3061,6 +3135,7 @@ COLD void vecs_init(void)
 	 * which qemu's autopoll had set, so adb_sr_int took the command as sent, moved the lines to ST_CMD itself, and
 	 * adb_start's own ST_CMD was then no change: no transfer, no interrupt, ADB dead (seen in qemu under load). */
 	adb_init();
+	wait_init();
 	VIA1[vIER] = 0xc4;             /* T1, shift register (ADB) */
 	puts_("[vecs] level-6 vector installed, VIA1 T1 running; diagnostics hooks in\n");
 }

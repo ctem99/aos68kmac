@@ -104,7 +104,7 @@ the assigns that script makes.
 - bench/cdtest: CD_INFO, the TOC, CD_READ of the primary volume descriptor and of 100 bytes at an odd
   offset, CD_READXL over three nodes, CD_PLAYTRACK with CD_QCODELSN, CD_PAUSE and AbortIO, on the console; PLAY and END: test cdda.
 - Audio tracks: a real disc, a BlueSCSI "CD3 <name>.cue" image, or qemu's scsi-cd with `audio-tracks=<list>`
-  (qemupatches/qemu-scsi-cd-audio.patch; tests/cue.py makes the list from a cue sheet).
+  (qemupatches/qemu-scsi-cd-audio.patch; form of the list: header of the patch).
 - Discs that take over the machine: a program that reads the disc through Akiko's CD controller itself finds it with the
   chip sets AGA, the default, and CD32 (cartridge.md "Chip set CD32"). Last Ninja 3 (System 3, 1994) is one: its NINJA3, started by the
   disc's S:Startup-Sequence, writes $0 to address 4, sets SR to $2700 and loads NINJA.A with its own CD driver. The disc's

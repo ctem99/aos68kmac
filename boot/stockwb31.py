@@ -10,7 +10,7 @@ from hosttool import Refused, read
 
 B = 512
 VOLUME = 'Workbench'
-PRE = os.environ.get('WB31_PRE')          # the pre-install image, gzipped (docs/tests.md "Test volume"); not in the repository
+PRE = os.environ.get('WB31_PRE')          # the pre-install image, gzipped (docs/bench.md "Test volume"); not in the repository
 # the six disks of Workbench 3.1: tools/wb31_hdf_install.py's name, the disk's volume name, the sha256 of the disk the port is tested with
 # (rev 40.42, the dump verified in the disk collection, TOSEC's [!]), taken where a drawer has several of the name
 DISKS = (('workbench', 'Workbench3.1', 'a8f167bad2897e8c7f2cfe73de7a9f8dad10c7a5b1f78ca17f818ab17278b985'),
@@ -59,7 +59,7 @@ def make(adfs, work, pre=None, size='64Mi'):
     """Workbench 3.1 installed from the six ADFs in the drawer adfs (find) onto a volume of that size (xdftool's size):
     tools/wb31_hdf_prep.py puts the Trashcan and the Installer's Storage.info from the pre-install image pre (.gz, default PRE) on the
     formatted volume, tools/wb31_hdf_install.py follows the hard disk path of Install3.1
-    (docs/tests.md "Test volume")"""
+    (docs/bench.md "Test volume")"""
     os.makedirs(work, exist_ok=True)
     img = os.path.join(work, 'wb31.hdf')
     if os.path.exists(img): os.remove(img)
@@ -83,7 +83,7 @@ def main():
     ap.add_argument('--adfs', required=True); ap.add_argument('--out', required=True)
     ap.add_argument('--wb31-pre', default=PRE); ap.add_argument('--size', default='64Mi')
     a = ap.parse_args()
-    if not a.wb31_pre: raise Refused('Not given: the pre-install image (--wb31-pre <image.gz> or WB31_PRE; docs/tests.md "Test volume")')
+    if not a.wb31_pre: raise Refused('Not given: the pre-install image (--wb31-pre <image.gz> or WB31_PRE; docs/bench.md "Test volume")')
     if not os.path.isfile(a.wb31_pre): raise Refused('Not found: %s (the pre-install image: --wb31-pre)' % a.wb31_pre)
     with tempfile.TemporaryDirectory(prefix='stockwb31-') as d: shutil.move(make(a.adfs, d, a.wb31_pre, a.size), a.out)
     print(a.out)

@@ -1,6 +1,6 @@
 qemu 11.1.2 (hw/scsi/esp.c, include/hw/scsi/esp.h, target/m68k/op_helper.c): pseudo-DMA stalls with bus
-errors, for the test of macscsi.device's bus error fix-up (aosmac68k analysis/gap-plan.md P2; tests/run.py
-test pdmafault). Property pdma-stall of sysbus-esp (bytes, default 0 = off; -global sysbus-esp.pdma-stall=N):
+errors, for the test of macscsi.device's bus error fix-up (cart/scsi.c; test pdmafault of the
+suite, boot/docs/bench.md). Property pdma-stall of sysbus-esp (bytes, default 0 = off; -global sysbus-esp.pdma-stall=N):
 after every N bytes of pseudo-DMA data the 53C96 stops filling its FIFO from the target (data in) or emptying
 it to the target (data out) for pdma-stall-us microseconds of the virtual clock (default 2000), as a target
 that pauses inside a block does. While pdma-stall is set, a pseudo-DMA access the FIFO cannot serve (data in:
