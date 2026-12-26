@@ -1,23 +1,24 @@
 # Test results
 
-Test machine, totals of the test suite and earlier speed and memory figures. The tests: tests.md. Index: ../README.md.
+Test machine, totals of the test suite removed on 2026-12-24, speed and memory figures. The suite in git: bench.md, opening. Index: ../README.md.
 
-All figures are from qemu. No measurement on a Quadra 800 is recorded; its specifications are below for comparison.
+| Machine | Record |
+|---|---|
+| qemu | all figures below |
+| Quadra 800 | earlier version, before the custom chip emulation: Workbench reached (date not recorded); no measurement; specifications below |
 
 ## Test machine
 
 | Part | Value |
 |---|---|
 | Emulated Mac | qemu machine q800: Quadra 800, 68040, 64 MB of RAM unless another size is stated |
-| Mac ROM | Quadra 800, checksum $F1ACAD13, 1 MB; tests on the -kernel bench run without it (tests.md "Bench") |
-| Emulator | qemu 11.1.2 with the project's 10 patches (tests/build_qemu.sh); 7 patches on 2026-12-07, 9 since 2026-12-08, 10 since 2026-12-23 |
+| Mac ROM | Quadra 800, checksum $F1ACAD13, 1 MB; not used on the -kernel bench (bench.md "Bench") |
+| Emulator | qemu 11.1.2 with the project's patches (../qemupatches/build_qemu.sh): 7 on 2026-12-07, 9 from 2026-12-08, 10 from 2026-12-23, 21 in the present source |
 | Kickstart | 40.063; 40.068 A1200 also since 2026-12-17; the AROS ROM in its own tests |
-| Test volume | Workbench 3.1 with Picasso96 2.0 (tests.md "Test volume") |
+| Test volume | Workbench 3.1 with Picasso96 2.0 (bench.md "Test volume") |
 | Compiler | m68k-elf-gcc 16.2.0 |
 | Host since 2026-12-10 | Apple M1 Max (arm64), 10 cores, 64 GB of RAM, macOS 27 |
 | Host before 2026-12-10 | macOS on x86_64; model not recorded |
-
-The versions in use are checked at each start of the suite (tests.md "Pinned versions").
 
 ## Quadra 800: specifications
 
@@ -44,7 +45,7 @@ offers 8 and 32 bits per pixel, not 16.
 
 ## Suite totals
 
-In order of time. The number of tests grew with the port. "Second run": a test that failed in the whole run and passed
+In order of time, up to the removal of the suite. The number of tests grew with the port. "Second run": a test that failed in the whole run and passed
 when repeated.
 
 | Date | Conditions | Passed | Failures and repeats |
@@ -72,7 +73,7 @@ when repeated.
 | 2026-12-22 | other runs beside it | 82 of 83 | 78 in the whole run; sound and hwprobe, which the load of the host had failed, on repeats; traps and macmonitor after corrections of the tests: a program's line in the log split by a line of the cartridge, the field bit read while the system's vertical blank server sets it, and a wait for the tick that ended without one. ramfree fails: see below |
 | 2026-12-22 | host load 23 to 92 | 82 of 83 | 80 in the whole run; hwprobe and hwtest, which timed against the host's clock, after they were put on qemu's instruction counter. ramfree fails: the same free fast RAM as in the row before, see below. Its repeat ended early, as the test took the desktop of AROS in NTSC for one with a window open; corrected |
 
-The list holds the totals on record. The later runs are below; for them no total was recorded.
+Totals on record. Later runs, without a recorded total: next section.
 
 ## Runs since 2026-12-17
 
@@ -111,7 +112,7 @@ Tests of work not yet merged are not listed.
 
 ## Speed
 
-Measured by HWProbe SPEED in the test speed (tests.md), Kickstart 40.063. With `qemu -icount` the time is counted from
+Measured by HWProbe SPEED (diagnostics.md "Speed set"), Kickstart 40.063. With `qemu -icount` the time is counted from
 the instructions carried out: the figures hold for a comparison of two builds in qemu and are no measure of a Quadra
 800, whose bus and caches are not modelled.
 
@@ -139,8 +140,6 @@ First recorded and present reference values, a selection. Lower is faster, but f
 | Paula mixer, Standard | ns per sample | 4977 (2026-12-05) | 5395 |
 | SCSI read 64 KB | KB/s | 32504 (2026-12-05) | 67476 |
 | SCSI write 64 KB | KB/s | 35467 (2026-12-05) | 65707 |
-
-Some values are higher than the first ones; the table states no cause.
 
 The scrolling frames are measured anew since 2026-12-25: us per drawn frame. Before, a group's time was divided by its eight steps,
 however many frames had been drawn in them, so the "scrolling frame" values above and older ones are not comparable with these
@@ -171,13 +170,13 @@ The full frames are measured anew since 2026-12-26: whole frames alone, us per d
 Five runs of one build lay within 0.5 % in each of the 24 scrolling lines, and so did a build with 16 KB more in the renderer's
 tables; every group drew 8 frames in 8 steps. Taken anew by `HWProbe SPEED RENDER`, on both builds of a comparison with the same qemu.
 
-All values: [../tests/history/speed.csv](../tests/history/speed.csv), 46 reference sets from 2026-12-05 to
+All values: boot/tests/history/speed.csv in git (bench.md, opening), 46 reference sets from 2026-12-05 to
 2026-12-21. A column is one set, named by its date and its number on that day. A set may hold values
 carried over from the set before. An empty field: not measured in that set, or no qemu build recorded.
-Present references, those for Kickstart 40.068 A1200 included: ../tests/ref/.
+References of the suite, those for Kickstart 40.068 A1200 included: boot/tests/ref/, likewise in git.
 
 ## Free memory
 
 Free chip and fast RAM at the desktop with 64 MB, measured by the test ramfree:
-[../tests/history/ram.csv](../tests/history/ram.csv), 11 reference sets from 2026-12-11 to 2026-12-17, in the form of
+boot/tests/history/ram.csv in git (bench.md, opening), 11 reference sets from 2026-12-11 to 2026-12-17, in the form of
 speed.csv. The names rom, bench, release, aros and macfs are those of the images in memory.md "Free at the desktop".

@@ -1,7 +1,8 @@
 # The qemu build, the test volume, the bench
 
-The project has no test suite: it was removed on 2026-12-24. Where a document or a comment gives a figure "of test <name>", or names a file
-under tests/ or out/tests/, that is the suite the figure was measured with; its last state is in git at 620edde. Index: ../README.md.
+Test suite: removed on 2026-12-24. A figure "of test <name>", or a file under tests/ or out/tests/, named in a document or a comment, belongs to that
+suite. Its last state: the parent of the commit given by
+`git log -1 --diff-filter=D --format=%h -- boot/tests/run.py`. Index: ../README.md.
 
 ## The qemu build
 

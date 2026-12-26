@@ -162,7 +162,6 @@ HFS volume) and starts from the next startup device, as with a disk that does no
   status (1 identified, 2 supported, 3 restart for 32-bit addressing, 4 message, 5 Kickstart not read,
   6 returned, 7 returned with the Mac profile, 8 precondition failed, 9 takeover, 10 M held); $A7C the Gestalt
   machine type ($FFFFFFFF without Gestalt), $A80 CPUFlag and the ROM version word. The takeover clears them with chip RAM.
-- Results per model: tests/models.py.
 
 ## Memory at the first start
 
