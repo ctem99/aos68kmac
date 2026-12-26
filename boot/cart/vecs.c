@@ -1053,6 +1053,10 @@ static u8 beam_hold;
 static u16 beam_see;                 /* the sixteenths of the frame, a bit each */
 static u16 render_wait;
 static u32 render_gap, render_line;  /* render_ok; vecs_render: the last frame's first display line (0: none) */
+/* Where the last VERTB came in (1: asked). A tick just behind the handler's RTE finds the program there still: one tick more before a
+ * picture, which may last into the next blank, whose handler would come before the program has seen this one. Agony waits for its count of
+ * blanks to be 1, not 1 or more: 5 of 180 passes stood before its title, 0 of 270 since. */
+static u32 vb_pc = 1;
 /* pc: where a tick interrupted the Amiga's code. That code waits in STOP ($4E72 #imm, 4 bytes: exec's
  * idle loop, $F81472 in 40.063 and 40.068 A1200, $F8147A in A4000) when the stacked pc follows one; read only within pc's own page, which held the
  * instruction before it. */
@@ -1063,8 +1067,11 @@ static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 line
 {
 	if ((intreq & intena & 0x0020) && (intena & 0x4000)) ipl = 3;      /* VERTB not taken yet: not now */
 	else render_gap += lines;
-	return render_due && !in_render && (cop_idle & 1 || (dmacon & 0x0280) == 0x0280) && ((ipl < 3 && (render_late || render_gap >= render_line
-	        || in_stop(pc))) || (render_wait = (u16)(render_wait + lines)) > 320);
+	if (!(render_due && !in_render && (cop_idle & 1 || (dmacon & 0x0280) == 0x0280) && ((ipl < 3 && (render_late || render_gap >= render_line
+	        || in_stop(pc))) || (render_wait = (u16)(render_wait + lines)) > 320))) return 0;
+	if (pc != vb_pc || in_stop(pc)) return 1;
+	vb_pc = 1;
+	return 0;
 }
 
 /* Amiga levels (HRM): 0-2 -> 1, 3 -> 2, 4-6 -> 3, 7-10 -> 4, 11-12 -> 5, 13 (EXTER) -> 6 (alev: the handler's IPL and its slot
@@ -1136,11 +1143,13 @@ static __attribute__((noinline, optimize("Os"))) void disp_say(void)
 /* INTREQ bit b into the Amiga side from another interrupt (serial.device's SCC interrupt, IPL 7, cart.S
  * l6_disp): pending and enabled, its level above the interrupted ipl, not inside a tick (a tick
  * dispatches at its end, and a redraw takes none) */
+u16 irq_late;                       /* vecs_enable */
+static u32 late_pc;                 /* the instruction it waits for */
 /* the order the tick dispatches pending bits in (vecs_service1, vecs_enable) */
 static const u8 disp_order[14] = { 13, 12, 11, 10, 9, 8, 7, 5, 6, 4, 3, 2, 1, 0 };
 /* bit b dispatched (disp_set): taken for the CIA flags pending, if any (PORTS is also raised for the Mac-native devices'
  * replies, romdev.c) */
-static inline __attribute__((always_inline)) int disp_take(int b)
+static __attribute__((noinline)) int disp_take(int b)
 {
 	if (b == 3 && pend_a) deliv_a = 1;
 	if (b == 13 && pend_b) deliv_b = 1;
@@ -1516,6 +1525,7 @@ int vecs_service(int ipl, u32 pc, u32 fv)
 	in_tick++;
 	if (!nest) paula_t0 = t0;
 	r = vecs_service1(ipl, pc, fv);
+	if (r == 5) vb_pc = pc;
 	in_tick--;
 	if (!nest) {
 		if (ipl < 2) wait_did = 0;
@@ -1750,6 +1760,10 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	if (in_render) return -1;                           /* nested in a redraw (IPL 3): after it */
 	if (ev_new || intena & 0x3FFF & ~ev_ie || (s32)(ev_first - clk_c) < 240) ev_due(pc, late);
 	if (!(intena & 0x4000)) return -1;
+	if (irq_late) {                                      /* it comes behind the instruction at late_pc (vecs_enable) */
+		if (pc == late_pc) return -1;
+		irq_late = 0;                                    /* that one went elsewhere */
+	}
 	{
 		static int last_bit = -1;
 		static u32 same_c;
@@ -1776,20 +1790,25 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 }
 
 /* An ENABLE (cart.S intena_on) or an INTENA or INTREQ write with SET, trapped (cart.S trap_irq) or at a Line-A site
- * (aline_hook), by code at ipl: the INTREQ bit the tick would dispatch, pending, enabled and above ipl, dispatched now
- * (cart.S l6_disp), or -1. On an Amiga the CPU takes such an interrupt after the write; left to the next VIA1 tick, a
+ * (aline_hook), by the code whose SR is at f, its PC behind it: the INTREQ bit the tick would dispatch, pending, enabled and above
+ * the code's IPL, dispatched now (cart.S l6_disp), or -1. Left to the next VIA1 tick, a
  * caller that re-disables at once (ReadEClock back to back) was found disabled by nearly every tick (cart.S intena_on).
  * Not inside a tick (it dispatches at its end, a redraw takes none). */
+static __attribute__((noinline, optimize("Os"))) int due_bit(int ipl, u16 p)
+{
+	int k;
+	if (p) for (k = 0; k < 14; k++) {
+		int b = disp_order[k];
+		if ((p >> b) & 1 && lev[b] > ipl) return b;
+	}
+	return -1;
+}
 static __attribute__((noinline, optimize("Os"))) int due_at(int ipl, u16 p)
 {
-	int k, b = -1;
+	int b;
 	if (in_tick || in_render || !(p | wait_on)) return -1;
-	if (p && intena & 0x4000)
-		for (k = 0; k < 14; k++) {
-			int i = disp_order[k];
-			if ((p >> i) & 1 && lev[i] > ipl) { b = disp_take(i); break; }
-		}
-	return wait_for(ipl, b);
+	b = intena & 0x4000 ? due_bit(ipl, p) : -1;
+	return wait_for(ipl, b < 0 ? b : disp_take(b));
 }
 /* The end of a trap whose write started a long blit (go 1, chip.c blit_start), or the Line-A word of a program that waits for its rows (go 2,
  * blit_back), code at ipl: the bit of a handler to enter between two rows, or -1 when all are moved. Rows are moved between
@@ -1811,9 +1830,43 @@ static __attribute__((noinline, optimize("Os"))) int blit_gaps(int ipl)
 		return r;
 	}
 }
-int vecs_enable(int ipl)
+/* A program's own write: the chips' request reaches the CPU only after the write has ended (WinUAE 6.1.0 custom.cpp doint_delay_intena: the
+ * IPL lines change half a colour clock after it, and a 68000 needs one clock more; a 68040 wants them for two clocks, UM 7.5, and goes on
+ * with the next instructions before a write is over, UM 7.7), so the instruction behind the write is still carried out. Agony counts on it:
+ * DMACON is written there, and its handler, entered with a vertical blank that was pending, does not go back there while fire is held.
+ * That instruction is let through as one of a trap is (chip.c trace_one); at its end (trace_c, or a Line-A site's end) the interrupt comes, also when the
+ * instruction took the bits away: irq_late, the INTREQ bits due at the write. At once, as before, where the trace would show or could go astray:
+ * before an instruction with SR or CCR, TRAP, STOP, RTE, CHK, a division, the FPU's, one in another page, in the ROM, and in a program that traces. */
+extern void trace_late(u32 frame);
+static __attribute__((noinline, optimize("Os"))) int late_set(u16 *f, int ipl, u16 p)
 {
+	u32 pc = *(u32 *)(f + 1);
+	u16 op;
+	if (in_tick || in_render || f[0] & 0xC000 || f[3] == 0x0024 || pc - 0x00F00000u < 0x100000u || !(pc & 0xFFE) || pc & 1) return 0;
+	if (!(intena & 0x4000) || due_bit(ipl, p) < 0) return 0;
+	op = *(volatile u16 *)pc;
+	switch (op >> 12) {
+	case 0: if ((op & 0x3F) == 0x3C) return 0; break;
+	case 4:
+		if ((op & 0xF9C0) == 0x40C0 || (op & 0xF140) == 0x4100 || (op & 0xFFC0) == 0x4C40) return 0;
+		if (op - 0x4E40u < 0x40 && op != 0x4E71 && op != 0x4E75) return 0;
+		break;
+	case 5: if ((op & 0xF8) == 0xF8) return 0; break;
+	case 8: case 15: return 0;
+	}
+	late_pc = pc;
+	irq_late = p;
+	if (op >> 12 != 10) { irq_late |= LATE_T1; trace_late((u32)f); }  /* a Line-A site looks at irq_new itself */
+	irq_new = -1;
+	return 1;
+}
+int vecs_enable(u16 *f)
+{
+	int ipl = f[0] >> 8 & 7, wr = irq_new == -128;
+	u16 p, l = irq_late;
+	if (l & LATE_T1) return -1;                                     /* that instruction is not over */
 	irq_new = 0;
+	irq_late = 0;
 	if (blt.go > 0) return blit_gaps(ipl);
 	if (intena & 0x3FFF & ~ev_ie && !in_tick && !in_render) {       /* a source enabled now: when it interrupts */
 		u16 s;
@@ -1821,7 +1874,14 @@ int vecs_enable(int ipl)
 		ev_next();
 		__asm__ volatile("move.w %0,%%sr" :: "d"(s) : "memory");
 	}
-	return due_at(ipl, irq_due());
+	if (l && !in_tick && !in_render) {
+		int b = due_bit(ipl, l | irq_due());
+		return wait_for(ipl, b < 0 ? b : disp_take(b));
+	}
+	p = irq_due();
+	if (!(p | wait_on)) return -1;
+	if (wr && p && late_set(f, ipl, p)) return -1;
+	return due_at(ipl, p);
 }
 /* the end of a handler entered as exec enters it (cart.S .Lexit), of code at ipl: the bit to dispatch of those a write set */
 __attribute__((optimize("Os"))) int vecs_exit(int ipl)
@@ -1837,10 +1897,11 @@ static __attribute__((noinline, optimize("Os"))) int wait_take(int ipl, u32 pc)
 {
 	int b;
 	wait_set(0);
-	if (ipl > 1) return -1;
+	if (ipl > 1 || (irq_late && pc == late_pc)) return -1;       /* the latter: it comes behind this instruction (vecs_enable) */
 	if (pc != wait_pc) { wait_pc = pc; wait_did = 0; }
 	b = due_at(ipl, (u16)(irq_due() & (~wait_did | irq_soft) & (blt.on == 3 ? 0x3FBF : 0x3FFF)));
 	if (b >= 0) wait_did |= (u16)(1u << b);
+	if (b == 5) vb_pc = pc;
 	return b;
 }
 /* at the start: timer 1 free-running, so that a read of its counter (HWProbe's REGS) takes the flag for 84 ms at the most */
