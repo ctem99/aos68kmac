@@ -751,7 +751,7 @@ table", at address 0 as on a 68000.
   | display registers as the copper leaves them | in the cells before the first way out (rnd_keep); a later write of the CPU stands |
   | copper list drawn | keeps its place; a list read meanwhile goes into the room of the other list kept (cl_pick); with a list over half the room, or without M bits, the moves of the list before go on until the render is through |
   | memory drawn from | a page written behind the look at it has its M bit set again; the next render draws its lines |
-  | CLXDAT read | the lines up to the one the render is left at; the others at a later read (chips/chips.c cx_read) |
+  | CLXDAT read | the lines drawn have this frame's hits, the others those of the frame drawn before (chips/chips.c cx_old) |
   | CIA timers | counted in the render while INTENA lets PORTS or EXTER through, else owed until its end (cia_count) |
   | per-line tables, save state, screen gone to a graphics card | exchanged after the render; a save, a load and such a screen end it, and the next one draws the frame whole |
 
