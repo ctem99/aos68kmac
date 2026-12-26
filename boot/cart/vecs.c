@@ -1043,6 +1043,10 @@ static u8 beam_hold;
 static u16 beam_see;                 /* the sixteenths of the frame, a bit each */
 static u16 render_wait;
 static u32 render_gap, render_line;  /* render_ok; vecs_render: the last frame's first display line (0: none) */
+/* Where the last VERTB came in (1: asked). A tick just behind the handler's RTE finds the program there still: one tick more before a
+ * picture, which may last into the next blank, whose handler would come before the program has seen this one. Agony waits for its count of
+ * blanks to be 1, not 1 or more: 5 of 180 passes stood before its title, 0 of 270 since. */
+static u32 vb_pc = 1;
 /* pc: where a tick interrupted the Amiga's code. That code waits in STOP ($4E72 #imm, 4 bytes: exec's
  * idle loop, $F81472 in 40.063 and 40.068 A1200, $F8147A in A4000) when the stacked pc follows one; read only within pc's own page, which held the
  * instruction before it. */
@@ -1053,8 +1057,11 @@ static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 line
 {
 	if ((intreq & intena & 0x0020) && (intena & 0x4000)) ipl = 3;      /* VERTB not taken yet: not now */
 	else render_gap += lines;
-	return render_due && !in_render && (cop_idle & 1 || (dmacon & 0x0280) == 0x0280) && ((ipl < 3 && (render_late || render_gap >= render_line
-	        || in_stop(pc))) || (render_wait = (u16)(render_wait + lines)) > 320);
+	if (!(render_due && !in_render && (cop_idle & 1 || (dmacon & 0x0280) == 0x0280) && ((ipl < 3 && (render_late || render_gap >= render_line
+	        || in_stop(pc))) || (render_wait = (u16)(render_wait + lines)) > 320))) return 0;
+	if (pc != vb_pc || in_stop(pc)) return 1;
+	vb_pc = 1;
+	return 0;
 }
 
 /* Amiga levels (HRM): 0-2 -> 1, 3 -> 2, 4-6 -> 3, 7-10 -> 4, 11-12 -> 5, 13 (EXTER) -> 6 (alev: the handler's IPL and its slot
@@ -1484,6 +1491,7 @@ int vecs_service(int ipl, u32 pc, u32 fv)
 	in_tick++;
 	if (!nest) paula_t0 = t0;
 	r = vecs_service1(ipl, pc, fv);
+	if (r == 5) vb_pc = pc;
 	in_tick--;
 	if (!nest) {
 		if (ipl < 2) wait_did = 0;
@@ -1834,6 +1842,7 @@ static __attribute__((noinline, optimize("Os"))) int wait_take(int ipl, u32 pc)
 	if (pc != wait_pc) { wait_pc = pc; wait_did = 0; }
 	b = due_at(ipl, (u16)(irq_due() & (~wait_did | irq_soft) & (blt.on == 3 ? 0x3FBF : 0x3FFF)));
 	if (b >= 0) wait_did |= (u16)(1u << b);
+	if (b == 5) vb_pc = pc;
 	return b;
 }
 /* at the start: timer 1 free-running, so that a read of its counter (HWProbe's REGS) takes the flag for 84 ms at the most */

@@ -173,7 +173,10 @@ table", at address 0 as on a 68000.
   the program the vertical blank woke has changed its copper list: the CPU waits in STOP (exec's idle loop; the word
   before the stacked PC is $4E72) or as many lines have gone by since VERTB was taken as the last frame's display
   starts below the top (on an Amiga the copper reads the plane pointers there); a frame whose wait passed undrawn
-  (code at level 3 or above to its end) lets the next one draw without it. The renderer reads the copper list when
+  (code at level 3 or above to its end) lets the next one draw without it. A tick that finds the program still at the
+  instruction VERTB interrupted leaves the picture to the next tick (vb_pc): drawn between the handler's RTE and the program's next
+  instruction, a picture that lasts into the next blank lets two handlers follow each other, and a program that waits for its count of
+  blanks to equal 1 misses it. Agony, on the way to its title: 5 of 180 passes stood, 0 of 270 since. The renderer reads the copper list when
   it draws: drawn at the first tick after VERTB it caught graphics' ScrollVPort writing the plane pointer moves one
   by one ($F86162-$F86208 in 40.063, $F868DA-$F86980 in 40.068 A1200, $FA5E32-$FA5ED8 in A4000) and showed some planes moved and the others not, a frame whose lines no scroll
   reuse could match, and the frame after it again; which frames that hit depended on the memory layout (HWProbe
