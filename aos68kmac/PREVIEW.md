@@ -45,15 +45,16 @@ drawer aos68kmac-settings beside aosmac.py. Use of the window: aos68kmac/README.
 - `--mac-rom`: the Quadra 800's ROM (stored checksum $F1ACAD13). Not needed for the image. With it the ROM is checked
   and the qemu command for the image is printed.
 - `--to`: the image file, or a drawer for HD00_512.hda; default HD00_512.hda in the current drawer.
+- `--scsi-id`: the hard drive's SCSI ID, 0 to 6; default 0. In a drawer the name begins with it (HDx0_512.hda).
 
 All options, partition sizes and further Kickstart files included: aos68kmac/README.md "Inputs". Exit status 1: a file
 missing or not accepted, named in one line; 2: a usage error.
 
 ## Outputs
 
-One image file, by default HD00_512.hda: BlueSCSI's name for SCSI ID 0, LUN 0, 512-byte sectors.
+One image file, by default HD00_512.hda. BlueSCSI's name: HDxy_512.hda for SCSI ID x, LUN y, 512-byte sectors.
 
-- Quadra 800: the image on the BlueSCSI's SD card as HD00_512.hda, with no other image at SCSI ID 0.
+- Quadra 800: the image on the BlueSCSI's SD card as HDx0_512.hda, x from 0 to 6, with no other image at the same SCSI ID.
 - qemu: version 11.1.2 with the patch boot/qemupatches/qemu-m68k-movec-68040.patch, which the AROS ROM and WHDLoad need. An
   image with a Kickstart also starts in unpatched qemu 11.1.2 (tested with Kickstart 40.063). The command, as printed
   with `--mac-rom`:

@@ -25,7 +25,7 @@ for the tool Python 3.7 or later with amitools 0.10 (boot/amivol.py), for its wi
     python3 aos68kmac/aosmac.py drive ...            # hard drive with any partitions: boot/docs/install.md "Installation on the host"
     python3 aos68kmac/aosmac.py cd ...               # installer CD: boot/docs/install.md "Install CD"
     python3 aos68kmac/aosmac.py copy ...             # copy of a disk: "Copy" below
-    python3 aos68kmac/aosmac.py qemu --mac-rom <rom> (<image> | --cd <install CD> [--disk <image>] [--disk-mb <MB>])
+    python3 aos68kmac/aosmac.py qemu --mac-rom <rom> (<image> | --cd <install CD> [--disk <image>] [--disk-mb <MB>]) [--scsi-id <ID>]
                                   [--qemu <program>] [--script [--replace]] [--start]
     python3 aos68kmac/aosmac.py list <file> [--name <name>] [--free] [--dump <address> [<bytes>]] [--search <text>]
                                   [--search-bytes <hex>] [--compare <file> [--compare-name <name>]]
@@ -50,7 +50,7 @@ empty on a current macOS (27.2.1, 2026-12-24): it runs the command line, not the
 
 - Preinstalled Hard Drive: made on this computer from any volume images, with the choices of the installer (boot/docs/install.md "Installation on the host").
   Installer CD: the ISO image that installs on hard drives.
-  Either file is used on a BlueSCSI and in qemu with the same bytes; the SCSI ID in the name is read by a BlueSCSI only.
+  Either file is used on a BlueSCSI and in qemu with the same bytes; the SCSI ID in the name is that of the drive on a BlueSCSI and in the qemu command.
 - Above the tabs: the kind of image, the Macintosh model, and Kickstart Export... and Kickstart Editor..., which open a window each and belong to no
   build. Below them: what is missing or not accepted, the progress, and Build. The tabs, in the order of the work:
 
@@ -248,19 +248,20 @@ Python versions run with the packed tool on 2026-12-24, each with one hard drive
   rom.key is named and left out.
 - `--mac-rom`: the Mac's ROM (the Quadra 800's: stored checksum $F1ACAD13). Not needed for the image. With
   it the ROM is checked and the qemu command for the image is printed (below); `--script` writes it beside the image too.
-- `--to`: the image file, or a drawer for HD00_512.hda; default HD00_512.hda in the current drawer. In a drawer `--scsi-id` gives the
-  name's first digit and `--format` its ending. .hda and .img are the same bytes; .gz, .zip and .xz hold them compressed: such a file is
+- `--to`: the image file, or a drawer for HD00_512.hda; default HD00_512.hda in the current drawer. In a drawer `--scsi-id` (0 to 6) gives the
+  name's first digit and `--format` its ending. The hard drive has the same ID in the qemu command; without the option it is the one in the image's name
+  (HDx), else 0. The Mac starts from each of them (boot/docs/loader.md "SCSI ID of the startup disk"). .hda and .img are the same bytes; .gz, .zip and .xz hold them compressed: such a file is
   unpacked before a BlueSCSI or qemu uses it.
 - `--replace`: a file that exists under the name of the image, or of the script of `--script`, is replaced; without it the build is refused.
 - `--mac`: the Mac model; q800 (the Quadra 800) is the only one.
 - `--parts`: the compiled parts; default boot/out/release.
 - `--media`: floppy images (ADF, 901,120 bytes) and one CD image (sectors of 2048 bytes, or raw ones of 2352 alone or by their .cue or .ccd), taken for
   what is in them, of any release of AmigaOS: its own installer installs it on the empty partitions Workbench and Work. Beside the image file go the first floppy
-  disk as SCSI ID 1 (`HD10_512.hda`, in DF0: when the Mac starts) and the CD as SCSI ID 3 (`CD3 <volume>.iso`); all floppy disks lie on the
+  disk as SCSI ID 1 (`HD10_512.hda`, in DF0: when the Mac starts) and the CD as SCSI ID 3 (`CD3 <volume>.iso`), or as 2 and 4 where the hard drive has that ID; all floppy disks lie on the
   partition Floppies with an icon each that puts it into DF0:, and Eject. A CD with the files of a boot floppy disk gets one made from them
   (boot/docs/floppy.md "A system's installer from its floppy or CD images"). With `--hdf` they start beside its Workbench; without it the partitions are
   empty for an installer. A file that exists beside the image under one of these names is not replaced, and the build is refused; with
-  `--replace-media` it is. The SCSI ID of the hard drive's own name is another one than theirs.
+  `--replace-media` it is.
 
 ## What is read from a volume
 
@@ -368,5 +369,5 @@ The command line (`--mac-rom <rom>` prints it for the image written):
     qemu-system-m68k -M q800 -m 64 -bios <mac rom> -device scsi-hd,scsi-id=0,drive=hd0 \
         -drive if=none,id=hd0,file=<image>,format=raw
 
-`-m 64` is the RAM the measurements were made with. The guest writes to the image as to a disk; with
+`scsi-id` is the ID of `--scsi-id` or of the image's name. `-m 64` is the RAM the measurements were made with. The guest writes to the image as to a disk; with
 `,snapshot=on` in the `-drive` option the image is not changed.
