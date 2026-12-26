@@ -800,6 +800,10 @@ table", at address 0 as on a 68000.
   | | CIA-B timer A each 1.0 ms, 10,000 due | 909 | 9,957 |
 
   With the module (started from the Mac ROM) VERTB 187 before and 499 now with hires HAM8. The program's own loop ran 1.8 times as far beside hires pictures.
+  In play (WHDLoad, the default settings): of 500 vertical blanks of Alien Breed 3D II 125 came while the one before still waited, now 0 to 2; Shadow of the
+  Beast III was given 72 to 499 of 500, now 490 to 500. The ticks it loses rise with that from 12 to 15 % to 20 to 26 %: each blank it is given has a stretch of 4.7 ms with the
+  interrupts off, on either build.
+  The list of a frame that begins amid a render is read by the tick at IPL 3 with ticks nested (cop_read).
   Cost (HWProbe SPEED, qemu -icount): a whole frame 0.5 to 0.8 % (hires, 16 colours: 47.51 to 47.76 ms; with a copper gradient 1.4 %), an unchanged one 1 to 10 us
   of 215 to 389, of which 7 to 9 in a tick that falls into it, a tick 0.2 to 0.6 us of 25.9. The time a render is left does not count as its own.
 - An interrupt that waits behind a handler is taken at the handler's RTE, as on the chips (cart/vecs.c wait_for, wait_take). A tick or

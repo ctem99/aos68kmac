@@ -1628,6 +1628,17 @@ __attribute__((optimize("Os"))) void cus_late(void)
 	ir_show();
 	(void)wait_for(7, -1);
 }
+/* The list of a frame begun with another one, read by the tick: 1,700 moves take some 2 ms. So as a render reads it, at IPL 3 with ticks nested that
+ * dispatch nothing */
+static __attribute__((noinline, optimize("Os"))) void cop_read(void)
+{
+	if (in_render || ci_lc == COP_LC()) return;
+	in_render = 1;
+	__asm__ volatile ("move.w #0x2300,%%sr" ::: "memory", "cc");
+	copper_run();
+	__asm__ volatile ("move.w #0x2600,%%sr" ::: "memory", "cc");
+	in_render = 0;
+}
 static int vecs_service1(int ipl, u32 pc, u32 fv)
 {
 	const u16 ir_in = intreq;            /* INTREQ as this tick found it (for the never-cleared check) */
@@ -1708,7 +1719,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		}
 		beam_on(d, lines);
 		/* a frame begun with another list: its moves from the frame's start, not the last list's */
-		if (ci_lc != cop_st && ci_lc != COP_LC() && !in_render) copper_run();
+		if (ci_lc != cop_st) cop_read();
 		ci_apply(vpos_c);
 		if (paula_tick(clk_c)) ev_new |= 1 << EV_AUD;       /* Paula up to now (paula.c) */
 		/* Draw after graphics' VBlank server has run, not in the frame's first tick: for an
@@ -1745,7 +1756,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			}
 			in_render = 0;
 			dt += clk_since(t0);                         /* a full redraw can take longer than T2 */
-			if (rnd_on) { render_wait = 0; beam_live(); goto left; }     /* a frame that began in it: its list, its moves so far */
+			if (rnd_on) { render_wait = 0; cop_read(); beam_live(); goto left; }     /* a frame that began in it: its list, its moves so far */
 			beam_n = (u8)(beam_n + polled);
 			if (polled && vbl_n != v0) {                   /* ran into the next frame of a beam poll: that frame undrawn (beam_rd) */
 				render_due = 0;
