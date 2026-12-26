@@ -609,7 +609,8 @@ table", at address 0 as on a 68000.
   clear), enabled and above the interrupted code's IPL, is dispatched then, as the CPU takes it at the RTE, and only
   then follows exec's ExitIntr. graphics' blitter interrupt raises the end of a blit queue's node so; dispatched at the
   next tick instead, it came after the task's WaitBlit had returned and the node's memory was given back (a jump through
-  old memory). An interrupt raised in a program's own handler (its RTE is its own) waits for the next tick.
+  old memory). The end of a program's own handler (its RTE is its own) is not seen: what waits behind it, or was raised in it,
+  comes by VIA2 ("An interrupt that waits behind a handler" below).
 - Writes into vbr_tab (a program that reads VBR with MOVEC and writes, for example, $6C(VBR)): the page is
   write protected; each long written goes into the same slot of the Amiga table and vbr_tab keeps its
   value. Writing back a value read from vbr_tab restores the handler the Amiga table had at start.
@@ -719,9 +720,24 @@ table", at address 0 as on a 68000.
   COPER handler ran 549 colour clocks after its line's start on average, now 138 (qemu, -icount). A regular tick costs
   23.7-24.5 us (HWProbe SPEED "Tick cost"; 21.8-21.9 before): the clock's sum and the two tests, for a regular tick and for
   an event near, are some 55 instructions more. An interrupt whose handler lasts longer than the time to the next one leaves
-  the interrupted program some instructions: every third tick in a row that finds it at one place gives it 80 us, or the
-  regular period (ev_due). Paula's channel interrupts are events of the same
+  the interrupted program some instructions: every third tick in a row that finds it at one place, each behind a tick that
+  dispatched an interrupt, gives it 80 us, or the regular period (ev_due). Paula's channel interrupts are events of the same
   kind (cart/paula.c paula_next; next entry); nothing is dispatched inside a redraw.
+- An interrupt that waits behind a handler is taken at the handler's RTE, as on the chips (cart/vecs.c wait_for, wait_take). A tick or
+  a trapped write dispatches only a bit whose level lies above the interrupted code's IPL. For the others a real interrupt is asked
+  for: VIA2 interrupts at level 2 of the CPU, the flag of its timer 1 stands always (wait_init: free-running, so that a read of
+  its counter takes the flag for 84 ms at the most), and its enable bit (IER $C0 on, $40 off) is the switch. It is set when an
+  enabled INTREQ bit is left and a handler of level 2 or more is entered or goes on; the CPU takes the interrupt by itself when the
+  IPL falls below 2, and macirq_hook dispatches what is due and sets the switch again when more is left. The program's stack, frame and
+  SR stay as they are, and nothing is written while nothing waits. The same serves a program that lowers its IPL from 7 with a request open.
+  Measured with a program of its own handlers (qemu, -icount, 200 frames; colour clocks from the RTE of a level 3 handler of
+  12 lines to the entry of the next): level 2 253 on average, 856 at the most before, now 79 and 114; level 1 behind that 750 and 1,327,
+  now 76 and 181 (one frame of 600 above 77: a tick was due too). A request made at IPL 7: 665 on average after the IPL's fall before,
+  now 117, 143 of 199 within 77. A regular tick costs 0.46 us more for it (24.99 to 25.45). Over 10,000 and more of each level, all six at once: none lost, none doubled.
+  The interrupted code gets on: at one place each bit is taken so once until a tick finds code below IPL 2 (wait_did),
+  unless a write raised it. Limits: behind a level 1 handler, and over code that itself runs at IPL 2 or more (a level 3 handler in
+  which a level 6 handler raises level 4), the tick dispatches as before. On a Mac whose VIA2 timer flag does not come the
+  switch stays off, with a line in the log. That the flag raises level 2 on the real Quadra is unverified; if it does not, the tick dispatches.
 - Paula's channels run on the machine's clock, not at the sound chip's pace (cart/paula.c). Each has the output sample it has come to
   (22254.5 Hz). A write to $0A0-$0DA, DMACON, ADKCON or a clear in INTREQ first brings the channel, and those that modulate it, to the
   sample at which it comes, then takes effect; a copper's move has the time of its line. A channel's interrupt is raised when its own
@@ -1271,7 +1287,7 @@ The handlers on istack (cart/vecs.c install_diag and vecs_init, cart/chip.c; vec
 | Level 6, 30 (GLUE A/UX mapping): VIA1 tick, ADB | l6_handler | 6 (the CPU) | l6_sp | level 7 only, through no slot; the Amiga handler it dispatches runs on the interrupted stack at its own level, after the push, and takes the next tick |
 | Level 1, 25 (Mac boot, GLUE classic mapping): VIA1 | l6_handler | 1 | l6_sp | levels 2-7, through other slots or none |
 | Level 4, 28: SCC (serial.device) | scc_irq | 4; 7 from its first instruction | scc_sp | levels 5-7 before the first instruction |
-| Level 5, 29: sound chip; levels 2-3, 26-27 (Mac boot): Mac devices | macirq_hook | its level; 7 from its first instruction | exc_sp | higher levels before the first instruction |
+| Level 2, 26: VIA2, an Amiga interrupt that waited behind a handler; level 5, 29: sound chip; level 3, 27 (Mac boot): Mac devices | macirq_hook | its level; 7 from its first instruction | exc_sp | higher levels before the first instruction |
 | Line-A, 10 | aline_hook (an A-line word that is no site: exc_hook below, at the IPL it came with) | unchanged; 7 from its first instruction | al_sp | an interrupt before the first instruction (whose Amiga handler may run sites itself: their entries end before the outer one starts) |
 | Exceptions 3-8, 10 (from aline_hook), 11, 14, 24 (spurious), 31 (level 7) | exc_hook, exc_hook2 | unchanged; 7 from its first instruction | exc_sp | an interrupt before the first instruction; after the push an exception of exc_report itself |
 
