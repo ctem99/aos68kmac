@@ -5382,7 +5382,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				if (s_multi && aga_setcol(T->fpal, (u32)(reg - 0x180) >> 1, ev[e].val, r[0x106 >> 1], r[0x104 >> 1])) {
 					palok = 0;
 					if (ev[e].reg >= lcm) {
-						if (!EV_LATE(ev[e]) && nlc < LCOL_N) { lcol[nlc].rgb = o; lcol[nlc].at = (u16)EV_PL(ev[e]); lcol[nlc].n = (u8)n; nlc++; }
+						if (!EV_LATE(ev[e]) && nlc < LCOL_N) { struct lcol *const q = &lcol[nlc++]; q->rgb = o; q->nw = T->fpal[n]; q->at = EV_PL(ev[e]); q->n = n; }
 					}
 					else if (ev[e].reg < 0x200) nlc = 0;      /* the CPU's: from the line's start, and the moves before it too */
 					if (direct == 2 && e >= xm_k0) xm_mark(reg, r[0x106 >> 1]);     /* the frame CLUT's map */
@@ -5741,8 +5741,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			/* OCS/ECS, single playfield, 5 or more planes, PF2P 5-7: a pixel with plane 5 set shows
 			 * colour 16 (WinUAE drawing.cpp decode_denise_specials, "SWIV" scoreboard) */
 			swiv = !chip_aga && !dpf && !ham && planes >= 5 && ((c2 >> 3) & 7) >= 5;
-			/* sprites finer than the playfield where a lores pixel is two of the Mac's: from here on a line of twice the pixels */
-			if (out && sm && xs == 2 && !dbl && (pw < (4 >> res) || (spr_fr & (0x10 >> res)))) {
+			/* sprites finer than the playfield where a lores pixel is two of the Mac's, or colours changed within the line on AGA, which
+			 * shows them half a lores pixel later (chips/chips.c "colours within a line"): from here on a line of twice the pixels */
+			if (out && xs == 2 && !dbl && ((sm && (pw < (4 >> res) || (spr_fr & (0x10 >> res)))) || (nlc && chip_aga))) {
 				fs = 1; st = lay = 0; xs = 1; res++;
 				w *= 2; wd *= 2; cut *= 2; cx *= 2; g0 *= 2; g1 *= 2; e0 *= 2; e1 *= 2;
 			}

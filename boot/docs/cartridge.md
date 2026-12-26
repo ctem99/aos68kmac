@@ -1164,11 +1164,15 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   and chips.c: a part is added under its own, by name; bm_calls.h, bm_stub.c, the Makefile and mkimage.py stay as they are. The
   entry compares the sizes of both structures.
 - The border (cart/vecs.c vecs_render calls it): bd_runs, when the frame's moves were scanned (vecs_render's scan_ssig and
-  last_esig: not while the list and its colours stay), makes a list of runs of lines with one colour left and one right of the
-  picture. bd_fill, when the frame is drawn, looks at the rows that may differ and writes those whose border is not on the
-  screen yet (bd_row), rows alike in one block (move16.h m16_fill): all rows when a run changed or, with more than one run, the
-  picture lies elsewhere; else those that the picture left. An interlaced frame writes both fields' rows, as the picture's lines
-  do.
+  last_esig: not while the list and its colours stay), makes a list of runs of lines with the same border: the pixel at the left edge
+  of the Mac screen, the one at its right edge, and the pieces between them, a colour clock and a pixel each (bd_pc, 10,880 as the
+  list of moves). The colour clock becomes a column on the scale of the frame's first line with a picture (bd_scale), moved as the
+  picture is (dw_shift); a new scale or shift has the next frame scanned. bd_fill, when the frame is drawn, looks at the rows that
+  may differ and writes those whose border is not on the screen yet (bd_row; bd_h, the signature of a row's pieces beside its picture's
+  columns), rows alike in one block (move16.h m16_fill), a run with pieces as one line made in rgbl and copied to its rows (bd_put): all rows
+  when a run changed or, with more than one run, the picture lies elsewhere; else those that the picture left. A line whose
+  row had a picture from edge to edge in the frame before gets no pieces, since none would show (bd_hid); when its row is not covered after all,
+  the next frame is scanned again. An interlaced frame writes both fields' rows, as the picture's lines do.
 - The display window's place ("Place of a line" above): dw_line, once for each different line setup of a frame, gives the first
   Mac column, the pixels cropped at the left and those shown; dw_end, when the frame is drawn, works out the picture's move for the next one.
   Cost (HWProbe SPEED as below, two runs before, two after): a frame that goes through its lines about 0.1 ms more, some nine instructions
@@ -1179,6 +1183,16 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   COLOR00 on every second line about 1 ms of 79 (redrawn row 164.0 -> 167.4 us). The first
   colour of the border that the picture has not makes a table of the picture's colours; without a free CLUT entry the nearest
   one is searched, at most 32 times a frame.
+- Colours within a line (cart/vecs.c vecs_render calls it): vecs_render has one palette for a line, the one at its end, and notes
+  what each move within the line changed (lcol, 64 a line; a move so early that it lies before the line's first pixel is not noted).
+  lc_set, for a line that is drawn, turns the moves' copper cycles into pixels and keeps those that lie within the line. lc_draw
+  sets the line's table to the colours it begins with and gives the pixels theirs from one move to the next, one entry changed at each: the
+  frame CLUT's map, the palette's pixels, HAM's table, with the half colours and ECS super-hires' two halves that hang on a register. HAM
+  goes on holding its colour across a move. A line costs one pass over its pixels, as one without moves does, and some 90 instructions a move.
+  A move in the last 16 lores pixels counts for the next line, as all registers' do, but carries its place (chips.h EV_LATE, EV_PL): lc_set
+  shows a colour's in the last pixels of its line, bd_runs in the border. lc_top gives the frame its first palette when the first line with colours changes some
+  within it. On an 8-bit screen the frame CLUT has all these colours when they fit, else the line is shown in RGB332.
+COSTS_HERE
 - CPU writes at their line (cart.S cpu_write and vecs_render call it): cw_write notes a write in the picture with its line and the
   register's value before and after (cw_r, 640 in each of the last two frames that had any); cw_start finds the line for the first
   of a burst; cw_irq keeps when a level 3 handler is entered and for which line. A colour stands with all its bits under its

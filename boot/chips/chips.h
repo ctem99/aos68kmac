@@ -57,10 +57,10 @@ struct rtab {
 };
 
 struct cop_ln;                                  /* cart/vecs.c line_cop */
-/* a colour changed within the line being drawn (vecs_render's list; chips.c "colours within a line"): the colour it replaces, its place
- * (EV_PL), its index. A move takes 4 of a line's 227 colour clocks at least */
+/* a colour changed within the line being drawn (vecs_render's list; chips.c "colours within a line"): the colour before and after, the move's
+ * place (EV_PL), the colour's index. A move takes 4 of a line's 227 colour clocks at least */
 #define LCOL_N 64
-struct lcol { u32 rgb; u16 at; u8 n; };
+struct lcol { u32 rgb, nw, at, n; };
 /* lc_set's kind: bits 0-1 as pal_ehb (EHB, HAM6, HAM8), and */
 #define LC_HB 4                                 /* HAM in bytes (8-bit video with RGB332 colours) */
 #define LC_ES 8                                 /* ECS super-hires, */

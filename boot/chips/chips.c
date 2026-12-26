@@ -143,10 +143,17 @@ static void bd_line(u32 y, u32 l, u32 r)        /* from line y on: the colours l
 	bw.lpc = bw.pc; bw.lnp = n; bw.pc += n;
 }
 /* the Mac column where a move at colour clock c shows; AGA shows a colour half a lores pixel later (WinUAE drawing.cpp expand_drga_early) */
-static int bd_col(u32 c)
+static int bd_x[256];                           /* made anew with another scale or shift, by a scan (dw_end and bd_scale ask for one) */
+static void bd_cols(void)
 {
-	return (int)(fbw / 2) + ((((int)(8 * c) + (*cc->chip_aga ? 2 : 0) - DW_MID) >> (bd_sc & 255)) * (bd_sc >> 8)) + dw_shift;
+	static u32 key;
+	const u32 k = (((u32)bd_sc << 16 | (u32)*cc->chip_aga) ^ fbw << 1) + ((u32)dw_shift << 20) + 1;
+	int c;
+	if (k == key) return;
+	key = k;
+	for (c = 0; c < 256; c++) bd_x[c] = (int)(fbw / 2) + (((8 * c + (*cc->chip_aga ? 2 : 0) - DW_MID) * (bd_sc >> 8)) >> (bd_sc & 255)) + dw_shift;
 }
+#define bd_col(c) (bd_x[c])
 /* where the move e on line y shows: its colour clock, -1: left of the Mac screen or at the line's start, -2: right of the screen */
 static int bd_hid(u32 y)                        /* line y had a picture from edge to edge */
 {
@@ -160,19 +167,26 @@ static int bd_hid(u32 y)                        /* line y had a picture from edg
 static u16 bd_r[256];                           /* the registers that the copper's cycles go by (cart/vecs.c line_cop), before the move bd_e */
 static const struct cev *bd_e;
 static u32 bd_dm;
+static const struct cop_ln *bd_l;               /* the line's cycles, 0: not asked for yet; bd_2: copper cycle s is colour clock 2 s all along */
+static int bd_2;
 static int bd_at(const struct cev *e, u32 y)
 {
 	const u32 at = EV_PL(*e);
 	int c, x;
+	const int bd_w = (int)fbw;
 	if (*cc->beam_var) return at <= 28 ? -1 : -2;
 	for (; bd_e < e; bd_e++) {
 		const u32 reg = EV_REG(*bd_e), v = bd_e->val;
+		if (reg - 0x180 < 0x40) continue;
+		bd_l = 0;
 		if (reg == 0x096) bd_dm = v & 0x8000 ? bd_dm | v : bd_dm & ~v;
 		else bd_r[reg >> 1] = (u16)v;
 	}
-	c = cc->cop_at(cc->line_cop(bd_r, (u16)(bd_dm & 0x7FFF), y), (int)at - 1);
-	x = bd_col((u32)c);
-	return x <= 0 ? -1 : x >= (int)fbw || c > 255 ? -2 : c;
+	if (!bd_l) { bd_l = cc->line_cop(bd_r, (u16)(bd_dm & 0x7FFF), y); bd_2 = cc->cop_at(bd_l, 127) == 254; }     /* a cycle taken puts off all behind it */
+	c = bd_2 ? 2 * (int)at - 2 : cc->cop_at(bd_l, (int)at - 1);
+	if (c > 255) return -2;
+	x = bd_col(c);
+	return x <= 0 ? -1 : x >= bd_w ? -2 : c;
 }
 static int cw_on;                               /* the list has writes of the CPU in it (cw_merge) */
 static u32 cw_b0, cw_b1;                        /* the last redraw's first and last line, counted through the frames */
@@ -190,7 +204,7 @@ static int bd_runs(const struct cev *ev, u32 nev, const u16 *r, int direct, u32 
 	bd_free = 256; bd_near = 0;
 	if (!bd_sc) bd_sc = fbw >= 640 ? 2 << 8 | 2 : 1 << 8 | 2;
 	for (k = 0; k < 256; k++) bd_r[k] = r[k];
-	bd_e = ev; bd_dm = dm;
+	bd_e = ev; bd_dm = dm; bd_l = 0; bd_cols();
 	bw.n = bw.pc = bw.np = bw.lpc = bw.lnp = 0; bw.chg = bw.side = bw.hid = bw.lhid = 0; bw.rgb[0] = bw.rgb[1] = ~0u; bw.px[0] = bw.px[1] = 0; bw.direct = direct;
 	l = m = q = BD_NOW;                             /* the line's colours: at the screen's left edge, at its right edge, at its end */
 	cc->sp_r->on = SP_BORD(c0, c3) != 0; cc->sp_r->dat = 0;
@@ -202,7 +216,7 @@ static int bd_runs(const struct cev *ev, u32 nev, const u16 *r, int direct, u32 
 			bw.hid = 0;
 			if (line > y + 1) bd_line(y + 1, q, q);
 			if (e >= end) break;
-			y = line; l = m = q; at = 0;
+			y = line; l = m = q; at = 0; bd_l = 0;
 		}
 		if (reg == 0x180) { if (!*cc->chip_aga || !(c3 >> 13)) cc->aga_setcol(&c, 0, e->val, c3, c2); }
 		else if (reg == 0x100) c0 = e->val;
@@ -440,13 +454,14 @@ static void dw_end(void)
 /* ---- colours within a line ----
  * A colour register written by the copper counts from its place on the line on (HRM 2: "The MOVE and SKIP instructions require two
  * memory cycles", of the odd ones alone: 4 colour clocks, 8 lores pixels). cart/vecs.c vecs_render has a palette for each line, as it is at
- * its end, and notes in lc_c what each move within the line replaced. lc_set keeps the moves that lie within the pixels drawn, with
- * their places, and adds the late ones, which count for the next line and show in the last pixels of this one. lc_draw goes back to the colours
- * at the line's start and then gives the pixels their colours from one move to the next, one entry of the line's table
- * (the frame CLUT's map, the palette's pixels, the HAM table) changed at each: a line costs one pass whatever the number of its moves.
- * A move shows from lores pixel 2 c of Denise's counter on, c its colour clock (cop_at), on AGA half a pixel later (WinUAE
- * drawing.cpp expand_drga_early). */
-static struct lcol lc_c[LCOL_N + LCOL_N];       /* the moves; the colour before each, or behind it: they are exchanged */
+ * its end, and notes in lc_c what each move within the line changed. lc_set keeps the moves that lie within the pixels drawn, with
+ * their places, and adds the late ones, which count for the next line and show in the last pixels of this one. lc_draw sets the line's table
+ * (the frame CLUT's map, the palette's pixels, the HAM table) to the colours of the line's start and gives the pixels their colours from one
+ * move to the next, one entry of it changed at each: a line costs one pass whatever the number of its moves, and leaves the table as
+ * it was. A move shows from lores pixel 2 c of Denise's counter on, c its colour clock (cop_at), on AGA half a pixel later (WinUAE
+ * drawing.cpp expand_drga_early; the photograph of vAmigaTS Denise/Registers/COLOR rulevern on an A1200): vecs_render draws a lores line with
+ * twice the pixels for it. */
+static struct lcol lc_c[LCOL_N + LCOL_N];
 static int lc_n, lc_l, lc_w, lc_k;              /* moves, those of the line itself before the late ones; the line's pixels, lc_set's kind */
 static u32 lc_24[256];                          /* fewer than 8 bits a pixel: the palette in 24 bits (cart/vecs.c out_rgb) */
 static const struct cev *cw_ev;
@@ -479,43 +494,21 @@ static void lc_tab(u32 n, u32 c)
 		t[i] = lc_px(cc->ecs_shres24(c, 0)); t[i + 16] = lc_px(cc->ecs_shres24(c, 1));
 	}
 }
-static u32 lc_p[LCOL_N + LCOL_N];               /* a plain line (no HAM, half or ECS super-hires colours): the pixels of lc_c's colours */
-/* the pixel of colour c in a plain line, and the entry n of its table exchanged with lc_p[i] */
-static u32 lc_find(u32 n, u32 c)
-{
-	struct xmt *const x = *cc->xm;
-	u16 e;
-	if (!LC_MAP) return lc_px(c);
-	e = *xm_at(x, c);
-	return e ? e - 1u : x->m0[n];
-}
-static void lc_flip(u32 n, u32 i)
-{
-	u32 *t, v;
-	if (LC_MAP) { u8 *const m = &(*cc->xm)->map[n]; v = *m; *m = (u8)lc_p[i]; }
-	else { t = &(fbdepth < 8 ? lc_24 : (*cc->rtab)->pal)[n]; v = *t; *t = lc_p[i]; }
-	lc_p[i] = v;
-}
-/* move i done, or taken back */
-static void lc_swap(u32 *f, struct lcol *q)
-{
-	const u32 c = f[q->n];
-	f[q->n] = q->rgb; q->rgb = c;
-}
 static int lc_set(int n, u32 y, u32 e, u32 dm, int w, int hs, int res, int kind)
 {
 	struct rtab *const T = *cc->rtab;
 	const u16 *const r = T->r;
 	const struct cop_ln *const l = cc->line_cop(r, (u16)dm, y);
 	const struct cev *q = cw_ev + e, *const qe = cw_ev + cw_en;
-	const int add = ((*cc->chip_aga << res) >> 1) - hs;
+	const int add = ((*cc->chip_aga << res) >> 1) - hs, two = cc->cop_at(l, 127) == 254;      /* no cycle taken: cycle s is colour clock 2 s */
 	u16 c2 = r[0x104 >> 1], c3 = r[0x106 >> 1];
 	int i, m = 0, k;
-#define LC_AT(at) ((2 * cc->cop_at(l, (int)(at) - 1) << res) + add)
+#define LC_AT(at) (((two ? 4 * (int)(at) - 4 : 2 * cc->cop_at(l, (int)(at) - 1)) << res) + add)
 	for (i = 0; i < n; i++) {
 		k = LC_AT(lc_c[i].at);
 		if (k <= 0) continue;                       /* before the first pixel */
-		lc_c[m] = lc_c[i]; lc_c[m++].at = (u16)(k < w ? k : w);
+		if (m != i) lc_c[m] = lc_c[i];
+		lc_c[m++].at = (u32)(k < w ? k : w);
 	}
 	lc_l = m;
 	for (; q < qe && EV_LATE(*q) && q->line == (u16)(y + 1); q++) {
@@ -525,46 +518,48 @@ static int lc_set(int n, u32 y, u32 e, u32 dm, int w, int hs, int res, int kind)
 		k = LC_AT(EV_PL(*q));
 		if (k >= w || m >= 2 * LCOL_N) break;
 		n = (int)lc_ix(EV_REG(*q), c3);
-		lc_c[m].rgb = T->fpal[n]; lc_c[m].n = (u8)n; lc_c[m].at = (u16)(k > 0 ? k : 0);
-		if (cc->aga_setcol(T->fpal, (EV_REG(*q) - 0x180) >> 1, q->val, c3, c2)) m++;
+		lc_c[m].rgb = T->fpal[n]; lc_c[m].n = (u32)n; lc_c[m].at = (u32)(k > 0 ? k : 0);
+		if (cc->aga_setcol(T->fpal, (EV_REG(*q) - 0x180) >> 1, q->val, c3, c2)) { lc_c[m].nw = T->fpal[n]; m++; }
 	}
-	for (i = m; i > lc_l; ) lc_swap(T->fpal, &lc_c[--i]);
+	for (i = m; i-- > lc_l; ) T->fpal[lc_c[i].n] = lc_c[i].rgb;             /* the late ones are the next line's */
 	lc_n = m; lc_w = w; lc_k = kind;
 	return m;
+}
+/* n pixels through the frame CLUT's map, in place (cart/vecs.c map8) */
+static inline void lc_map(u8 *p, int n, const u8 *t)
+{
+	u32 v = 0;
+#define LC_1 "move.b (%0),%1; move.b (%2,%1.l),(%0)+; "
+	for (; n >= 4; n -= 4) __asm__ volatile(LC_1 LC_1 LC_1 LC_1 : "+a"(p), "+d"(v) : "a"(t) : "cc", "memory");
+	for (; n > 0; n--) __asm__ volatile(LC_1 : "+a"(p), "+d"(v) : "a"(t) : "cc", "memory");
 }
 static int lc_draw(u8 *raw, int skip, int nsp)
 {
 	struct rtab *const T = *cc->rtab;
-	u32 *const f = T->fpal, *const o = *cc->rgbl + skip;
+	const u32 *const f = T->fpal;
+	u32 *const o = *cc->rgbl + skip;
 	u8 *const L = raw + skip;
 	const int ham = lc_k & 2, dec = (lc_k & (LC_ES | LC_DEC)) == (LC_ES | LC_DEC);         /* the pixels are half as many already */
-	const int by = fbdepth == 8 && (!ham || (lc_k & LC_HB)), w = lc_w >> dec;
+	const int by = fbdepth == 8 && (!ham || (lc_k & LC_HB)), w = lc_w >> dec, map = LC_MAP;
 	const u32 *const t = ham || fbdepth >= 8 ? T->pal : lc_24, *const keep = T->t4;
-	const u8 *const map = LC_MAP ? (*cc->xm)->map : 0;
-	struct lcol *q;
+	struct xmt *const x = *cc->xm;
+	const struct lcol *q, *const qe = lc_c + lc_n;
+	u32 had[8] = { 0, 0, 0, 0, 0, 0, 0, 0 }, v, h = 0;
 	int i, a = ham ? -skip : 0, b;
-	u32 v, h = 0;
 	if (t == lc_24) {
 		for (i = 0; i < 256; i++) lc_24[i] = f[i];
 		for (i = lc_k & 3 || lc_k & LC_ES ? 32 : 0; i--; ) lc_tab((u32)i, f[i]);
 	}
-	const int plain = !(lc_k & (3 | LC_ES));
-	for (i = lc_l; i--; ) {
-		q = &lc_c[i];
-		if (plain) { lc_p[i] = lc_find(q->n, q->rgb); lc_flip(q->n, (u32)i); lc_swap(f, q); }
-		else { lc_swap(f, q); lc_tab(q->n, f[q->n]); }
-	}
-	if (plain) for (i = lc_l; i < lc_n; i++) lc_p[i] = lc_find(lc_c[i].n, lc_c[i].rgb);
-	q = lc_c;
+	for (q = lc_c; q < qe; q++) if (!(had[q->n >> 5] >> (q->n & 31) & 1)) { had[q->n >> 5] |= 1u << (q->n & 31); lc_tab(q->n, q->rgb); }
 	if (ham) h = t[0];
-	for (i = 0; ; i++, q++) {
-		b = i < lc_n ? q->at >> dec : w;
+	for (q = lc_c; ; q++) {
+		b = q < qe ? (int)q->at >> dec : w;
 		if (a < b) {
 			const u8 *s = L + a, *const e = L + b;
 			if (by) {
 				u8 *d = L + a;
-				if (ham) for (; s < e; ) { v = *s++; h = (h & keep[v]) | t[v]; *d++ = (u8)h; }
-				else if (map) for (; s < e; ) { v = *s++; *d++ = map[v]; }
+				if (map) lc_map(d, b - a, x->map);
+				else if (ham) for (; s < e; ) { v = *s++; h = (h & keep[v]) | t[v]; *d++ = (u8)h; }
 				else for (; s < e; ) { v = *s++; *d++ = (u8)t[v]; }
 			} else {
 				u32 *d = o + a;
@@ -573,20 +568,19 @@ static int lc_draw(u8 *raw, int skip, int nsp)
 			}
 			a = b;
 		}
-		if (i >= lc_n) break;
-		lc_swap(f, q);
-		if (plain) lc_flip(q->n, (u32)i); else lc_tab(q->n, f[q->n]);
+		if (q >= qe) break;
+		if (map && !(lc_k & 1)) { const u16 g = *xm_at(x, q->nw); x->map[q->n] = g ? (u8)(g - 1) : x->m0[q->n]; }
+		else lc_tab(q->n, q->nw);
 	}
 	/* HAM holds its colour under a sprite: its pixels last, each with the colour at its place */
 	if (ham) for (i = 0; i < nsp; i++) {
-		const int x = T->spx[i];
-		const u32 n = (*cc->spc)[i];
+		const u32 at = T->spx[i], n = (*cc->spc)[i];
 		v = f[n];
-		for (q = lc_c + lc_n; q-- > lc_c; ) if (q->n == n && q->at > x) v = q->rgb;
-		if (fbdepth >= 8 && (fbdepth != 8 || by)) v = pix24(v);
-		if (by) L[x] = (u8)v; else o[x] = v;
+		for (q = qe; q-- > lc_c; ) if (q->n == n) { if (q->at <= at) { v = q->nw; break; } v = q->rgb; }
+		if (fbdepth >= 16 || by) v = pix24(v);
+		if (by) L[at] = (u8)v; else o[at] = v;
 	}
-	for (i = lc_n; i-- > lc_l; ) { q = &lc_c[i]; lc_swap(f, q); if (plain) lc_flip(q->n, (u32)i); else lc_tab(q->n, f[q->n]); }      /* the late ones are the next line's */
+	for (i = lc_n; i-- > lc_l; ) lc_tab(lc_c[i].n, lc_c[i].rgb);            /* the late ones are the next line's */
 	return !by;
 }
 static u32 lc_top(const struct cev *ev, u32 k, const u16 *r, u32 hs, u16 *c)
