@@ -632,7 +632,7 @@ enum { EV_CIA, EV_BEAM, EV_AUD, EV_BLIT, EV_N };        /* the events' sources (
 static u8 ev_new = (1 << EV_N) - 1;     /* bit n: source n's next event is to be worked out again */
 static u16 vpos_c;
 static u8 vbl_pend;
-static u16 t2_last = 0xffff;
+u16 t2_last = 0xffff;
 static u32 t2_acc, cia_acc;         /* t2_acc: VIA clocks x 65536 into the current line (below beam_lq) */
 static volatile u32 clk_c;          /* VIA clocks up to t2_last: the ticks' sum (clk_now) */
 
@@ -858,7 +858,7 @@ static __attribute__((noinline, optimize("Os"))) u32 cop_lc(void)       /* the l
  * carried out every move of the list again at line 0 (bench/beamtest: COPER raised twice a frame). */
 static u32 ci_frame;
 static u32 copper_run(void), cop_low(void);
-static volatile u8 in_render;
+volatile u8 in_render;
 /* the list was read with the copper's DMA off, when its memory need not hold a list: read again once the DMA is on,
  * before a move is carried out. Brian the Lion turns the DMA off and unpacks its next part over the list COP1LC still
  * names; the code read as a list held BLTSIZE moves, and their blits cleared pieces of that part. */
@@ -962,7 +962,7 @@ volatile u16 disp_sr;
 
 static void heartbeat(u32 pc, u32 ipl);
 static int fv_seen;
-static volatile u8 in_render, render_due, render_late;
+static volatile u8 render_due, render_late;
 /* A program that has the machine and polls the beam with its interrupts off sees the beam only between renders, which start each
  * frame at the same line (render_ok); a render that runs into the next frame hides from it every line but those from its
  * end to the next render's start, at the same place in every frame. WHDLoad 20.1's takeover waits for V8 to be set
@@ -6194,7 +6194,7 @@ COLD void sav_follow(void)
 {
 	int i;
 	clk_c += via_elapsed();
-	paula_follow();
+	paula_follow(clk_c);
 	ev_new = (1 << EV_N) - 1;
 	pra_apply();
 	cia_write(1, 1, CIAB(1));

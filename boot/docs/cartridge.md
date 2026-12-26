@@ -1410,9 +1410,9 @@ the Mac's boot disk, from which it loads after a reboot too.
 
 - The module: savestate/savestate.c (out/savestate.mod, index BMOD_SAVE of the boot disk's module table; cart/bootmenu/bm_stub.c
   sav_load), read from the boot disk at the first start of WHDLoad since the Mac's start, in the task that starts it, before the
-  memory below is taken, and kept until the next one: 8,428 bytes of fast RAM (never chip RAM, which is the program's own while
-  it runs; exec AllocMem with MEMF_FAST), RELEASE=1 6,404, in no save state (own_add). Console: "[bootmenu] save module: <n> bytes
-  from block <b>". What it calls and reads in the cartridge is in bm_calls.h, version 11; the cartridge calls it through the
+  memory below is taken, and kept until the next one: 9,672 bytes of fast RAM (never chip RAM, which is the program's own while
+  it runs; exec AllocMem with MEMF_FAST), RELEASE=1 7,680, in no save state (own_add). Console: "[bootmenu] save module: <n> bytes
+  from block <b>". What it calls and reads in the cartridge is in bm_calls.h, versions 11 and 13; the cartridge calls it through the
   struct sav_ops that its entry returns (savestate/savestate.h).
 - In the cartridge (cart/sav.c): the calls under the names their callers use (sav_hold, sav_drop, sav_base, sav_end, sav_take),
   the keys' request (sav_req), the list of the cartridge's own exec memory (own_add, own_del) and the tables of the chips'
@@ -1450,8 +1450,20 @@ the Mac's boot disk, from which it loads after a reboot too.
   longer than 1024 runs or a baseline larger than the kept memory: "[sav] no room for save states: ..." and no save
   states for that takeover.
 - The baseline's list of pages is made at the MOVEC, while exec's lists lie where ExecBase says; its pages are copied
-  at the first tick that interrupts the program (savestate.c sv_first): WHDLoad loads VBR first and then swaps the system's
+  at the first tick after it (savestate.c sv_first): WHDLoad loads VBR first and then swaps the system's
   low chip memory with the program's, so the system's memory in WHDLoad's buffer is the baseline's, not the slot's.
+  That tick takes them whatever code it finds, the cartridge's too: a program's page written before the copy is in the
+  baseline and in no state. Only the ticks nested in the render of that first tick leave it to the tick they are in.
+- The clocks during a long stretch. The copy takes 2.3 s (Turrican 2 in qemu, 7,947 pages, 601 of them not zero) and the program
+  stands still meanwhile, but time does not: the copy, and a file's sums and transfers, run as a render does, at IPL 3 with ticks
+  that count the CIAs, the beam, Paula and the drives and dispatch nothing (savestate.c sv_open); the CIAs' timers take what is owed
+  in the ticks after it, as after a render (cia_owed). In a save the pages and the chips are taken at IPL 6, so that both are of one moment, and so is
+  one transfer of the disk; what goes over the round of VIA1 timer 2 there, 84 ms, is counted at every page (sv_look) and given to the
+  ticks after it (sv_give). Before, the tick counted one round of it at most: 1.9 to 2.0 s were lost at each start of WHDLoad. Now the way from
+  WHDLoad's start to a second after the copy, three starts each of four programs, about 5.1 s, is the same by qemu's own clock, by the ticks
+  and by the VIA clock's sum (clk_c) to 0.001 s. The search for WHDLoad's MOVEC (vbr.c vbr_search, 192 KB) takes 20 ms at IPL 7, the module's part of the
+  takeover 2 to 4 ms (46 to 78 before WHDLoad's data was looked for at its vector table); the module looks at the timer in its part all the same,
+  and at the first tick after it (sv_take, sv_n).
 - Pages written since the takeover: the 68040's M bits through the M-bit collector ("Modified pages" above, user
   MBU_SAV): chip RAM in its region (below 2 MB of chip RAM also the mirrors, each counted for its chip RAM page), the
   fast RAM pages in a region of their own (chip.c mb_xr, its bytes in the baseline block, set from the takeover to
@@ -1477,16 +1489,22 @@ the Mac's boot disk, from which it loads after a reboot too.
   "[sav] loaded <k>: <n> pages, PC $<pc>", without a state "[sav] nothing loaded: no state saved".
 - Left as it is at a load, being the Mac's side: the sound chip's FIFO (it plays out up to 25 ms of the sound before
   the load), an ADB transfer under way, the keys, buttons and the mouse as they are held now, the wall clock counts.
+- Paula in a state is as far as the tick that saves: that tick makes her samples up to itself (cart/paula.c paula_tick), where one
+  without a request leaves up to 2.1 ms to the next; eight saves of Turrican 2 lacked 0 to 1,649 VIA clocks of her time before, now none.
+  The channels go on from there, but the sound after two loads of one state is not the same sample for sample: the output's rate follows
+  the ring's filling (0.16 % at most), which depends on how full the sound chip's FIFO was at the load.
 - A record's c2p routine (bootmenu.md "Program records") is taken out of the program's code before a save and a load and
   found again by the next ticks (cart/vecs.c sav_c2p), so that a state holds the program's own code. Larger per-line tables that the
   takeover has for a long beam ("The beam") go back to exec there as well and are taken again after it.
 - The next run: a state saved in the first takeover of a WHDLoad run stays when that run ends ("[sav] the state stays
   for the next start: <bytes> bytes at $<slot>"): the slot alone stays allocated, the kept memory around it is freed. At
   the next start of WHDLoad the memory around it is taken again at the same addresses (exec AllocAbs), so WHDLoad's and
-  the program's memory come to lie where they did; the state can be loaded in that run's first takeover when WHDLoad and
-  the Slave lie where they did, exec's allocated pages are the same runs and the chip set is the same (the key, below) and the new baseline ends below the
-  slot ("[sav] baseline: ..., with the last run's state"). Otherwise it is gone, as it is after a second takeover or a
-  reboot; a save of the new run replaces it. A page the program writes can hold values of the run too (WHDLoad's data:
+  the program's memory come to lie where they did; the state can be loaded in that run's first takeover ("[sav] baseline: ...,
+  with the last run's state") when it is of the same build, chip set and program, WHDLoad and the Slave lie where they did,
+  every page it holds is allocated now too (sv_why) and the new baseline ends below the
+  slot. What exec has allocated besides may differ from the run before. Otherwise it is gone, as it is after a second takeover or a
+  reboot, and a line says why: "[sav] the last run's state is dropped: <why>", with the words of a file that is refused (below), "the memory
+  around it is taken", "no room below it" or "it is of a run's first takeover"; a save of the new run replaces it. A page the program writes can hold values of the run too (WHDLoad's data:
   pointers to the system's structures, which lie elsewhere in the next run): when the run ends, each slot page gets 128
   bytes behind the slot's pages, a bit per long, set where the page differs from the baseline, and the next run's
   baseline gives the longs without a bit (savestate.c sv_each).
@@ -1505,23 +1523,28 @@ the Mac's boot disk, from which it loads after a reboot too.
     with it last, so a save that breaks off leaves an empty file, not half a state.
   - Not saved or not loaded, the file left as it was: "[sav] file <n> not saved: <why>" (or "not loaded"): "no such file
     in one piece, or the disk is in use" (missing, in more than one extent, not a slot file, or a request holds the SCSI
-    bus), "too large" (the state for the file, or the file's state for the kept memory), "it is empty", "of another program,
-    memory or version" (the key), "not the run's first takeover" (as for the next run, below); the RAM slot has the state
-    of a save all the same. "read error" (a SCSI error or a wrong sum): the RAM slot is empty then. "write error": the
+    bus), "too large" (the state for the file, or the file's state for the kept memory), "it is empty", "not the run's first
+    takeover" (as for the next run, above); the RAM slot has the state of a save all the same. A state that is not this run's: "of
+    another build or chip set", "of another program", "WHDLoad or the Slave lies at another place", "a page
+    of it is not allocated now"; the RAM slot stays as it was, but where the file's list of pages, which is read first, finds no room behind it.
+    "read error" (a SCSI error or a wrong sum): the RAM slot is empty then. "write error": the
     file may be empty. Done: "[sav] file <n> saved", "[sav] file <n> read" and then "[sav] loaded". A release build prints
-    none of these.
-  - A state belongs to one build of the cartridge (patched programs hold addresses of its stubs) and one layout of
-    exec's memory: after a change of the cartridge, the RAM, the Startup-Sequence or the program's options the key differs
-    and the load is refused.
-  - WHDLoad's and the Slave's places are in the key by themselves (savestate.c sv_place): a few bytes more allocated before
+    none of these. A save goes over a file of any version, a load takes the present one only.
+  - A state belongs to one build of the cartridge (patched programs hold addresses of its stubs) and one chip set: savestate.c sv_start, the
+    key. Where the cartridge's own exec memory lies is no matter, since no part holds an address in it: the module itself came
+    to lie at $4F0028 or at $2FDA48 with another script on the volume, and a state from before a restart was refused for that.
+  - It belongs to one program: vbr.c rec_key's name, as program records have it, the Slave's under WHDLoad.
+  - It belongs to one place of WHDLoad and the Slave (sv_place): a few bytes more allocated before
     WHDLoad starts move both inside the same pages, and the saved registers, vectors and pages then lead into other
     code. In qemu, Turrican 2, 1,064 bytes taken from the top of the memory first: WHDLoad's MOVEC to VBR $2EF6C8 and
     $2EF2A0, the Slave $2FEDC8 and $2FE9A0, the same 16 runs of 7,935 pages; without the places in the key the state was
     loaded and the program ended. The places: the nearest rerouted MOVEC to VBR at or below the code that set VBR (the
     address that virt_on gives sav_base; else WHDLoad's handler of vector 4), and the header of the Slave that WHDLoad's data
-    behind it points to, with the expansion memory given to it (ws_ExpMem). Console, after the baseline's line: "[sav] its
+    points to, behind its vector table (the pointer at $9F6410 of a table at $9F6000), else behind the MOVEC, with the expansion memory given to it (ws_ExpMem). Console, after the baseline's line: "[sav] its
     key: WHDLoad at $<a>, the Slave at $<a>", 0 for one not found.
-  - The limit: other memory that WHDLoad allocates (its stack, its file cache) is in the key by its pages alone, not by
+  - Every page it holds must be one that exec has allocated now. The list of all runs is no condition: 20,000 bytes of chip RAM taken
+    between two starts make 16 runs of 15 and 7,952 pages of 7,947, and the state is as good (it was refused before).
+  - The limit: other memory that WHDLoad allocates (its stack, its file cache) counts by the state's pages alone, not by
     its place in them.
 - WHDLoad's return leaves page 0 as the system's again, write protected from the next tick on (cart/chip.c
   low_close, low_back), as every program's start does (vbr.c low_start): the next one is seen by its first write into page 0. While the page stayed open
@@ -1535,15 +1558,15 @@ The format (all values big-endian; offsets from the block's start, which is page
 
 - The baseline block: 'AOSB', version 1, size (bytes to the end of its last page), runs, pages, the bitmap's offset,
   the pages' offset, the collector's fast RAM region (first page, pages, its bytes' offset), the zero bitmap's
-  offset, the pages copied, the key (a hash of WHDLoad's and the Slave's places, the runs, the chip set and PAL or NTSC, the sum of the cartridge's code
-  and constants and of the module's, and the addresses of the cartridge's exec memory), 3 longs reserved (64 bytes);
+  offset, the pages copied, three hashes: the key (the chip set and PAL or NTSC, the sum of the cartridge's code
+  and constants, the module's length), the program's name, WHDLoad's and the Slave's places; 1 long reserved (64 bytes);
   then the runs, a long pair each (first page's address, pages); the bitmap of the pages written since the takeover, bit i of long i / 32 for the baseline's page i (pages
   in run order); the zero bitmap the same way (bit set: a page of zeros, not copied); the collector's bytes; from the
   pages' offset the pages not zero, in run order.
-- The RAM slot: 'AOSS', version 2 (since the floppy drives' parts; a file of version 1 is refused), size (bytes to the end of the last page it holds), saves since the takeover, the
+- The RAM slot: 'AOSS', version 2 (since the floppy drives' parts; a file of version 1 is not loaded), size (bytes to the end of the last page it holds), saves since the takeover, the
   VIA1 tick count (diag.h D_TICKS) and the 50 Hz count at this save, the first part's offset, the number of parts,
   the page table's offset, pages held, the pages' offset (page aligned), pages it can hold, the baseline's key,
-  in a file the long that makes the longs of size bytes add up to 0, 2 longs reserved (64 bytes); size 0: no whole state; then the parts; the page table, a long per page held (its
+  in a file the long that makes the longs of size bytes add up to 0, the hashes of the name and of the places (64 bytes); size 0: no whole state; then the parts; the page table, a long per page held (its
   address); the pages, 4 KB each, in the table's order; in a file (and
   in a slot kept for the next run) 128 bytes a page behind them, which size counts.
 - A part: id (byte), flags (byte; bit 0: it changes with time alone, as a running timer or the beam), bytes (word),
@@ -1559,6 +1582,7 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $27-$2B | cart/sav.c sv_chip: the disk hardware (cart/floppy/fd.h struct fdhw: lines, rotation, disk DMA), 30 bytes; for each drive motor, cylinder, head and /CHNG, 4 bytes. The disks in the drives are in no state | |
 | $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
 | $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
+| $43, $44 | cart/m68k.c sv_m68k: the stubs of rewritten interrupt handlers ("68000 compatibility" below), 288 bytes, and their number: a program that has jumps to them, loaded after a restart, finds them | |
 | $60-$62 | cart/paula.c sv_paula: the four channels (DMA place and fraction, the buffer latched for after it, period, volume, the word in hand, the output sample each has come to), the ring of output samples, the output clock with its servo and the filters | |
 
 The blitter has no part: one whose rows are not all moved or whose time is not over

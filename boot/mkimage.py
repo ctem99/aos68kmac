@@ -228,7 +228,7 @@ def hfs_extent(vol, name):
 
 
 def state_file():
-    """an empty slot file of the save states (savestate/savestate.c struct sv_slot: 'AOSS', version 1, size 0): savestate.c writes only
+    """an empty slot file of the save states (savestate/savestate.c struct sv_slot: 'AOSS', a version that is not looked at while the size is 0): savestate.c writes only
     into a file that starts so"""
     return struct.pack('>4sII', b'AOSS', 1, 0) + bytes(STATE_BLOCKS * B - 12)
 
