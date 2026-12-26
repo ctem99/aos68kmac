@@ -337,10 +337,13 @@ static void scc_init(void)
  *    and the next reading below it (WolfPac divides by the frames a second worked out from it).
  *  - ICR writes set or clear mask bits (bit 7 SET/CLR) at once; the cell keeps the read value.
  *  - CIA-A PRA/DDRA writes: the input bits read the pins at once (pra_apply).
+ *  - SDR with SPMODE (CRA bit 6) set: the byte goes out at half of timer A's underflow rate, and ICR's SP flag comes after
+ *    the 8th pulse of CNT, 16 underflows (HRM appendix F, "Serial Shift Register (SDR)", Output Mode). One written before
+ *    that flag follows without a gap. SPMODE cleared ends both.
  * The timers count the E-clock (709379 Hz) from VIA T2 time, at most CIA_STEP counts at a time
  * (cia_count). */
-struct ciat { u8 run; u16 last, lat; };
-static struct ciat ta_a = { 0, 0, 0xffff }, tb_a = { 0, 0, 0xffff }, ta_b = { 0, 0, 0xffff }, tb_b = { 0, 0, 0xffff };
+struct ciat { u8 run, ser; u16 last, lat; };      /* ser (timer A): underflows to the end of the bytes in SDR's shift register and in SDR */
+static struct ciat ta_a = { 0, 0, 0, 0xffff }, tb_a = { 0, 0, 0, 0xffff }, ta_b = { 0, 0, 0, 0xffff }, tb_b = { 0, 0, 0, 0xffff };
 
 /* A timer whose count v is passed by dec counts. One-shot: reload and stop. Continuous: its period is lat + 1, one count
  * of it at 0. The underflows << 16 | the count. Not inlined: rare, and tick_timer is in the cartridge eight times */
@@ -350,6 +353,11 @@ static __attribute__((noinline, optimize("Os"))) u32 tick_under(volatile u8 *cr,
 	if (*cr & 0x08) { t->run = 0; *cr &= (u8)~1; v = t->lat; }
 	else { un = over / p + 1; v = t->lat - over % p; }
 	*pend |= flag;
+	if (t->ser) {                                               /* a byte's end, SP: ser passes 16 or comes to 0 */
+		u32 s = t->ser > un ? t->ser - un : 0;
+		if (!s || (t->ser > 16 && s <= 16)) *pend |= 0x08;
+		t->ser = (u8)s;
+	}
 	return un << 16 | v;
 }
 /* Timer B on timer A's underflows, ua of them: it stands at 0 until the next one, which is its own underflow; the first comes
@@ -543,6 +551,7 @@ __attribute__((optimize("Os"))) void cia_write(int b, u32 reg, u8 v)
 	case 5: timer_write(&c[0x400], &c[0x500], &c[0xE00], ta, 1, v); break;
 	case 6: timer_write(&c[0x600], &c[0x700], &c[0xF00], tb, 0, v); break;
 	case 7: timer_write(&c[0x600], &c[0x700], &c[0xF00], tb, 1, v); break;
+	case 12: if (c[0xE00] & 0x40 && ta->ser <= 16) ta->ser += 16; break;     /* sent, or next behind the byte on its way */
 	case 13:
 		if (v & 0x80) *mask |= (u8)(v & 0x1f); else *mask &= (u8)~(v & 0x1f);
 		icr_out(6);                              /* reads give the flags, not the mask; one enabled now raises its interrupt */
@@ -555,11 +564,12 @@ __attribute__((optimize("Os"))) void cia_write(int b, u32 reg, u8 v)
 			c[reg * 0x100] = (u8)(v & ~0x10);
 		}
 		if (!(v & 0x01)) (reg == 14 ? ta : tb)->run = 0;
+		if (reg == 14 && !(v & 0x40)) ta->ser = 0;
 		if (reg == 14 && !b && (v & 0x40) && !key_ack) { key_ack = 1; key_wait = KEY_CODE; }   /* the keyboard's handshake begun */
 		break;
 	}
 	/* a timer's latch while it stands still sets no event */
-	if (reg > 3 && reg != 12 && intena & (b ? 0x2000 : 0x0008) && (reg > 7 || c[reg < 6 ? 0xE00 : 0xF00] & 1)) ev_cia(reg == 13);
+	if (reg > 3 && intena & (b ? 0x2000 : 0x0008) && (reg > 7 || c[reg < 6 ? 0xE00 : 0xF00] & 1)) ev_cia(reg == 13);
 }
 
 void vecs_render(void);
@@ -1322,19 +1332,21 @@ static __attribute__((noinline, optimize("Os"))) u32 ev_line(u32 n)
 	return clk_c + ((n * beam_lq - t2_acc + 0xFFFF) >> 16);
 }
 /* E-clocks to the next flag of CIA b that its mask lets through: a timer is at its underflow one count after 0, timer B
- * cascaded on timer A at that one's; the alarm of CIA-A's TOD. CIA-B's counts lines: *ln */
+ * cascaded on timer A at that one's, SDR's byte at timer A's 16th; the alarm of CIA-A's TOD. CIA-B's counts lines: *ln */
 static __attribute__((noinline, optimize("Os"))) u32 ev_ciat(int b, u32 *ln)
 {
 	volatile u8 *c = b ? ciab_p : ciaa_p;
 	const struct ciatod *t = &tod[b];
+	const struct ciat *ta = b ? &ta_b : &ta_a;
 	u32 m = b ? mask_b : mask_a, ca = c[0xE00], cb = c[0xF00], a = EV_FAR, n = EV_FAR, x;
 	if ((ca & 0x21) == 0x01) a = ((u32)c[0x500] << 8 | c[0x400]) + 1;
 	if (m & 1) n = a;
+	if (m & 8 && ta->ser && (x = a + ((ta->ser - 1) & 15) * (ta->lat + 1u)) < n) n = x;       /* SDR's byte sent */
 	if (m & 2 && cb & 1 && (cb & 0x60) != 0x20) {
 		x = (u32)c[0x700] << 8 | c[0x600];
 		if (!(cb & 0x60)) x++;
 		else if (x && ca & 8) x = EV_FAR;       /* a one-shot timer A underflows once */
-		else if ((x *= (u32)(b ? &ta_b : &ta_a)->lat + 1) < EV_FAR) x += a;
+		else if ((x *= ta->lat + 1u) < EV_FAR) x += a;
 		if (x < n) n = x;
 	}
 	if (m & 4 && !t->halt) {
