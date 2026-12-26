@@ -1,28 +1,49 @@
 # The qemu build, the test volume, the bench
 
-The project has no test suite: it was removed on 2026-12-24. Where a document or a comment gives a figure "of test <name>", or names a file
-under tests/ or out/tests/, that is the suite the figure was measured with; its last state is in git at 620edde. Index: ../README.md.
+Test suite: removed on 2026-12-24. A figure "of test <name>", or a file under tests/ or out/tests/, named in a document or a comment, belongs to that
+suite. Its last state: the parent of the commit given by
+`git log -1 --diff-filter=D --format=%h -- boot/tests/run.py`. Index: ../README.md.
 
 ## The qemu build
 
-qemu 11.1.2 with the patches of boot/qemupatches/. `sh boot/qemupatches/build_qemu.sh` fetches, checks, patches and builds it; each patch's header
-says what it changes. boot/qemu.py holds the paths (AOS_QEMU, MAC_ROM) and starts it. `JOBS=<n>` before the command limits the compilers at
-once; a prefix as argument builds elsewhere, and `QEMU=<prefix>/bin/qemu-system-m68k` runs that one.
+| Subject | Data |
+|---|---|
+| Version | qemu 11.1.2 with the patches of boot/qemupatches/; the change made: header of each patch |
+| Build | `sh boot/qemupatches/build_qemu.sh`: fetch, check, patch, build |
+| `JOBS=<n>` before the build command | limit of the compilers at once |
+| Prefix as argument of the build command | build in another place, run with `QEMU=<prefix>/bin/qemu-system-m68k` |
+| Start | boot/qemu.py; paths: AOS_QEMU, MAC_ROM |
 
-A disk answers in the host's time, unless AOS_DISK_NS=<ns> is in qemu's environment: then each read and write is answered that many ns of the
-guest's clock after the request (qemu-scsi-disk-guest-time.patch, which also lists AOS_DISK_VAR, AOS_DISK_SEED and AOS_DISK_LOG). For a
-measurement whose figures hold waits for the disk, under `-icount`; class Qemu sets it for one run with `disk_ns=` (diagnostics.md "Speed set").
-Not together with savevm; with `-icount rr=record` or `rr=replay` qemu says why and ends with 1.
+Disk answers:
 
-What a program sees: PACK and UNPK run as on a 68040 (qemu-m68k-pack-unpk.patch; stock qemu takes them for OR), and the ADB transceiver polls
-for the next key or mouse reply only once the guest has ended the last read (qemu-adb-end-of-read.patch): a key pressed while the processor is held
-up in a read is not lost. The words $00C0-$00CF, $00D8-$00E7 and $00FC-$00FF raise vector 4 as on a 68040 (qemu-m68k-illegal-00c0.patch; stock
-qemu ends itself when it translates one). An interrupt clears the trace bits and sets the mask to its own level (qemu-m68k-interrupt-sr.patch;
-stock qemu traces the handler and ORs the level to the mask).
+| Subject | Data |
+|---|---|
+| Without AOS_DISK_NS | time of the host |
+| AOS_DISK_NS=<ns> in qemu's environment | each read and write answered that many ns of the guest's clock after the request (qemu-scsi-disk-guest-time.patch; there also AOS_DISK_VAR, AOS_DISK_SEED, AOS_DISK_LOG) |
+| Use | measurements under `-icount` whose figures contain waits for the disk |
+| One run | `disk_ns=` of class Qemu (diagnostics.md "Speed set") |
+| Excluded | savevm; `-icount rr=record` and `rr=replay`: qemu names the reason and ends with 1 |
 
-Speed: qemu-tcg-code-map.patch and qemu-mutex-spin.patch. Measured on 2026-12-25 (arm64 host, -icount shift=5,sleep=off): four games side by side,
-each from its saved start, the build without and the one with the five patches from qemu-tcg-code-map.patch on in turn, three times each. The host was
-never quiet (1-minute load 54 to 263), so the processor time of qemu (user and system) is the figure to go by; the wall time swings with the load.
+Differences from stock qemu, as programs of the guest see them:
+
+| Subject | Patched, as on a 68040 | Stock qemu | Patch |
+|---|---|---|---|
+| PACK, UNPK | executed | taken for OR | qemu-m68k-pack-unpk.patch |
+| Words $00C0-$00CF, $00D8-$00E7, $00FC-$00FF | vector 4 | qemu ends when it translates one | qemu-m68k-illegal-00c0.patch |
+| Interrupt | trace bits cleared, mask set to the level of the interrupt | handler traced, level ORed to the mask | qemu-m68k-interrupt-sr.patch |
+
+ADB transceiver (qemu-adb-end-of-read.patch): polls for the next key or mouse reply only after the guest has ended the last read. A key pressed while
+the processor is held up in a read is not lost.
+
+Speed: qemu-tcg-code-map.patch and qemu-mutex-spin.patch.
+
+| Condition | Data |
+|---|---|
+| Measurement | 2026-12-25, arm64 host, -icount shift=5,sleep=off |
+| Programs | four games side by side, each from its saved start |
+| Builds, in turn, three times each | without and with the five patches qemu-tcg-code-map.patch, qemu-mutex-spin.patch, qemu-tcg-full-buffer.patch, qemu-m68k-cpush.patch, qemu-icount-warp.patch |
+| Load of the host | 1-minute load 54 to 263 |
+| Figure compared | processor time of qemu (user and system); the wall time varies with the load |
 
 | Program | Guest s | Processor s without | with | Median ratio | Wall s without | with |
 |---|---|---|---|---|---|---|
@@ -31,10 +52,16 @@ never quiet (1-minute load 54 to 263), so the processor time of qemu (user and s
 | Gunship | 240 | 71.5, 80.7, 75.7 | 47.5, 52.2, 52.3 | 1.5 | 196, 980, 720 | 242, 777, 490 |
 | Turrican 2 | 69 | 12.9, 14.2, 13.0 | 9.3, 11.4, 10.5 | 1.2 | 61, 183, 207 | 25, 146, 86 |
 
-Repeatability: with -icount sleep=off two runs from one saved start give the same pictures. Without qemu-icount-warp.patch a loaded host broke that now
-and then (Gunship up to its title: 2 of 13 runs differed without the speed patches, 4 of 13 with them), because the clock could be moved on before
-the instructions of a processor that had just stopped were counted. With it 8 of 8 were equal, and so were all marks of the runs in the table; with the
-moment in question stretched to 200 and 1000 us the pictures stay the same with the patch and differ without it.
+Repeatability, with -icount sleep=off and qemu-icount-warp.patch: two runs from one saved start give the same pictures.
+
+| Case | Runs that differed |
+|---|---|
+| Without qemu-icount-warp.patch, loaded host, Gunship up to its title, without the speed patches | 2 of 13 |
+| Without qemu-icount-warp.patch, loaded host, Gunship up to its title, with the speed patches | 4 of 13 |
+| With qemu-icount-warp.patch | 0 of 8; all marks of the runs in the table above equal |
+
+Cause of the differences: the clock could be moved on before the instructions of a processor that had just stopped were counted. With that moment stretched to 200 and
+1000 us the pictures stay the same with the patch and differ without it.
 
 ## Test volume
 
@@ -48,51 +75,62 @@ Built in a scratch folder <d> (xdftool and python of the amitools venv, one per 
     python -I tools/wb31_hdf_install.py install <d>/adfs <d>/wb31.hdf <d>/manifest.json <d>/install.txt
     cp <d>/wb31.hdf <d>/wb31_p96.hdf && python3 -I boot/p96/install.py <d>/wb31_p96.hdf   # after make p96
 
-- tools/wb31_hdf_install.py follows the hard disk path of Install3.1:Install/Install with the defaults (English, no
-  printer drivers, no keymaps, NTSC monitor in Devs/Monitors). Two deviations: the whole Locale disk and the whole
-  Storage disk are copied. Protection bits, dates and comments are those of the disk images.
-- tools/wb31_hdf_prep.py first puts on the formatted volume what Format and the Installer leave and no disk holds: the
-  Trashcan drawer, Trashcan.info and Storage.info. Their bytes come from <pre-install image>, the volume of an
-  earlier Install3.1 run, taken before any disk was copied.
+| Program | Subject | Data |
+|---|---|---|
+| tools/wb31_hdf_prep.py, first | Files written to the formatted volume | Trashcan drawer, Trashcan.info, Storage.info: left by Format and the Installer, on no disk |
+| | Source of their bytes | <pre-install image>: volume of an earlier Install3.1 run, taken before any disk was copied |
+| tools/wb31_hdf_install.py | Procedure | hard disk path of Install3.1:Install/Install with the defaults: English, no printer drivers, no keymaps, NTSC monitor in Devs/Monitors |
+| | Deviations | the whole Locale disk and the whole Storage disk copied |
+| | Protection bits, dates, comments | those of the disk images |
 
-Check: `wb31_hdf_install.py verify` gives 572 files, 92 directories, 3335024 bytes and matches all 571 manifest
-files; `xdftool fsck` is clean. boot/cart/ks.rom is not in the repository; every checkout needs its own copy.
+Check values: `wb31_hdf_install.py verify`: 572 files, 92 directories, 3335024 bytes, all 571 manifest files equal; `xdftool fsck`: clean.
+
+boot/cart/ks.rom: not in the repository, separate copy per checkout; without it the build uses the AROS ROM of boot/rom/aros/.
 
 ## Bench
 
-The same image on qemu with the real ROM:
+Startup image on qemu with the Quadra 800 ROM:
 
     qemu-system-m68k -M q800 -m 32 -bios "<Quadra 800 ROM F1ACAD13>" \
       -device scsi-hd,scsi-id=0,drive=hd0 -drive if=none,id=hd0,file=out/HD00_512.hda,format=raw,snapshot=on \
       -serial file:A.log -serial file:B.log -display cocoa
 
-The -kernel bench (`-kernel out/vecs.elf`, no Mac ROM, no boot settings) needs a Kickstart in cart/ks.rom when it is built. With the
-replacement ROM such a start stands at $FE5646: that ROM waits there for CIA-A's TOD before the cartridge's tick runs, and only stage 2, which this start does not
-go through, takes the waits out (stage2.c aros_fix). Without a ROM of your own, start an image. The chip set presented is the
-build's; `-append chipset=ocs`, `chipset=ecs` or `chipset=aga` presents that one (cart/vecs.c bootinfo), as
-the Early Startup Control's Chip Set entry does on a Mac. `chipram=1`, `2`, `4` or `8` lays out that many MB of chip
-RAM instead of 2 (cart/vecs.c kernel_layout; 2 MB when it does not fit the RAM, with a console line), as the
-Memory Options' Chip RAM entry does; `p96mem=1`, `2`, `4` or `8` gives Picasso96 that many MB of RAM beside the video RAM
-(the frame buffer's size rounded up to 512 KB added), as the Picasso96 Memory "+ n MB" entry does (docs/p96.md);
-several keys are separated by a space (`-append "chipset=ecs chipram=4"`). No boot disk is known there
-(handoff page word 23 is 0), so the modules of the boot disk are not loaded: no save states, no Akiko, no chunky
-plane and no Early Startup Control; what needs them is started from the Mac ROM with the image.
+The -kernel bench: `-kernel out/vecs.elf`, no Mac ROM, no boot settings.
+
+| Subject | Data |
+|---|---|
+| Kickstart | in cart/ks.rom at the build |
+| AROS ROM in its place | the start stands at $FE5646: the ROM waits there for CIA-A's TOD before the cartridge's tick runs. The waits are taken out by stage 2 alone (stage2.c aros_fix), which this start does not go through; the image starts with the AROS ROM |
+| Startup disk | none known (handoff page word 23 is 0); its modules not loaded: no save states, no Akiko, no chunky plane, no Early Startup Control. What needs them is started from the Mac ROM with the image |
+
+| Key of `-append` | Function | Default | Entry of the Early Startup Control on a Mac |
+|---|---|---|---|
+| `chipset=ocs`, `chipset=ecs`, `chipset=aga` | chip set presented (cart/vecs.c bootinfo) | that of the build | Chip Set |
+| `chipram=1`, `2`, `4`, `8` | chip RAM in MB (cart/vecs.c kernel_layout); 2 MB, with a console line, when the size does not fit the RAM | 2 | Memory Options, Chip RAM |
+| `p96mem=1`, `2`, `4`, `8` | MB of RAM for Picasso96 beside the video RAM; the frame buffer's size, rounded up to 512 KB, is added | none | Picasso96 Memory "+ n MB" (docs/p96.md) |
+
+Several keys: separated by a space (`-append "chipset=ecs chipram=4"`).
 
 ## A second display
 
-qemu's nubus-macfb has no declaration ROM of its own, so the Mac ROM does not see such a card. boot/bench/nubusrom/ builds one:
+qemu's nubus-macfb: no declaration ROM, so the card is not found by the Mac ROM. Build of declaration ROMs, boot/bench/nubusrom/:
 
     make -C boot/bench/nubusrom     # boot/out/nubusrom.rom, boot/out/nubusrom-mdc8.rom
 
-and these arguments, added to the start above, put the card into slot $C:
+Arguments for a card in slot $C, added to the start in "Bench" above:
 
     -device nubus-macfb,id=fb2,slot=12,width=640,height=480,depth=8,romfile=out/nubusrom.rom
 
-The card is 640x480 with 8 bits (mode $80) and 32 bits (mode $81), hardware id $7777; its driver, .Display_Video_Test, answers
-Reset, SetMode, SetEntries, SetGamma, GrayPage, SetInterrupt, GetMode and GetBaseAddr. nubusrom-mdc8.rom offers 8 bits only and gives
-the hardware id 25, for a program that chooses its way by the id: the registers are nubus-macfb's all the same. With empty
-parameter RAM the Mac ROM keeps the built-in display as the main one (console line `[s2] screen f9001000`) and leaves the
-card's driver unopened. The monitor command `screendump <file> fb2` takes the card's picture. The hardware test (D held at the Mac
-startup) lists the ROM as `Slot 12 declaration ROM CRC`. Not there: a vertical blanking interrupt, gamma correction, a second page.
-Stage 2 then opens it and sets the deepest mode, 32 bits with nubusrom.rom and 8 bits with nubusrom-mdc8.rom (console line
-`[s2] display: slot C`), and the card's picture is black.
+| File | Modes, 640x480 | Hardware id | Use |
+|---|---|---|---|
+| nubusrom.rom | 8 bits (mode $80), 32 bits (mode $81) | $7777 | |
+| nubusrom-mdc8.rom | 8 bits | 25 | programs that select their method by the id; registers: those of nubus-macfb |
+
+| Subject | Data |
+|---|---|
+| Driver | .Display_Video_Test; calls answered: Reset, SetMode, SetEntries, SetGamma, GrayPage, SetInterrupt, GetMode, GetBaseAddr |
+| Main display with empty parameter RAM | the built-in display (console line `[s2] screen f9001000`); the card's driver is left unopened by the Mac ROM |
+| Stage 2, after that | driver opened, deepest mode set: 32 bits with nubusrom.rom, 8 bits with nubusrom-mdc8.rom (console line `[s2] display: slot C`); the card's picture is black |
+| Picture of the card | monitor command `screendump <file> fb2` |
+| Hardware test (D held at the Mac startup) | item `Slot 12 declaration ROM CRC` |
+| Not present | vertical blanking interrupt, gamma correction, second page |

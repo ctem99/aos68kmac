@@ -92,7 +92,7 @@ static __attribute__((used)) struct pst {
 } pa_v;
 #define PA struct pst *a; __asm__("lea pa_v,%0" : "=a"(a))         /* its address in a register: short code */
 COLD void paula_mem(u16 *q) { ring = (s16 (*)[2])q; }
-COLD void paula_follow(void) { PA; a->pclk = clk_now(); a->planned = 0; }     /* a state was loaded (vecs.c sav_follow): its time goes on from here */
+COLD void paula_follow(u32 clk) { PA; a->pclk = clk; a->planned = 0; }     /* a state was loaded (vecs.c sav_follow): its time goes on from here */
 u8 paula_mixer;                 /* audio.c takes Paula's samples */
 u8 paula_level = 1;             /* autocfg.h PAULA_*: 0 Disabled .. 3 Maximum (vecs.c boot settings) */
 u8 paula_busy_tick;             /* Paula's time runs, by the last tick or a start since (chip.c, audio.c macaudio_tick) */
@@ -376,7 +376,7 @@ int paula_tick(u32 clk)                 /* 1: the next interrupt was worked out 
 		a->pclk = clk; a->rd = a->now; a->roll = 0; a->planned = 0;
 		return 0;
 	}
-	if ((s32)(clk - a->due) < 0 && clk - a->pclk < 48 * 35) return 0;
+	if ((s32)(clk - a->due) < 0 && clk - a->pclk < 48 * 35 && !sav_req) return 0;      /* a state holds Paula up to its tick */
 	a->rclk = clk; sync();
 	return 1;
 }

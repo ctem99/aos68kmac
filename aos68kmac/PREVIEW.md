@@ -1,89 +1,98 @@
 # aos68kmac preview
 
-State of development, not a release: AmigaOS on a 68040 Macintosh, the Quadra 800. The pre-release holds the image
-tool, one Python program, `aosmac.py`: from files supplied by the user it builds startup disk images, hard drives and
-installer CDs, and it copies disks, on the command line or in its window. Neither the
-pre-release nor the source holds a Kickstart, Workbench, Picasso96 or Mac ROM file.
+AmigaOS port for 68k Macintosh computers. Prerelease of version 0.1, state of development.
 
-## Subject
+| Subject | Data |
+|---|---|
+| Machine | Quadra 800 |
+| Contents | image tool `aosmac.py` with its window; the port's compiled parts; AROS ROM |
+| Output | preinstalled hard drives, installer CDs, block copies of disks, Kickstart files |
+| Input | files supplied by the user |
+| Not contained | Kickstart, Workbench, Picasso96 and Mac ROM files |
+| Pending for version 0.1 | Macintosh SE/30; one startup disk and one installer CD for both machines |
 
-The Kickstart runs from RAM on a Mac without an Amiga chip set. The custom chips and CIAs are emulated at their Amiga
-addresses under the 68040's MMU. Native Amiga screens are drawn into the Mac's frame buffer; RTG screens are drawn by
-Picasso96 2.0 with the port's driver, Mac.card. SCSI, sound, serial and MIDI, CD-ROM, and Ethernet through the
-BlueSCSI's DaynaPORT use the Mac's hardware (README.md).
+## Functions
 
-`aosmac.py build` writes one image: the Mac part (partition map, disk driver, HFS volume with the loader and the
-cartridge) and a copy of the volume supplied, with the port's additions.
+Extent of each function: README.md "Functions".
+
+| Part | Functions |
+|---|---|
+| Chip set | OCS, ECS, AGA, CD32, Chunky; PAL, NTSC; copper, blitter, bitplanes, sprites, collisions, Paula, CIAs, Akiko |
+| Processor and memory | 68000 compatibility, CPU presented, caches, chip RAM up to 8 MB |
+| Display | native screens in the Mac's frame buffer; Picasso96 2.0 with Mac.card; up to four further displays |
+| Sound | Paula, audio.device, CD audio, AHI 4.18 |
+| Drives | SCSI drives, CD-ROM, disk image files, ADF and extended ADF, the Mac's built-in floppy drive |
+| File systems | HFS, HFS+, HFSX, ISO 9660, folder disks, system folders, shared folder of the BlueSCSI |
+| Input | ADB keyboard, mouse and game pads; joystick layer on the keyboard |
+| Connections | serial ports, MIDI, Kermit, ImageWriter II; built-in Ethernet, Wi-Fi of the BlueSCSI, PPP and SLIP by modem, AmiTCP/IP |
+| Programs | WHDLoad, save states, CD32 discs |
+| Settings | Early Startup Control, profiles, extras chosen per partition |
+| Diagnostics | HWProbe, Full Check, hardware test, crash records, status overlay |
 
 ## Files
 
-`aos68kmac.zip`, one archive for macOS, Linux and Windows. It unpacks to the folder aos68kmac:
+`aos68kmac.zip`: one archive for macOS, Linux and Windows. Contents: the drawer aos68kmac:
 
 | Name | Use |
 |---|---|
-| aos68kmac.command | opens the window: a double click on macOS, `sh aos68kmac.command` on Linux |
-| aos68kmac.bat | opens the window on Windows |
-| aosmac.py | the tool: `python3 aosmac.py` shows its commands |
-| README.txt | start, commands, what the tool writes |
-| lib | what the tool needs: its modules, the port's compiled parts, the AROS ROM, amitools 0.10 |
+| aos68kmac.command | start of the window: double click on macOS, `sh aos68kmac.command` on Linux |
+| aos68kmac.bat | start of the window on Windows |
+| aosmac.py | the tool; list of the commands: `python3 aosmac.py` |
+| README.txt | start, commands, files written |
+| lib | modules, the port's compiled parts, AROS ROM, amitools 0.10 |
 
-Needed: Python 3.7 or later, for the window with tkinter and Tk 8.6 or later. Nothing is installed; the window keeps its settings in the
-drawer aos68kmac-settings beside aosmac.py. Use of the window: aos68kmac/README.md "aos68kmac, the window"; making of the archive: aos68kmac/README.md
-"The packed tool".
+| Subject | Data |
+|---|---|
+| Requirements | Python 3.7 or later; window: tkinter with Tk 8.6 or later |
+| Installation | none |
+| Settings of the window | drawer aos68kmac-settings beside aosmac.py |
 
-## Inputs
+## Commands
 
-    python3 aosmac.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
-                            [--mac-rom <rom>] [--to <image or drawer>]
+| Command | Output | Document |
+|---|---|---|
+| `window` | the window for the commands below | aos68kmac/README.md "aos68kmac, the window" |
+| `build` | hard drive image with one volume | aos68kmac/README.md "Use", "Inputs" |
+| `drive` | hard drive with several partitions, as an image file or on an attached drive | boot/docs/install.md "Installation on the host" |
+| `cd` | installer CD | boot/docs/install.md "Install CD" |
+| `copy` | block copy of a disk or an image | aos68kmac/README.md "Copy" |
+| `qemu` | qemu command for an image or an installer CD | aos68kmac/README.md "qemu" |
+| `list`, `export` | Kickstarts of a file, their modules; one Kickstart as a file | aos68kmac/README.md "Kickstart export" |
+| `edit` | changed Kickstart | aos68kmac/README.md "Kickstart editor" |
 
-- `--kickstart`: a Kickstart ROM image, accepted or refused by its contents. Without it the image starts the AROS ROM
-  (notice below).
-- `--hdf`: an FFS or OFS volume image (DosType DOS\0 to DOS\7, no Rigid Disk Block). It is read, not written; the
-  image holds a copy. Without it the hard drive has no Workbench partition.
-- `--p96`: Picasso96 2.0, its Aminet LhA archive or a drawer of its files. Without it the image has the chip set
-  display only.
-- `--mac-rom`: the Quadra 800's ROM (stored checksum $F1ACAD13). Not needed for the image. With it the ROM is checked
-  and the qemu command for the image is printed.
-- `--to`: the image file, or a drawer for HD00_512.hda; default HD00_512.hda in the current drawer.
-- `--scsi-id`: the hard drive's SCSI ID, 0 to 6; default 0. In a drawer the name begins with it (HDx0_512.hda).
+| File supplied | Condition | Without the file |
+|---|---|---|
+| Kickstart ROM image | accepted or refused by content; needed for an installer CD | AROS ROM |
+| Volume images, FFS or OFS (DosType DOS\0 to DOS\7, no Rigid Disk Block) | read, not written; needed for an installer CD | no Workbench partition |
+| Picasso96 2.0, Aminet LhA archive | needed for an installer CD | chip set display only |
+| ROM of the Quadra 800 (stored checksum $F1ACAD13) | qemu only | no start in qemu |
 
-All options, partition sizes and further Kickstart files included: aos68kmac/README.md "Inputs". Exit status 1: a file
-missing or not accepted, named in one line; 2: a usage error.
+## Use of an image
 
-## Outputs
+| Host of the image | Conditions |
+|---|---|
+| BlueSCSI in the Quadra 800 | file name HDx0_512.hda on the SD card, x: SCSI ID 0 to 6; no other image at the same SCSI ID |
+| qemu | version 11.1.2 with patches; build, patches and command line: aos68kmac/README.md "qemu" |
 
-One image file, by default HD00_512.hda. BlueSCSI's name: HDxy_512.hda for SCSI ID x, LUN y, 512-byte sectors.
-
-- Quadra 800: the image on the BlueSCSI's SD card as HDx0_512.hda, x from 0 to 6, with no other image at the same SCSI ID.
-- qemu: version 11.1.2 with the patch boot/qemupatches/qemu-m68k-movec-68040.patch, which the AROS ROM and WHDLoad need. An
-  image with a Kickstart also starts in unpatched qemu 11.1.2 (tested with Kickstart 40.063). The command, as printed
-  with `--mac-rom`:
-
-      qemu-system-m68k -M q800 -m 64 -bios <mac rom> -device scsi-hd,scsi-id=0,drive=hd0 \
-          -drive if=none,id=hd0,file=<image>,format=raw
-
-  The guest writes to the image as to a disk; with `,snapshot=on` in the `-drive` option the image is not changed.
-  Build of qemu on macOS and Linux: aos68kmac/README.md "qemu".
+At least 8 MB of RAM; no disk in the Mac's floppy drive at startup. Order of the startup disks: boot/docs/loader.md "SCSI ID of the startup disk".
 
 ## State
 
-- **Machines.** Target: the Quadra 800. The Quadra and Centris 610 and 650 have the same ROM and are accepted by the
-  loader, not tested. Every other Mac is returned to its ROM (README.md "Machines").
-- **qemu.** The test suite of that time: 52 of 52 tests passed on 2026-12-17, on the source of that
-  day. Test material: qemu 11.1.2 with the project's 9 patches (boot/qemupatches/build_qemu.sh), Kickstart 40.063, a
-  Workbench 3.1 volume with Picasso96 2.0, 64 MB of RAM, a macOS arm64 host. Subjects: the start to Workbench on the
-  Kickstart and on the AROS ROM; chip set display and Picasso96 screens; the Early Startup Control and its settings;
-  sound, serial, MIDI and printer ports; SLIP; floppy images; CD-ROM and HFS volumes; folder disks and system
-  folders; crash reports, Full Check and hardware test; free RAM and speed against their references; the image of
-  `aosmac.py build`, its Workbench screen equal to the reference. Speed figures from qemu count instructions, not bus
-  cycles, and are no measure of the machine.
-- **Quadra 800.** No measurement on the machine recorded. Behaviour, speed and settings are known from qemu only.
-  Pending: HWProbe (speed, display, cache coherency, FPU, SCSI pseudo-DMA, sound chip, interrupt button) and the
-  hardware test.
+| Subject | State |
+|---|---|
+| Quadra 800 | earlier version, before the custom chip emulation: Workbench reached (date not recorded); present version: no run recorded |
+| Quadra 610, 650; Centris 610, 650 | same ROM; accepted by the loader, not tested |
+| other Macs | not supported; returned to their ROM with a message |
+| BlueSCSI, ADB game pads, MIDI interfaces, modems, printers, Ethernet, built-in floppy drive, further display cards | no run recorded on the hardware |
+| qemu 11.1.2 with the project's patches | test machine; results in the document of each function; speed and memory figures: boot/docs/test-results.md |
+| Speed | known from qemu only, in instructions counted, not in bus cycles |
+
+Pending on the Quadra 800: HWProbe (speed, display, cache coherency, FPU, SCSI pseudo-DMA, sound chip, interrupt button), hardware test.
+Limits: README.md "Limits".
 
 ## AROS ROM notice
 
-The archive holds the AROS ROM with its files LICENSE, ACKNOWLEDGEMENTS and NOTICE.md (boot/rom/aros/ in the
+Contained in the archive: AROS ROM with its files LICENSE, ACKNOWLEDGEMENTS and NOTICE.md (boot/rom/aros/ in the
 source). Text of NOTICE.md:
 
 The two ROM images in this directory are the AROS Kickstart replacement ROM for m68k Amigas, made by
