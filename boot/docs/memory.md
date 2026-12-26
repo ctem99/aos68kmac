@@ -75,7 +75,7 @@ The other modules hold no whole page.
 - The link-time room (cart_room, the floor of make layouttest) stays the cartridge's: added code takes its pages from this count.
 - Their Amiga addresses map the zero page. A ColdReboot touches none of them: cart_state copies .data back and clears .bss and .hibss, below them and
   above them.
-- Memory Options shows them as fast RAM, and the extension as the block's pages below the boot tables without them (vecs.c add_fast_ram).
+- Memory Options shows them as fast RAM, and the cartridge as the block's pages below the boot tables without them (vecs.c add_fast_ram).
 
 ### Cold start
 
@@ -345,7 +345,7 @@ Workbench; a scratch run of 2026-12-11, not a suite test, made before the render
 | fast RAM | 63,376,480 | 598,816 |
 | chip RAM | 2,041,656 | 51,368 (37,248 more than at the desktop: the boot shell's screen is a native one here) |
 
-Without HWProbe (284,520 bytes of code, 32,768 of stack) about 281,500 bytes of fast RAM remain for exec, the Kickstart modules, the extension's
+Without HWProbe (284,520 bytes of code, 32,768 of stack) about 281,500 bytes of fast RAM remain for exec, the Kickstart modules, the cartridge's
 devices, dos.library with its handlers and the boot shell. Of them 32,928 bytes are the tasks' stacks (Tasks section):
 
 | Task | Stack, bytes |
@@ -441,7 +441,7 @@ Measured with no medium in any drive (ramfree):
 
 ## Memory Options
 
-List of the installed RAM, from the extension's own accounting (cart/vecs.c add_fast_ram, struct mem_info):
+List of the installed RAM, from the cartridge's own accounting (cart/vecs.c add_fast_ram, struct mem_info):
 
 - every RAM range the Mac reported (HWINFO[24..40]);
 - the totals: chip RAM, fast RAM in use, fast RAM not used under the limit, reserved;

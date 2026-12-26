@@ -74,7 +74,7 @@ Module, stub and call table. The menu is a module on the startup disk, not part 
   `$(O)/bootmenu.mod`: bootmenu.c linked at 0 (bm_mod.ld), an AmigaDOS load file of one HUNK_CODE with HUNK_RELOC32 (p96/elf2hunk.py),
   108,476 bytes with its zeroed data (RELEASE=1 104,348; 2026-12-26).
 - Code that only the menu runs is built into the module, not the cartridge (Makefile BMCOBJ): the Hardware Diagnostic (cart/diagrun.c) and the
-  file picker's search and load (cart/floppy/adfsearch.c). They reach the extension through the call table (bm_calls.h, bm_cart.h), so
+  file picker's search and load (cart/floppy/adfsearch.c). They reach the cartridge through the call table (bm_calls.h, bm_cart.h), so
   a menu that is not opened costs the cartridge nothing for them. A reboot into the menu (the button held, or the menu's own
   ColdReboot) loads the module with them.
 - The stub calls the module's entry (bm_main, the first byte) with the call table and frees the module when it returns. The menu's own path
@@ -479,7 +479,7 @@ runs under the OS and while it has taken the machine over (below).
       Turrican2.slave     Display Updates=Every Second Frame, Paula=Minimum
       "Lotus Turbo.slave" Chip Set=ECS, MOVE16=Disabled
 
-- Settings, in the words of Hardware Options (amiga/records.h; each a cell of the Kickstart extension, cart/diag.h):
+- Settings, in the words of Hardware Options (amiga/records.h; each a cell of the cartridge, cart/diag.h):
 
   | Name | Values | Cell |
   |---|---|---|
@@ -517,7 +517,7 @@ runs under the OS and while it has taken the machine over (below).
   | wide, tall | `@n&<mask>` (the same byte as if): the chunky pixels doubled across (width then counts plane pixels), the rows doubled |
   | displaced | the bytes of whole instructions at the entry that a call not taken runs elsewhere before the routine's rest (even, at most 10) |
 
-  LoadRecords puts the routine, its record buffers and the table in one block with the records. From the takeover on, the extension looks for
+  LoadRecords puts the routine, its record buffers and the table in one block with the records. From the takeover on, the cartridge looks for
   the bytes near the code the program runs and makes the first match a c2p site (console: `[vecs] c2p routine of the program record at $008F76E0: a site`).
   A call not taken (the if part fails, or the copy is larger than size) runs the routine. The return takes the site back.
 
@@ -530,16 +530,16 @@ runs under the OS and while it has taken the machine over (below).
 
   | Case | Result |
   |---|---|
-  | a line it cannot take | skipped; named with its number and the reason in the Shell's window and, in development builds, on the extension's console: `Not taken: ENV:Records line 5 (unknown value "Every Third Frame" of Display Updates (Every Frame, Every Second Frame))` |
+  | a line it cannot take | skipped; named with its number and the reason in the Shell's window and, in development builds, on the cartridge's console: `Not taken: ENV:Records line 5 (unknown value "Every Third Frame" of Display Updates (Every Frame, Every Second Frame))` |
   | a line whose key an earlier line has | the same |
   | return code | 5 after a line not taken, else 0 |
   | no ENV:Records | no records, nothing shown |
   | run again after a change of ENV:Records | its table put in place under Forbid, the one before freed; without ENV:Records the cell D_RECORDS is set to 0 |
 
 - Table (cart/diag.h struct rc_tab, version 2): per record its key, its line, up to 8 settings as cell and value, its c2p routine. It lies in
-  MEMF_PUBLIC memory until the next start; its address is the extension's cell D_RECORDS (cart/vbr.c rec_tab), cleared at every start,
+  MEMF_PUBLIC memory until the next start; its address is the cartridge's cell D_RECORDS (cart/vbr.c rec_tab), cleared at every start,
   ColdReboot included.
-- `HWProbe RECORDS` shows the table that the extension holds, each record as a line of ENV:Records reads (S:Probe/Records.txt; docs/diagnostics.md).
+- `HWProbe RECORDS` shows the table that the cartridge holds, each record as a line of ENV:Records reads (S:Probe/Records.txt; docs/diagnostics.md).
 
 Applied at a program's start under the OS (cart/vbr.c rec_hook). The extension patches three functions that every program start and end passes, so no
 caller is changed (the 3.1 source, v40_src/kickstart):
@@ -566,7 +566,7 @@ caller is changed (the 3.1 source, v40_src/kickstart):
 - Cost without ENV:Records: one test of the D_RECORDS cell per AddTask and RunCommand.
 
 Applied at the takeover (cart/vbr.c rec_take): when a program takes the Amiga's interrupts with vectors of its own, in page 0 or in a table that it moved
-VBR to (cartridge.md "Vector table and interrupts of programs"), the extension finds the program's key and looks it up in the table, without
+VBR to (cartridge.md "Vector table and interrupts of programs"), the cartridge finds the program's key and looks it up in the table, without
 regard to case.
 
 | Program | Key |
