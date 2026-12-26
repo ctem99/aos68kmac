@@ -65,7 +65,8 @@ An ADB game pad or joystick connected at the Mac startup is the joystick on the 
   the MacAlly and the SideWinder) counts only when a second device of that kind is connected: a pad that is the Mac's only pointing device stays its
   mouse. The first pad found is taken; a further one is not looked for.
 - Addresses: the cartridge's driver asks the keyboard at address 2 and the mouse at 3. A pad there goes to a free address of 8 to 14, and the keyboard
-  or mouse that the Mac ROM had moved away for it goes back to 2 or 3. Console: "[s2] ADB pad: <name>, address <n>", or "none". HWINFO[22] bits 8-11
+  or mouse that the Mac ROM had moved away for it goes back to 2 or 3. Console: "[s2] ADB pad: <name>,
+  address <n>", "[s2] ADB pad: none", or "[s2] ADB pad: none (no answer from the ADB Manager)". HWINFO[22] bits 8-11
   hold the address, bits 12-15 the type (pad/pad.h).
 - Read by a module of the startup disk, pad/pad.c, loaded only when a pad was found (cartridge.md "Game pad module"). Mouse, pad and keyboard are asked
   in turn, then there is a pause of 24 ticks from the keyboard's Talk on (6.1 ms; cart/adb.c PAD_WAIT). A reply without data leaves everything as it
