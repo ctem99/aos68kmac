@@ -20,8 +20,6 @@ does not contain.
 
 [GMFH] Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd edition, 1990.
 
-Planned after version 0.1: Quadra 700; Quadra 605 and LC 475; the other 68030 Macs, IIci and IIsi first; 68020 and 68000 Macs.
-
 Requirements (boot/docs/loader.md "Use"):
 
 - at least 8 MB of RAM;
