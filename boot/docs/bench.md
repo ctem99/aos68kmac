@@ -52,15 +52,15 @@ Speed: qemu-tcg-code-map.patch and qemu-mutex-spin.patch.
 | Gunship | 240 | 71.5, 80.7, 75.7 | 47.5, 52.2, 52.3 | 1.5 | 196, 980, 720 | 242, 777, 490 |
 | Turrican 2 | 69 | 12.9, 14.2, 13.0 | 9.3, 11.4, 10.5 | 1.2 | 61, 183, 207 | 25, 146, 86 |
 
-Repeatability, with -icount sleep=off: two runs from one saved start give the same pictures.
+Repeatability, with -icount sleep=off and qemu-icount-warp.patch: two runs from one saved start give the same pictures.
 
 | Case | Runs that differed |
 |---|---|
 | Without qemu-icount-warp.patch, loaded host, Gunship up to its title, without the speed patches | 2 of 13 |
-| The same, with the speed patches | 4 of 13 |
+| Without qemu-icount-warp.patch, loaded host, Gunship up to its title, with the speed patches | 4 of 13 |
 | With qemu-icount-warp.patch | 0 of 8; all marks of the runs in the table above equal |
 
-Cause: the clock could be moved on before the instructions of a processor that had just stopped were counted. With that moment stretched to 200 and
+Cause of the differences: the clock could be moved on before the instructions of a processor that had just stopped were counted. With that moment stretched to 200 and
 1000 us the pictures stay the same with the patch and differ without it.
 
 ## Test volume
@@ -101,7 +101,7 @@ The -kernel bench: `-kernel out/vecs.elf`, no Mac ROM, no boot settings.
 |---|---|
 | Kickstart | in cart/ks.rom at the build |
 | AROS ROM in its place | the start stands at $FE5646: the ROM waits there for CIA-A's TOD before the cartridge's tick runs. The waits are taken out by stage 2 alone (stage2.c aros_fix), which this start does not go through; the image starts with the AROS ROM |
-| Startup disk | none known (handoff page word 23 is 0); its modules not loaded: no save states, no Akiko, no chunky plane, no Early Startup Control. Tests of these: start from the Mac ROM with the image |
+| Startup disk | none known (handoff page word 23 is 0); its modules not loaded: no save states, no Akiko, no chunky plane, no Early Startup Control. What needs them is started from the Mac ROM with the image |
 
 | Key of `-append` | Function | Default | Entry of the Early Startup Control on a Mac |
 |---|---|---|---|
