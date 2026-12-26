@@ -1397,6 +1397,21 @@ CIA pages traps, whatever its vector table and level:
   cartridge's queue. The codes $F9 (lost sync), $FA, $FD and $FE are not sent. 8 codes typed ahead with SP out of the mask, and 8 under Disable()
   with ICR polled, arrive as 8 (before 1 and 0). A Shell line of 200 characters at a key event every 20 ms
   arrives whole; before, a code overwritten between the program's reads of ICR and SDR lost some of them.
+- SDR in output mode (SPMODE, CRA bit 6, set), both CIAs (vecs.c struct ciat ser): the byte is "shifted out on the SP pin at 1/2 the underflow rate
+  of Timer A", an interrupt comes "After eight CNT pulses", and a byte written before it is loaded then "and transmission will continue" (HRM
+  appendix F, "Serial Shift Register (SDR)", Output Mode; Commodore's CIA specification p. 9):
+
+  | Subject | Data |
+  |---|---|
+  | SP flag | at the 16th underflow of timer A after the write; the next byte's 16 underflows later |
+  | Second byte written before the flag | waits in SDR; a third replaces it |
+  | Timer A stopped at the write | the byte waits for the timer |
+  | Timer A one-shot | each underflow counts; the timer has to be started again for the next |
+  | SPMODE cleared | both bytes dropped, no flag |
+  | SDR written in input mode | nothing sent |
+  | Keyboard | SPMODE set is its handshake, with or without a byte; its next code comes after SPMODE is cleared |
+  | Not modelled | the levels of SP and CNT; a timer that counts CNT gets no counts from a byte sent |
+
 - TODHI read latches the three TOD registers until TODLO is read (HRM appendix F, "Time of Day Clock"); the count goes on.
 - The address lines A11 to A8 and the odd or even byte choose the register, so an access at $BFE1FF is one to PRB.
 - Kickstart's own readers go another way, without a trap (vecs.c patch_cia_reads, found by their words): ICR reads by the
