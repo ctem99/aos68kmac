@@ -549,7 +549,7 @@ static COLD u32 whd_kept(char *k, u32 anchor)
 /* the program's key: for WHDLoad its Slave (from its command line args, else its resident copy: whd_kept), else its
  * command name (a CLI process: pr_CLI $AC, cli_CommandName $10, a BSTR) or its task name (ln_Name; a Workbench start
  * names the process after the program); t: the task; anchor: an address in the code that set VBR 0 (0: none) */
-static COLD u32 rec_key(char *k, u32 anchor, u32 t, u32 args)
+COLD u32 rec_key(char *k, u32 anchor, u32 t, u32 args)
 {
 	u32 s, cli = 0;
 	if (!t) return 0;

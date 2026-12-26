@@ -14,11 +14,12 @@ struct mb_set;
 struct mb_reg;
 struct ch_cart;
 #define BMC_MAGIC   0x424D4354              /* 'BMCT' */
-#define BMC_VERSION 12                      /* 6: the load of a file picked in the module; 7: file_unit,
+#define BMC_VERSION 13                      /* 6: the load of a file picked in the module; 7: file_unit,
                                              * diag_area, mod_load (the drives module); 8: goaway;
                                              * 9: what Akiko takes; 10: what SAGA takes;
                                              * 11: what the save states take;
-                                             * 12: what the chips' module takes */
+                                             * 12: what the chips' module takes;
+                                             * 13: the save states' way through a long stretch, a program's key */
 struct bm_calls {
 	unsigned int   magic;
 	unsigned short version, size;
@@ -127,6 +128,11 @@ struct bm_calls {
 	/* version 12: the chips' module (chips/chips.c), resident; its entry returns its struct ch_ops. What it takes beside
 	 * the above stands in a table of its own (chips/chips.h), which grows without this one */
 	const struct ch_cart *ch_cart;
+	/* version 13: the save states: vecs.c in_render (1: ticks nest and dispatch nothing), VIA1 timer 2 at the last tick;
+	 * vbr.c rec_key: a program's key, RC_KEY bytes (diag.h); 1 found */
+	volatile unsigned char *in_render;
+	volatile unsigned short *t2_last;
+	unsigned int (*rec_key)(char *k, unsigned int anchor, unsigned int task, unsigned int args);
 };
 
 /* the modules on the boot disk (mkimage.py): each an AmigaDOS load file of one HUNK_CODE with

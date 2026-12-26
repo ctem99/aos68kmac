@@ -260,7 +260,7 @@ struct sv_ent { u8 id, flags; u16 bytes; const void *at; };
 #define SVF_LIVE 1
 #define SVF_PTR  2                               /* at: the address of a pointer to it */
 extern const struct sv_ent sv_vecs[], sv_paula[];
-void paula_follow(void);                         /* a state was loaded: Paula's time goes on from now */
+void paula_follow(u32 clk);                         /* a state was loaded: Paula's time goes on from now */
 void paula_mem(u16 *q);                          /* paula.c: the output ring's memory (vecs.c rnd_alloc) */
 extern volatile u8 sav_req;                      /* adb.c: 1 the save key, 2 the load key, + 16 * file slot */
 void sav_c2p(void), sav_follow(void);            /* vecs.c: before a save or load; after a load's cells */
