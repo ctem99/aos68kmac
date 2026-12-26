@@ -837,6 +837,8 @@ static __attribute__((noinline, optimize("Os"))) void ci_go(void)
  * COLOR00 and the end. A strobe loads COP1LC or COP2LC at once, and the copper goes on from the beam's line (cop_go). */
 static u32 cop_st;
 static u32 cop_1;                            /* COP1LC as this list began: where its own COPJMP1 goes */
+static u32 cop_c2;                           /* COP2LC as the list read last leaves it */
+static u32 idl_shf;                          /* the frame drawn last was interlaced (Idle frames, below) */
 static u32 cop_2;                            /* COP2LC before the list's own move to it was made in this frame; 0: none was */
 static __attribute__((noinline, optimize("Os"))) u32 cop_2lc(void) { return cop_2 ? cop_2 : CRL(0x084); }
 static u16 cop_sl;                           /* the line it was started on by a strobe or its DMA, */
@@ -938,6 +940,8 @@ static __attribute__((noinline, optimize("Os"))) void ci_end(u32 f)
 		cop_jp = cop_st;
 	} else if (!cop_js || !--cop_js) cop_pl = 0;
 	cop_jl = cop_js ? cop_pl : 0;
+	/* a laced view of the system's: LOF is held long here (the tick), so its list's MOVE of the short field's to COP2LC goes with it */
+	if (cop_2 && idl_shf && !vbr_virt0 && !((CRL(0x084) ^ cop_c2) & chip_mask)) CRL(0x084) = cop_2;
 	cop_st = cop_1 = CRL(0x080); cop_2 = 0;
 	cop_sl = 0;
 	if (cl_s) cl_s[0].top = cl_s[1].top = 0;
@@ -1560,7 +1564,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			if (++vbl_n % render_cur == 0) render = 1;
 		}
 		/* a frame begun with another list: its moves from the frame's start, not the last list's */
-		if (ci_lc != COP_LC() && !in_render) copper_run();
+		if (ci_lc != cop_st && ci_lc != COP_LC() && !in_render) copper_run();
 		ci_apply(vpos_c);
 		if (paula_tick(clk_c)) ev_new |= 1 << EV_AUD;       /* Paula up to now (paula.c) */
 		if (render) {
@@ -3304,7 +3308,7 @@ static const u8 bwsh[4] = { 0, 1, 1, 2 };        /* FMODE bits 1-0: bitplane fet
 #define EV_CHIP 4096
 #define CI_CHIP 512
 static struct cev *ev_buf;            /* read into a local (ev) by its users: a global pointer is loaded again at every use */
-static u32 ev_max, cop_c2;            /* none (0) before rnd_alloc */
+static u32 ev_max;                    /* none (0) before rnd_alloc */
 static u32 ev_half, ci_half;           /* half the room taken */
 /* Copper list reuse: copper_run reads a list again only when it may give other moves.
  * A list's moves and ci moves are kept (struct cslot) with the key they were read under: its address (cop_lc), COP2LC, the line it was started on and the cells

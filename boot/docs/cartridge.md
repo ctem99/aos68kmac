@@ -342,6 +342,9 @@ table", at address 0 as on a 68000.
     early. graphics.library loses nothing: it writes COP1LC once, at its start (graphics/c/cpwrup.c), and changes COP2LC, which its first list jumps
     through behind a WAIT for line 14 or so.
   - COP2LC keeps what the list wrote, as COP1LC does; a list read again in the same frame begins with the value before it (cop_2).
+    Not past the frame in a laced view of the system's: its long field's list ends with a MOVE of the short field's list to COP2LC, LOF is
+    held long there, and a vertical blank server that a long redraw made late would leave the short field's in every other frame (HWProbe SPEED, hires
+    interlace unchanged: 93 ms a render for 0.38).
   - A write or a read of COPJMP1 and COPJMP2 by the CPU (hard_a: "any register which responds to either a read or a write, (for example
     copjmp2)"; hard_2 starts the copper with a read) starts the list at COP1LC or COP2LC on the beam's line, and the old list's moves to
     come are not made (Worms' ends with the bitplane DMA off; its loader starts another list and writes DMACON behind it). The line is the
@@ -349,7 +352,7 @@ table", at address 0 as on a 68000.
     vertical blank handler strobes has the same list in each frame, whatever line it comes to.
   - A strobe in the picture in each frame comes behind the redraw. One that came in two frames at the same line, 8 at most between them, is
     expected there in the next: the list drawn goes on from that line with the second one (cop_jl); its moves that act wait for the strobe.
-    Without the module a strobe always counts from the top.
+    After 4 frames without one it is forgotten; fewer do not count, a long redraw can keep the program from its line for some frames. Without the module a strobe always counts from the top.
   - With the copper's DMA off a start, by a frame's line 0 or by a strobe, waits for the DMA and is made with what the location
     register holds then; a DMA that was off and on again within the frame lets the copper go on where it stood (the photographs of
     vAmigaTS Agnus/Copper/lc lc1 to lc4, an A500 with ECS). From the start that waits on there is no list (cop_idle, cop_lc): the copper stands ([HRM] hard_2
@@ -425,7 +428,7 @@ table", at address 0 as on a 68000.
   MBU_COP looks at the pages of the runs of the list with that key (below 2 MB of chip RAM also their mirrors), of both
   lists when none has it: a page written since drops every kept list that reads it, and one that is not looked at stays
   marked until the key of its list comes; a list with the same key and no page written gives its moves and signatures again,
-  and its ci moves are carried out each frame as before. The two share the buffer of 17,920 moves in fast RAM (a PAL frame has time for 17,684 instructions): the first
+  and its ci moves are carried out each frame as before. The two share the buffer of 17,920 moves in fast RAM (a PAL frame has time for 17,684 instructions; the block with all that lies in it is 174,432 bytes): the first
   list's from its start, the second's from its half on; the ci moves of both and their records, 2 x 144 bytes, lie before it. The
   one not used last is replaced. A list with more than 8,960 moves, or 2,048 that act, is always the first and leaves no room for a second: of two
   lists shown in turn, one of them that long, each is read every frame. Without
@@ -486,7 +489,7 @@ table", at address 0 as on a 68000.
   and its tables (struct rtab, 31,004 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
   holds, the line's sprite pixels, its line of chunky pixels and registers, the CLUT's colours, the ECS super-hires table, Paula's ring; MEMF_PUBLIC and cleared,
   fast RAM first) with the frame CLUT behind them (3,104 bytes; 34,108 in all). Without fast RAM (Memory Options Chip
-  Only) the moves' block is @CHIP@ bytes of chip RAM with room for 4,096 moves; until 2026-12-26 it was 458 moves, and no frame CLUT. The
+  Only) the moves' block is 62,816 bytes of chip RAM with room for 4,096 moves; until 2026-12-26 it was 458 moves, and no frame CLUT. The
   cartridge holds none of these (cart/link.ld cart_room); before the allocation at resident init (and when it fails,
   "no memory for the renderer's tables") the renderer draws nothing. A new
   layout makes every signature unknown: a written page then draws its lines once. A full redraw takes no
@@ -1532,7 +1535,7 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $11, $12 | CIA-A and CIA-B registers 0-15, as their cells hold them | 16 each |
 | $20-$26 | cart/sav.c sv_chip: INTENA, INTREQ, DMACON, ADKCON as the port keeps them; the AGA palette (256 colours, 24-bit, every bank: the colour cells hold the last bank written); the chip set presented; the sprites armed by CPU writes | |
 | $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
-| $48-$58 | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, COP1LC as a copper move left it this frame; the moves are parsed again from the list) | |
+| $48-$5A | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, the list the copper runs, $5A: the line a strobe started it on; the moves are parsed again from the list) | |
 | $60-$62 | cart/paula.c sv_paula: the four channels (DMA place and fraction, the buffer latched for after it, period, volume, the word in hand, the output sample each has come to), the ring of output samples, the output clock with its servo and the filters | |
 
 The blitter has no part: one whose rows are not all moved or whose time is not over

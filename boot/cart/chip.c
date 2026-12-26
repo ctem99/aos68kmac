@@ -904,6 +904,7 @@ void custom_write(u32 off, u16 v)
 		CW(0x024) = v;
 		if (fd_dsklen) { s = sr_raise(); fd_dsklen(v); sr_restore(s); }
 		break;
+	case 0x088: goto store;                                  /* here for the table the compiler makes of the cases: without it INTREQ takes 12 % longer */
 	case 0x058:
 		CW(0x058) = v;
 		blit_start(blit_size(off, v, 0));
@@ -1214,13 +1215,13 @@ static int strobe(u32 off, u16 *sent)
 	case 0x05E: *sent = 0xF5A5; return 1;
 	case 0x024: *sent = 0x1A5A; return 1;   /* DSKLEN: the same value twice starts the DMA (DMA off, length $1A5A: unused) */
 	case 0x096: case 0x09A: case 0x09C: case 0x09E: *sent = 0; return 1;
-	case 0x0AA: case 0x0BA: case 0x0CA: case 0x0DA: case 0x088: case 0x08A: *sent = 0xF5A5; return 1;     /* AUDxDAT: every write plays; COPJMPx */
+	case 0x0AA: case 0x0BA: case 0x0CA: case 0x0DA: *sent = 0xF5A5; return 1;     /* AUDxDAT: every write plays */
 	case 0x030: *sent = 0xF5A5; return 1;   /* SERDAT: every write sends a character (two equal ones in a row) */
 	case 0x02A: case 0x036: case 0x098: case 0x08E: case 0x090: case 0x1E4:
 		*sent = 0xF5A5; return 1;     /* VPOSW, JOYTEST, CLXCON, DIWSTRT, DIWSTOP, DIWHIGH: the same value again sets LOF, the counters, CLXCON2, DIWH_ON again */
 	}
 	if (off >= 0x140 && off < 0x180 && ((off & 6) == 2 || (off & 6) == 4)) { *sent = 0xF5A5; return 1; }   /* SPRxCTL/SPRxDATA: (dis)arm */
-	if (off >= 0x180 && off < 0x1C0) { *sent = 0xF5A5; return 1; }
+	if ((off >= 0x180 && off < 0x1C0) || (off & ~2u) == 0x088) { *sent = 0xF5A5; return 1; }     /* colours; COPJMP1, COPJMP2: any write */
 	return 0;
 }
 
