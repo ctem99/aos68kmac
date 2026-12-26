@@ -596,10 +596,12 @@ static RC_COLD u32 rnd_rowcmp(u32 *v)           /* rows unlike the copy; the cop
 	return b;
 }
 static u32 last_sig, rnd_dsig;                   /* the display drawn last: its setup, its colours */
+static u8 fld_c;
 static RC_COLD void rnd_check(void)
 {
 	extern u32 rnd_full, rnd_flip, rnd_scroll, rnd_idle;
 	static u32 was, n, sc, id, fl;
+	const u8 f = fld_c;
 	u32 v[9], s[2], i, w = rnd_flip != fl ? 1 : rnd_scroll != sc ? 2 : rnd_idle != id ? 3 : 0;
 	sc = rnd_scroll; id = rnd_idle; fl = rnd_flip;
 	if ((rnd_full != was && w != 1) || RTGINFO[6]) { was = rnd_full; return; }
@@ -607,7 +609,7 @@ static RC_COLD void rnd_check(void)
 	(void)rnd_rowcmp(0);
 	s[0] = last_sig; s[1] = rnd_dsig;
 	rnd_force = 1; vecs_render(); v[0] = rnd_rowcmp(v);
-	if (s[0] != last_sig || s[1] != rnd_dsig) { rnd_force = 0; was = rnd_full; rnd_chkoff++; return; }
+	if (s[0] != last_sig || s[1] != rnd_dsig || f != fld_c) { rnd_force = 0; was = rnd_full; rnd_chkoff++; return; }
 	if (v[0]) {
 		vecs_render(); v[5] = rnd_rowcmp(0); v[6] = w; v[7] = (u32)clut_direct; v[8] = rnd_flip;
 		puts_("[rndcheck]"); for (i = 0; i < 9; i++) { puts_(" "); hex(v[i], i == 3 || i == 4 ? 8 : 4); } puts_("\n");
@@ -816,6 +818,9 @@ static u32 via_elapsed(void)
  * that bit at IPL 7. */
 struct cim { u16 line, reg; u32 at; };   /* the line, the register, the address of the move's data word */
 static struct cslot *cl_s;               /* the two lists kept, in exec memory (rnd_alloc); none: no reuse */
+static int cl_cur;                       /* the kept list in ev_buf and ci */
+static u8 fld_c;                         /* the picture drawn last: 0 not interlaced, 1 the long field, 2 the short one */
+static u32 cl_k[CL_K];                   /* the key of the list being read (cl_pick, cl_kept) */
 static struct cim *ci;                   /* none before rnd_alloc: the list is not read then (copper_run) */
 static int ci_n, ci_next, ci_max;
 static u32 ci_lc = 1;                 /* the list the moves come from (cop_lc; 1: none, or it runs from another line now) */
@@ -925,7 +930,9 @@ static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 }
 /* A frame begins in a render, where no list is read, or with the same COP1LC and another COP2LC: its acting moves are those of the list kept
  * under both. Two lists that name each other (a field each) else had the last one's made once more: the next field ran the same list, and
- * from then on each ran in the other's field. A list that is not kept has none made until it is read behind the render */
+ * from then on each ran in the other's field. For the same reason an interlaced picture's list that is not kept is read in the render, into
+ * the room that the render does not use (cl_rd); any other has no move made until it is read behind the render */
+static u8 cl_rd = 0xFF;                      /* the kept list a render draws from; 0xFF: none, or not yet */
 static __attribute__((noinline, optimize("Os"))) void ci_turn(void)
 {
 	struct cslot *s = cl_s;
@@ -933,7 +940,8 @@ static __attribute__((noinline, optimize("Os"))) void ci_turn(void)
 	if (!s || cop_jl || (ci_lc != cop_st && !in_render)) return;
 	for (i = 0; i < 2; i++, s++)
 		if (s->ok && s->key[0] == cop_st && s->key[1] == CRL(0x084) && !s->key[8]) { ci = s->ci; ci_n = (int)s->cin; ci_lc = cop_st; return; }
-	if (ci_lc != cop_st) ci_n = 0;
+	if (ci_lc == cop_st && (!in_render || cl_k[1] == CRL(0x084))) return;
+	if (fld_c && cl_rd == cl_cur && !cl_s[0].big) copper_run(); else ci_n = 0;
 }
 /* the frame's end: the rest of its moves, unless done; in frame f the list runs again */
 static __attribute__((noinline, optimize("Os"))) void ci_end(u32 f)
@@ -1069,7 +1077,7 @@ static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 line
  * due in its place (fld_skip), while its list may be the last field's: it began in a render (fld_late) or its VERTB was taken late, so that the
  * program could not name the list in time; and when it is the field drawn last again, else a render at every second frame would draw the
  * one field alone. Two frames in a row at most */
-static u8 fld_c, fld_skip, fld_late;       /* the picture drawn last: 0 not interlaced, 1 the long field, 2 the short one */
+static u8 fld_skip, fld_late;
 static u16 lof;
 #define VERTB_LATE() ((s32)(vpos_c - render_gap) > 21)     /* graphics' server leaves COP2LC then ("too far?", vecs_service1) */
 static __attribute__((noinline, optimize("Os"))) int fld_ok(void)
@@ -1661,6 +1669,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 #ifdef RNDCHECK
 			rnd_check();
 #endif
+			cl_rd = 0xFF;
 			__asm__ volatile ("move.w #0x2600,%%sr" ::: "memory", "cc");
 			in_render = 0;
 			beam_n = (u8)(beam_n + polled);
@@ -3432,7 +3441,6 @@ static u32 ev_half, ci_half;           /* half the room taken */
  * the collector, without M bits (chip.c mbit_self) or with bit 2 of the diagnostic cell D_RND_BAND set, every
  * frame reads the list as before; so does a list that reads page 0, whose writes go through an alias while it is
  * write-protected (chip.c low_open, vbr.c vbr_guard_low), which leaves its own M bit clear. */
-static int cl_cur;                              /* the one in ev_buf and ci */
 extern u32 rnd_band;
 /* the renderer's line of 24-bit pixels (vecs_render, MAXW + 16 longs) and its line's sprite pixel colours (spc, MAXSP
  * bytes): behind the moves (rnd_alloc); none before that */
@@ -3596,7 +3604,6 @@ static __attribute__((noinline, optimize("Os"))) int cl_look(u32 lo, u32 hi)
 /* the list for the key of these cells (cl_k): its pages looked at (both kept lists' when it is to be read), the kept
  * list with key k made the one in use (ev_buf, ci, ci_n; with the frame's progress as copper_run keeps it); without one
  * the list not used last is to be read (ok 0, its runs and signatures emptied); 0: no reuse */
-static u32 cl_k[CL_K];                          /* the key of the list being read (cl_pick, cl_kept) */
 static u8 cl_hit;                               /* cl_pick gave a kept list: copper_run reads none (vecs_render "Idle frames") */
 static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u16 c0, u16 fm, u16 ds, u16 de, u16 ws, u16 we, u16 dm)
 {
@@ -3628,7 +3635,7 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u
 		s->nr = 0; s->sok = 0;
 	}
 	__asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");   /* the tick's ci_apply */
-	ev_buf = s->ev; ci = s->ci; cl_cur = s != cl_s; ev_max = ev_half << !cl_cur; ci_max = ((int)ci_half << !cl_cur) - 4;
+	ev_buf = s->ev; ci = s->ci; cl_cur = s != cl_s; i = !cl_cur && cl_rd == 0xFF; ev_max = ev_half << i; ci_max = ((int)ci_half << i) - 4;
 	if ((cl_hit = s->ok)) {
 		if (ci_lc != k[0]) ci_done = 0;
 		ci_lc = k[0]; ci_n = (int)s->cin; cop_c2 = s->c2;
@@ -3829,6 +3836,7 @@ again:
 		goto again;
 	}
 #undef COP_L
+	if ((n >= ev_max || ci_n >= ci_max) && cl_rd != 0xFF) { ci_n = 0; ci_lc = 1; return cop_n = 0; }      /* no room beside the render's (ci_turn) */
 	if ((n >= ev_max || ci_n >= ci_max) && cl_cur) { cl_s[0].big = 1; return copper_run(); }     /* too long for the second: read as the first (cl_pick) */
 	for (n1 = 0; n1 < 4; n1++) if (c1m[n1].at) {               /* ci_max leaves room for them */
 		if (ci_n && c1m[n1].line < ci[ci_n - 1].line) c1m[n1].line = ci[ci_n - 1].line;
@@ -5260,6 +5268,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	vb = beam_var ? 0 : beam_pal ? 0x1D : 0x15;
 	rnd_bk = beam_var ? (u32)beam_hcc << 16 | beam_lines : (u32)vb;
 	for (i = 0; i < 256; i++) r[i] = CR(i * 2);
+	cl_rd = 0xFF;
 	nev = copper_run();
 	/* graphics' server came too late to name the list (VERTB_LATE): COP2LC can still name one that a program has freed since. Its first words
 	 * are a free chunk's header, a MOVE to $000 or so, and the copper halts. An Amiga's copper is through the list by then: the picture
@@ -5274,6 +5283,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	const struct cev *ev = ev_buf;
 	const struct evl *const cpw = co ? co->cw_merge(ev, nev, r) : 0;
 	if (cpw) { ev = cpw->e; nev = cpw->n; }
+	cl_rd = (u8)cl_cur;
 	rnd_lap(RP_COPPER);
 	for (p = 0; p < 8; p++) pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p];
 	/* signatures: sig = the display setup, esig = the colour moves (with pal_gen: the palette), ssig = sig without the
