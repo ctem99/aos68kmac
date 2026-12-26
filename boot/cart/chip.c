@@ -854,6 +854,7 @@ u16 irq_soft;                                        /* INTREQ bits that a write
                                                       * handler's end (cart.S .Lexit). Not a bit set again while it shows: a handler that
                                                       * never clears its own is not entered again at its end, or nothing else would run */
 signed char irq_new;                                 /* negative: such a write came */
+void con3_cpu(void);                                 /* vecs.c: BPLCON3 is written */
 void custom_write(u32 off, u16 v)
 {
 	u16 s;
@@ -938,7 +939,7 @@ void custom_write(u32 off, u16 v)
 		/* SPRxCTL disarms sprite x, SPRxDATA arms it (HRM "Sprite Hardware"; sprite.c) */
 		if (off >= 0x140 && off < 0x180 && (off & 6) == 2) spr_arm &= (u8)~(1 << ((off - 0x140) >> 3));
 		if (off >= 0x140 && off < 0x180 && (off & 6) == 4) spr_arm |= (u8)(1 << ((off - 0x140) >> 3));
-		if (off < 0x200) CW(off) = v;
+		if (off < 0x200) { CW(off) = v; if (off == 0x106) con3_cpu(); }
 		else if (sg_p) sg_p->wr(off, v);
 	}
 }

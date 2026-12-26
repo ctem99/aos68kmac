@@ -906,6 +906,30 @@ static __attribute__((noinline, optimize("Os"))) void ci_again(void)
 	copper_run();
 	ci_sk = 0;
 }
+/* BPLCON3's bank and LOCT: whoever wrote the register last has set them, the CPU or the list's last move to it (a move for ci_apply). WHDLoad
+ * reads the colours at a program's end and leaves bank 7 with LOCT; the system's list goes back to bank 0 in every frame, and with the
+ * CPU's bank kept beside it the next program's colours went into the low bits of 224-255.
+ * A list's value waits until the CPU's writes that were under way are through: 256 colours take a trap each here, 8 lines of the beam on
+ * an Amiga and 60 here, and the list's move would come between two banks. So it waits for CON3_GAP VIA clocks (2 ms; a render
+ * does not count) after the CPU's last write to BPLCON3; one that comes CON3_NEW clocks or more after the one before is no part of such a row, and
+ * stands. */
+#define CON3_GAP 1567
+#define CON3_NEW 400
+static u32 con3_t;                      /* the CPU's last write */
+static u16 con3_v;                      /* the list's value */
+static u8 con3_p;                       /* it waits */
+__attribute__((noinline, optimize("Os"))) void con3_cpu(void)
+{
+	u32 t = clk_now();
+	if (t - con3_t >= CON3_NEW) con3_p = 0;
+	con3_t = t;
+}
+static __attribute__((noinline, optimize("Os"))) void con3_see(void)
+{
+	u32 t = clk_now();
+	if (in_render) con3_t = t;
+	else if (t - con3_t >= CON3_GAP) { con3_p = 0; CW(0x106) = CON3_KEPT(con3_v, CR(0x106)); }
+}
 static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 {
 	int any = 0, re = 0;
@@ -920,6 +944,11 @@ static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 		u16 r = m->reg, w;
 		if (r & 1 && blit_look()) break;                       /* behind a WAIT with BFD 0 (ci_put): when the blitter is through */
 		r &= 0x1FE;
+		if (r == 0x106) {                                      /* changed meanwhile: not worth another reading of the list */
+			if ((*(volatile u16 *)(m->at - 2) & 0x1FF) == r) { con3_v = *(volatile u16 *)m->at; con3_p = 1; }
+			ci_next++; ci_done = m->line + 1;
+			continue;
+		}
 		if ((*(volatile u16 *)(m->at - 2) & 0x1FF) != r) {
 			if (re || in_render) { ci_next++; re = 0; } else { ci_again(); re = 1; }
 			continue;
@@ -1037,6 +1066,7 @@ void beam_live(void)
 	if (f != ci_frame) ci_end(f);                /* a new frame: the list runs again */
 	if (!in_render && ci_lc != COP_LC()) copper_run();
 	ci_apply(v);
+	if (con3_p) con3_see();
 }
 
 /* Amiga interrupt levels for the dispatched INTREQ bits (Amiga HRM: PORTS 2, VERTB 3, EXTER 6).
@@ -1711,6 +1741,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		/* a frame begun with another list: its moves from the frame's start, not the last list's */
 		if (ci_lc != cop_st && ci_lc != COP_LC() && !in_render) copper_run();
 		ci_apply(vpos_c);
+		if (con3_p) con3_see();
 		if (paula_tick(clk_c)) ev_new |= 1 << EV_AUD;       /* Paula up to now (paula.c) */
 		/* Draw after graphics' VBlank server has run, not in the frame's first tick: for an
 		 * interlaced view it loads COP2LC (LOF/SHF list, by LOF) only while the beam is still above the
@@ -3608,7 +3639,7 @@ static COLD void rnd_alloc(void)
 		m += 2 * sizeof(struct cslot);
 		ci = cl_s[0].ci = (struct cim *)m; m += 2 * ci_half * sizeof(struct cim); cl_s[1].ci = ci + ci_half;
 		ev_buf = cl_s[0].ev = (struct cev *)m; m += 2 * ev_half * sizeof(struct cev); cl_s[1].ev = ev_buf + ev_half;
-		ev_max = 2 * ev_half; ci_max = 2 * (int)ci_half - 4;
+		ev_max = 2 * ev_half; ci_max = 2 * (int)ci_half - 5;
 	}
 	if (!t || !m) { puts_("[vecs] no memory for the renderer's tables: nothing drawn\n"); return; }      /* the moves of copper interrupts stay */
 	logf_("[vecs] renderer's tables: \017 bytes at $\010, room for \017 moves at $\010\n", n, t, ev_max, ev_buf);
@@ -3742,7 +3773,7 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u
 	k[0] = lc; k[1] = cop_2lc(); k[2] = (u32)c0 << 16 | fm; k[3] = (u32)ds << 16 | de; k[4] = (u32)ws << 16 | we;
 	k[5] = (u32)(dm & 0x0300) | (CR(0x02E) & 2) | (u32)chip_set << 16; k[6] = (u32)frame_lines << 16 | beam_hcc; k[7] = cop_jl ? cop_jp : 0; k[8] = (u32)cop_sl << 16 | cop_jl;
 	if (!mb_set || mbit_self != 1 || (rnd_band & 4)) {           /* the whole room for this list */
-		cl_s[0].ok = cl_s[1].ok = cl_s[0].sok = 0; ev_buf = cl_s[0].ev; cl_cur = 0; ev_max = 2 * ev_half; ci_max = 2 * (int)ci_half - 4;
+		cl_s[0].ok = cl_s[1].ok = cl_s[0].sok = 0; ev_buf = cl_s[0].ev; cl_cur = 0; ev_max = 2 * ev_half; ci_max = 2 * (int)ci_half - 5;
 		cl_s[0].top = 0;
 		return 0;
 	}
@@ -3762,7 +3793,7 @@ static __attribute__((noinline, optimize("Os"))) struct cslot *cl_pick(u32 lc, u
 		s->nr = 0; s->sok = 0;
 	}
 	__asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");   /* the tick's ci_apply */
-	ev_buf = s->ev; ci = s->ci; cl_cur = s != cl_s; i = !cl_cur && cl_rd == 0xFF; ev_max = ev_half << i; ci_max = ((int)ci_half << i) - 4;
+	ev_buf = s->ev; ci = s->ci; cl_cur = s != cl_s; i = !cl_cur && cl_rd == 0xFF; ev_max = ev_half << i; ci_max = ((int)ci_half << i) - 5;
 	if ((cl_hit = s->ok)) {
 		if (ci_lc != k[0]) ci_done = 0;
 		ci_lc = k[0]; ci_n = (int)s->cin; cop_c2 = s->c2;
@@ -3847,9 +3878,11 @@ static __attribute__((noinline, optimize("Os"))) void cop_keep(u32 v)
 		u16 w = e->val;
 		if (k == 0x100) w = (u16)((w & ~2) | (CR(0x100) & 2));
 		if (k - 0x0E0 < 0x20 ? !(on & 0x0100) : k - 0x120 < 0x60 ? !(on & 0x0020)
-		    : d && (k - 0x08E < 8 || k - 0x100 < 0x0E || k - 0x180 < 0x40 || k == 0x1E4 || k == 0x1FC)) custom_write(k, w);
+		    : d && (k - 0x08E < 8 || k == 0x098 || k - 0x100 < 0x10 || k - 0x180 < 0x40 || k == 0x1E4 || k == 0x1FC)) {
+			if (k == 0x106) CW(0x106) = w; else custom_write(k, w);
+		}
 	}
-	CW(0x106) = CON3_KEPT(c3, CR(0x106));       /* the colours' bank of the moves only: vecs_render's end */
+	CW(0x106) = CON3_KEPT(c3, CR(0x106));       /* the colours' bank for these moves only: con3_see */
 }
 /* A move for ci_apply, at line, s cycles into it; at: its second word's address */
 static __attribute__((noinline, optimize("Os"))) void ci_put(u32 line, u32 reg, u32 at, const struct cop_ln *l, u32 s)
@@ -3870,11 +3903,12 @@ static u32 copper_run(void)
 	const struct cop_ln *L;
 	struct cev *ev;
 	struct cslot *s = 0;
-	struct cim c1m[4];
+	struct cim c1m[4], c3m;
 	int n1, old = 0;
 	const int new = ci_lc != lc;
 	const u32 low = cop_low();
 	for (k = 0; k < 4; k++) c1m[k].at = 0;
+	c3m.at = 0;
 	if (!ev_buf) return 0;                      /* before rnd_alloc */
 	if (ci_off || new) cop_new |= ci_off ? 3 : 1;
 	ci_off = (dmacon & 0x0280) != 0x0280;
@@ -3911,7 +3945,10 @@ again:
 			for (k = n; k && ev[k - 1].line > line + x; k--) ev[k] = ev[k - 1];      /* in the order of the lines */
 			ev[k].line = (u16)(line + x); ev[k].reg = (u16)(reg | x | sl << 9); ev[k].val = b;
 			/* colours, pointers and the rest of $0A0 up: recorded only (most of a list) */
-			if (reg >= 0x0DC && reg != 0x100 && reg != 0x1FC) { n++; continue; }
+			if (reg >= 0x0DC && reg != 0x100 && reg != 0x1FC) {
+				if (reg == 0x106) { c3m.line = line; c3m.reg = reg; c3m.at = pc - 2; }
+				n++; continue;
+			}
 			if (reg >= 0x0A0 && reg < 0x0DC) {                                  /* audio: kept for ci_apply as well */
 				ci_put(line, reg, pc - 2, L, sl);
 				n++; continue;
@@ -3928,7 +3965,7 @@ again:
 			 * list's last move of each counts (its own COPJMP1, COPJMP2 use c1, c2 here) and is kept after the other moves:
 			 * Brian the Lion moves COP1LC on every line and back to the start at the end */
 			if ((u32)(reg - 0x080) < 8) { struct cim *m = &c1m[reg >> 1 & 3]; m->line = line; m->reg = reg; m->at = pc - 2; }
-			else if (reg == 0x09C || reg == 0x09A || reg == 0x096 || (reg >= 0x040 && reg < 0x080)) ci_put(line, reg, pc - 2, L, sl);
+			else if (reg == 0x09C || reg == 0x09A || reg == 0x096 || reg == 0x09E || (reg >= 0x040 && reg < 0x080)) ci_put(line, reg, pc - 2, L, sl);
 			if (reg == 0x100) c0 = b;
 			else if (reg == 0x1FC) fm = b;
 			else if (reg == 0x092) ds = b;
@@ -3968,6 +4005,10 @@ again:
 	for (n1 = 0; n1 < 4; n1++) if (c1m[n1].at) {               /* ci_max leaves room for them */
 		if (ci_n && c1m[n1].line < ci[ci_n - 1].line) c1m[n1].line = ci[ci_n - 1].line;
 		ci[ci_n++] = c1m[n1];
+	}
+	if (c3m.at && chip_aga) {                    /* BPLCON3's last move: con3_see */
+		for (n1 = ci_n++; n1 && ci[n1 - 1].line > c3m.line; n1--) ci[n1] = ci[n1 - 1];
+		ci[n1] = c3m;
 	}
 	cop_c2 = c2;
 	if (!ci_off) ci_go();
@@ -6160,11 +6201,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	}
 	/* the display registers keep what the list wrote last, for the next frame's top, until the CPU writes them: Slam Tilt's
 	 * intro sets its display up below the picture, at line 300, for the frame after. DIWHIGH with its valid bit. Not BPLCON3's bank
-	 * and LOCT (CON3_KEPT) and BPLCON0's ERSY (beam_live); LACE, by which the tick turns LOF, is. Not from a list read with the copper's
+	 * and LOCT (con3_see) and BPLCON0's ERSY (beam_live); LACE, by which the tick turns LOF, is. Not from a list read with the copper's
 	 * DMA off, which need not be one (Agony, Zool 2) */
 	if (!ci_off) {
 		cop_new &= 2;
-		static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0x18, 0x1A, 0xE4, 0xFC, 0x00 };
+		static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0x18, 0x1A, 0xE4, 0xFC, 0x98, 0x0E, 0x00 };
 		if (!cpw) {
 			for (i = 0; i < sizeof kept; i++) {
 				u32 k = kept[i] >= 0x80 && kept[i] < 0xA0 ? kept[i] : 0x100u + kept[i];

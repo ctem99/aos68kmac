@@ -60,8 +60,9 @@ extern int chip_set, chip_aga, chip_ecs;   /* chip set presented: 0 OCS, 1 ECS, 
  * (chip.c custom_write) and by the copper (vecs.c vecs_render) alike. OCS has no such register: its cell stays 0 */
 #define DIWH_ON 0x8000u
 #define DIWH(v) ((u16)(chip_ecs ? (v) | DIWH_ON : 0))
-/* BPLCON3 after a frame whose list left v in it, c the CPU's: the bits of the display are the list's; the colours' bank (bits 15-13)
- * and LOCT (bit 9) stay the CPU's, whose colour writes go by them at their own time */
+/* BPLCON3 with the colours' bank (bits 15-13) and LOCT (bit 9) of c and the display's bits of v. A picture is drawn before its list has
+ * run: the display's bits of the list go into the cell with it, the bank, by which the CPU's colour writes go at their own time,
+ * when the beam has passed the list's last move to it (vecs.c con3_see) */
 #define CON3_KEPT(c, v) ((u16)(((c) & 0xE200u) | ((v) & 0x1DFFu)))
 extern struct sg_ops *sg, *sg_p;           /* chip.c: the Chunky module, and only while its chip set is presented */
 u32 pix24(u32 c);                          /* vecs.c: the Mac screen's pixel for a 24-bit colour */
