@@ -27,7 +27,7 @@ Stage 1, gate, stage 2, other Macs, Mac disk driver, restart, expected serial ou
 | Image file name | HDxy_512.hda: SCSI ID x, LUN y, 512-byte sectors (BlueSCSI naming); installer CD: CDx at the beginning; x: 0 to 6 ("SCSI ID of the startup disk") |
 | Floppy drive | empty |
 
-- 24-bit addressing: on the supported family only, the gate sets 32-bit addressing in PRAM ($8A |= 5, as EMILE does) and restarts the Mac once
+- Mac in 24-bit mode: on the supported family only, the gate sets 32-bit addressing in PRAM ($8A |= 5, as EMILE does) and restarts the Mac once
   (ROMBase+$0A ReStart at interrupt level 7).
 - Serial: 9600 8N1, the same text on both mini-DIN-8 ports (modem = SCC A, printer = SCC B).
 
@@ -63,7 +63,7 @@ Checked (2026-12-25), not on a real Mac:
   reference written apart from it;
 - qemu at 640x480x8, under -icount shift=5 (32 ns an instruction): 174 of 179 frames drawn, each equal.
 
-Without that picture stage 2 paints black bands near the top of the screen:
+Without that picture stage 2 paints black bands near the top of the screen as it progresses:
 
 | Band | State |
 |---|---|
@@ -137,12 +137,13 @@ before it lowers the level for the first time at $40800848:
 
 Read in qemu:
 
-| Place | State |
+| Place, condition | State |
 |---|---|
 | the gate's jump | VIA1 IER $27; VIA2 IER $02 with IFR $79 (interrupts allowed); SONIC in its software reset (CR $94, IMR 0) |
-| the calibration that follows | both IER 0; the SCC's interrupt line down |
-| interrupts of the VIAs or of SONIC left on and pending there by the debugger | the start goes on |
-| an SCC interrupt left on | the start stops with error 13 (uninstalled interrupt) |
+| the calibration that follows | both IER 0 |
+| the SCC's interrupt line | down |
+| the gate's jump, interrupts of the VIAs or of SONIC left on and pending by the debugger | the start goes on |
+| the gate's jump, an SCC interrupt left on | the start stops with error 13 (uninstalled interrupt) |
 
 Cause of the last row, in qemu: its RESET resets no device, and its SCC keeps the interrupt line up after WR9 $C0. On a Mac the line is expected to drop
 (not tried there).
