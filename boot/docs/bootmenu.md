@@ -169,7 +169,10 @@ E-clock, 715909, in EClockFrequency, as it does unless graphics says REALLY_PAL 
 
 The menu's screen is HIRESLACE, 640 x 400 in 2 bitplanes (64,000 bytes of Chip RAM while the menu is open), for every chip
 set, PAL and NTSC: the cartridge draws an interlaced screen with a Mac pixel for a pixel, centred on the Mac's screen.
-On a Mac screen of 512 x 384 the columns 64 to 575 are shown, the 400 rows on 384, so that every 25th row of a letter or a frame is missing.
+On a Mac screen of fewer than 400 rows (HWINFO[6]) the menu's screen has 384 (`Places`, `low`): on 512 x 384 a row for a row, none left
+out. The page's buttons, the lines above them and the end of the body stand 16 higher there, a list as a page of its own is 196 high
+(24 lines) in place of 212 (26), the lines of the Expansion Board Diagnostic 9 apart in place of 10. On a Mac screen of 512 columns the columns 64 to 575 are shown; they
+are the screen's display clip (SA_DClip), which holds the pointer in them.
 On a Mac screen narrower than 640 the body is laid out in the columns shown (`Places` in bootmenu.c, called when the menu opens; last column of
 the table below, for 512): every box, field, list, label and line stands in them, the rows and the page's buttons keep their places. At 640 and wider nothing
 depends on it. What has less room at 512: a field in a half column shows 26 characters (the longest entry, "Automatic (By Render Time)", has 26), a line of
@@ -182,13 +185,13 @@ the boxes in two half columns or over the full width, the body centred between t
 | Value | Pixels | On a Mac screen 512 wide |
 |---|---|---|
 | Title, line below it | baselines 18 and 32 (TITLE_Y, SUB_Y) | the same |
-| Body | x 20, 600 wide, between y 40 and 354 (BODY_X, BODY_W, BODY_T, BODY_B; PageTop centres it) | x 66, 508 wide |
+| Body | x 20, 600 wide, between y 40 and 354 (BODY_X, BODY_W, BODY_T, BODY_B; PageTop centres it) | x 66, 508 wide; at 384 rows to y 338 |
 | Half columns | 292 wide at x 20 and 328 (COL_W, COL2_X) | 251 wide at x 66 and 323 |
-| Box | title 12 below its top, first entry 20 below it; 10 to the entries at the sides (PAD), 6 below the last; 8 between two boxes (GAP), 6 on Hardware Options with Chip Set Display | 4 less at the sides (PAD 6) |
+| Box | title 12 below its top, first entry 20 below it; 10 to the entries at the sides (PAD), 6 below the last; 8 between two boxes (GAP), 6 on Hardware Options with Chip Set Display | 4 less at the sides (PAD 6); at 384 rows Hardware Options with Chip Set Display has GAP too, each half column with its own box heights |
 | Field, button | 272 x 14 (FIELD_W), a step of 18 (ROW); with its label above it 30 (LROW) | 239 wide in a half column |
 | MX entry, line of text | a step of 14 (LINE) | the same |
 | Row over the full width | label left of x 166 (WideX), field (WIDE_W 272), a third entry at x 448 (EXTRA_X) | the field right of the longest label of its box (WideX), 272 wide; the third entry 6 right of it |
-| List as a page of its own | y 52, 600 x 212, its head at baseline 48 (LIST_Y, LIST_H, HEAD_Y) | x 66, 508 wide |
+| List as a page of its own | y 52, 600 x 212, its head at baseline 48 (LIST_Y, LIST_H, HEAD_Y) | x 66, 508 wide; at 384 rows 196 |
 | Lines above the buttons | baselines 344, 356 and 368 (INFO3_Y, INFO2_Y, INFO_Y; InfoLine) | the lowest: baselines 365 and 374 when broken in two |
 | Buttons | 87 x 14 at y 378: x 68, 276 and 485 (USE_X, SAVE_X, CANCEL_X) | the same |
 

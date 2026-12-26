@@ -10,9 +10,9 @@
  *   RAM loop at IPL 7; BLTAFWM and INTREQ also as Line-A sites (the extension's A-line
  *   dispatcher, cart/cart.S aline_hook; the loops' write instructions made sites through diag.h D_FN_ALINE for the
  *   measurement and put back after it), a plain register and one with side effects (custom_write).
- * - Renderer: a screen per display mode, 12 frames unchanged, then 24 frames of each of three kinds
- *   (moved down by one line each frame, then back up; a 64 x 64 rectangle drawn each frame; the pointer moved each
- *   frame); from the extension's render counters (diag.h D_RND_CLK, D_RENDERS, D_RND_ROWS) the cost
+ * - Renderer: a screen per display mode, 12 frames unchanged, then 24 steps of each of three kinds
+ *   (moved down by one line each step, then back up, each step until a frame is drawn whole: "whole frames"; a 64 x 64 rectangle drawn each frame; the
+ *   pointer moved each frame); from the extension's render counters (diag.h D_RND_CLK, D_RENDERS, D_RND_ROWS) the cost
  *   of an unchanged frame, of a redrawn row above it, and of a full frame (a moved one: what a frame
  *   drawn into a buffer and then shown, as chunky-to-planar games do, costs). Of an unchanged frame also its
  *   parts (D_RND_COPCLK, D_RND_BANDCLK, D_RND_BANDROWS): the copper run and the signatures, and the rolling
@@ -36,7 +36,7 @@
  *   colours down the frame, which the extension's 8-bit mode shows through its frame CLUT):
  *   the unchanged and the moved frames.
  *   Then the c2p frames (rnd_c2p): the lores 256-colour screen drawn each frame by a chunky-to-
- *   planar routine of the probe's own, the renderer's time per render and the call's, with the extension's c2p shortcut
+ *   planar routine of the probe's own, the renderer's time per whole frame and the call's, with the extension's c2p shortcut
  *   (diag.h D_FN_C2P) and without; with a check that the Mac screen shows the shortcut's pictures.
  *   Last a frame of a programmed beam the size of Multiscan's 640 x 480 (rnd_beam): 2
  *   hires planes on 525 lines, a full redraw each frame, the renderer's time per render.
@@ -383,6 +383,52 @@ static u32 mid_idx(const u32 *v, u32 n)
 	}
 	return 0;
 }
+/* ---- whole frames ----
+ * The time of a frame drawn whole. A step (a moved screen, a converted buffer) is followed by renders of three sorts, whose
+ * number changes from start to start: whole ones (one, on an interlaced screen two), ones that draw a few rows again (the lines
+ * whose pages the step wrote) and ones that find nothing new. wf_look looks after each render: one that drew at least
+ * wf.need rows is a sample, its clocks and its rows; two renders between two looks give none. wf_step waits, polling (WaitTOF
+ * would let two renders pass), until the step has a sample, WF_WAIT frames at most. wf.need: 7/8 of the most rows that a
+ * render drew after the steps of the seed (wf_seed), before the samples. The value is the median of the samples (24 steps). */
+#define WF_WAIT 12
+#define WF_STEPS 24
+static struct { u32 clk, n, rows, most, need, ns, v[WF_STEPS], r[WF_STEPS]; } wf;
+static u32 wf_look(u32 keep)                        /* 1: a sample taken */
+{
+	u32 n, c, r, dn, dr, dc;
+	do { n = R32(a_rend); c = R32(a_clk); r = R32(a_rows); } while (n != R32(a_rend));      /* no render between the three */
+	dn = n - wf.n; dr = r - wf.rows; dc = c - wf.clk;
+	wf.n = n; wf.rows = r; wf.clk = c;
+	if (dn != 1) return 0;
+	if (dr > wf.most) wf.most = dr;
+	if (!keep || !wf.need || dr < wf.need || wf.ns == WF_STEPS) return 0;
+	wf.v[wf.ns] = dc; wf.r[wf.ns++] = dr;
+	return 1;
+}
+static void wf_step(u32 keep)                       /* after the step; wf_look(0) before it */
+{
+	u32 a_fr = dx_addr(D_FRAMES), f = R32(a_fr);
+	while (!wf_look(keep) && R32(a_fr) - f < WF_WAIT) ;
+}
+static void wf_seed(void) { wf.need = wf.most - wf.most / 8; wf.ns = 0; }      /* after steps with wf_step(0) */
+static void wf_move(u32 scr, u32 dy, u32 keep)      /* MoveScreen (intuition -162): a line down or up */
+{
+	wf_look(0);
+	INTU(-162, [XA0] = scr, [XD0] = 0, [XD1] = dy);
+	wf_step(keep);
+}
+/* 24 steps of the screen moved, 12 lines down and up again */
+static void wf_moves(u32 scr)
+{
+	u32 i;
+	wf.most = 0; wf_move(scr, 1, 0); wf_move(scr, (u32)-1, 0); wf_seed();
+	for (i = 0; i < WF_STEPS; i++) wf_move(scr, i < 12 ? 1 : (u32)-1, 1);
+}
+static void wf_out(int nm, int key, u32 *v, u32 n)
+{
+	if (n) P(S_SP_RNDSTEP, T(nm), T(key), c2us(median(v, n)), T(S_SPU_US_F), n, WF_STEPS);
+	else notdone(S_NOT_MEASURED, S_FMT_S, T(S_SP_R_NORENDER), T(key));
+}
 /* The unchanged frame's parts (diag.h D_RND_PART, RP_*) from the median group (by the
  * render's clocks): pd, the parts' VIA clocks per render, pn their laps in the group's n renders, tot the render's clocks
  * per render. Each part, the VIA ticks nested in the renders, and the parts' sum against the render's clocks (a line of
@@ -508,21 +554,13 @@ static u32 m16_off(u32 off)
 	if (a) R32(a) = off;
 	return a;
 }
-/* a full frame with MOVE16 off, as rnd_kinds' moved frames: three groups of eight frames (MoveScreen a line down
- * each frame, then up), the median group */
+/* a full frame with MOVE16 off, as rnd_kinds' moved frames */
 static void rnd_m16(u32 scr, int nm)
 {
-	u32 g, i, gv[3], ng = 0;
-	struct rc a, b;
 	if (!m16_off(1)) { notdone(S_NOT_MEASURED, S_FMT_S, T(S_R_NODIAG), T(S_SPK_FULL_NOM16)); return; }
-	for (g = 0; g < 3; g++) {
-		rc_get(&a);
-		for (i = 0; i < 8; i++) { INTU(-162, [XA0] = scr, [XD0] = 0, [XD1] = i < 4 ? 1 : (u32)-1); GFX(-270); }
-		rc_get(&b);
-		if (b.n != a.n) gv[ng++] = (b.clk - a.clk) / (b.n - a.n);
-	}
+	wf_moves(scr);
 	m16_off(0);
-	if (ng) P(S_SP_RND, T(nm), T(S_SPK_FULL_NOM16), c2us(median(gv, ng)), T(S_SPU_US_R));
+	wf_out(nm, S_SPK_FULL_NOM16, wf.v, wf.ns);
 }
 /* The renderer's share of the CPU with the display changed each frame, with Display Updates every frame and every
  * second frame (the extension's render divisor, diag.h D_RENDER_DIV, set for the measurement
@@ -580,10 +618,10 @@ static void rnd_share(u32 rp, int nm)
 	}
 	R32(a_div) = keep;
 }
-/* the unchanged and the full (moved) frame with both caches off, as in sp_render: three groups, the median group */
+/* the unchanged and the full (moved) frame with both caches off, as in sp_render: the unchanged one in three groups, the median group */
 static void rnd_nocache(u32 scr, int nm)
 {
-	u32 c0, g, i, gv[3], fv[3], ng = 0, nf = 0;
+	u32 c0, g, i, gv[3], ng = 0;
 	struct rc a, b;
 	int on;
 	c0 = cache_off(&on);
@@ -595,18 +633,10 @@ static void rnd_nocache(u32 scr, int nm)
 		rc_get(&b);
 		if (b.n != a.n) gv[ng++] = (b.clk - a.clk) / (b.n - a.n);
 	}
-	for (g = 0; g < 3; g++) {
-		rc_get(&a);
-		for (i = 0; i < 8; i++) {
-			INTU(-162, [XA0] = scr, [XD0] = 0, [XD1] = g * 8 + i < 12 ? 1 : (u32)-1);     /* MoveScreen */
-			GFX(-270);
-		}
-		rc_get(&b);
-		if (b.n != a.n) fv[nf++] = (b.clk - a.clk) / (b.n - a.n);
-	}
+	wf_moves(scr);
 	cache_on(c0);
 	if (ng) P(S_SP_RND, T(nm), T(S_SPK_STILL_NC), c2us(median(gv, ng)), T(S_SPU_US_R));
-	if (nf) P(S_SP_RND, T(nm), T(S_SPK_FULL_NC), c2us(median(fv, nf)), T(S_SPU_US_R));
+	wf_out(nm, S_SPK_FULL_NC, wf.v, wf.ns);
 }
 /* Scrolling frames (cart/vecs.c "Scrolling": a frame whose only change is the plane pointers or BPLCON1 reuses the
  * drawn rows): a screen of the mode with a bitmap 64 pixels wider and 32 lines taller than the display (w x h; the wider one
@@ -675,7 +705,7 @@ static void rnd_scroll(u32 id, u32 depth, u32 w, u32 h, int nm)
 		else { if (a_sc) reused += R32(a_sc) - s0; if (a_mv) moved += R32(a_mv) - m0; }
 		if (ng == 3)                                                    /* the groups in their order (not a value) */
 			P(S_SP_RNDGRP, T(nm), T(k == 2 ? S_SPK_SCROLLNO : k ? S_SPK_SCROLLX : S_SPK_SCROLL), c2us(gv[0]), c2us(gv[1]), c2us(gv[2]), T(S_SPU_US_F), gn[0], gn[1], gn[2]);
-		if (ng) { g = mid_idx(gv, ng); P(S_SP_RNDSTEP, T(nm), T(k == 2 ? S_SPK_SCROLLNO : k ? S_SPK_SCROLLX : S_SPK_SCROLL), c2us(gv[g]), T(S_SPU_US_F), gn[g]); }
+		if (ng) { g = mid_idx(gv, ng); P(S_SP_RNDSTEP, T(nm), T(k == 2 ? S_SPK_SCROLLNO : k ? S_SPK_SCROLLX : S_SPK_SCROLL), c2us(gv[g]), T(S_SPU_US_F), gn[g], 8); }
 	}
 	P(S_SP_RNDREUSE, T(nm), T(S_SPK_SCROLL), reused, rend, moved, drawn);
 	if (fb && fbrow && fbh && fbh <= SC_ROWS && band_on(0)) {
@@ -699,16 +729,16 @@ static void rnd_scroll(u32 id, u32 depth, u32 w, u32 h, int nm)
 }
 
 /* the frames of each kind (kind[], the first nk) on screen scr: an unchanged frame and its parts, the row and the full
- * frame from the moved ones, the rows and renders of each */
+ * frame from the moved ones (whole frames alone, wf_moves), the rows and renders of each */
 static const u16 kind[4] = { S_SPK_STILL, S_SPK_MOVED, S_SPK_DRAWN, S_SPK_POINTER };
 static void rnd_kinds(u32 scr, u32 rp, u32 w, u32 np, u16 nm, u32 nk)
 {
 	u32 k, i;
-	u32 unch = 0, row = 0, have_row = 0, fullf = 0, fv[3], nf = 0, cv[3], bv[3], brv[3], pd[3][RP_N], pnv[3][RP_N], gnv[3], tv[3], m, i2;
+	u32 unch = 0, cv[3], bv[3], brv[3], pd[3][RP_N], pnv[3][RP_N], gnv[3], tv[3], m, i2;
 	for (k = 0; k < nk; k++) {
-		/* the unchanged and the moved frames in three groups each, the median group as the value: a
+		/* the unchanged frames in three groups, the median group as the value: a
 		 * frame that takes other work (a nested interrupt's, a full redraw) stays in one group */
-		u32 groups = k < 2 ? 3 : 1, per = (k ? 24u : 12u) / groups, g, gv[3], ng = 0, n = 0, rows = 0;
+		u32 groups = k ? 1 : 3, per = 12u / groups, g, gv[3], ng = 0, n = 0, rows = 0;
 		/* a build that clocks the line loop's parts (make RNDLAPS=1): the unchanged frames go through their lines, with
 		 * the extension's idle frames off (bit 3 of D_RND_BAND; cart/vecs.c "Idle frames" skips the loop) */
 		u32 lps = !k && dx_addr(D_RND_LPARTS);
@@ -717,8 +747,8 @@ static void rnd_kinds(u32 scr, u32 rp, u32 w, u32 np, u16 nm, u32 nk)
 			struct rc a, b;
 			u32 gn, gclk;
 			rc_get(&a);
-			for (i = g * per; i < (g + 1) * per; i++) {
-				if (k == 1) INTU(-162, [XA0] = scr, [XD0] = 0, [XD1] = i < 12 ? 1 : (u32)-1);    /* MoveScreen: a new position each frame */
+			if (k == 1) wf_moves(scr);                  /* a new position each step */
+			else for (i = g * per; i < (g + 1) * per * (k ? 2 : 1); i++) {
 				if (k == 2) {
 					u32 x = (i * 16) % (w - 64);
 					GFX(-342, [XA1] = rp, [XD0] = i & (np - 1));
@@ -735,13 +765,6 @@ static void rnd_kinds(u32 scr, u32 rp, u32 w, u32 np, u16 nm, u32 nk)
 			if (!k && gn) { cv[ng] = (b.cop - a.cop) / gn; bv[ng] = (b.bclk - a.bclk) / gn; brv[ng] = (b.brows - a.brows + gn / 2) / gn; }
 			if (!k && gn) for (i2 = 0, gnv[ng] = gn; i2 < RP_N; i2++) { pd[ng][i2] = (b.part[i2] - a.part[i2]) / gn; pnv[ng][i2] = b.pn[i2] - a.pn[i2]; }
 			if (!k && gn) { tv[ng] = gclk / gn; gv[ng++] = gclk / gn; }
-			/* the cost per row, above an unchanged frame's, from the moved frames: each move redraws
-			 * the whole screen once. Drawn and pointer frames add the blitter's dirty ranges and the
-			 * sprite lines, whose share varies with where a frame falls against the drawing. */
-			if (k == 1 && b.rows != a.rows) gv[ng++] = c2ns(gclk > gn * unch ? gclk - gn * unch : 0, b.rows - a.rows);
-			/* a moved frame is a full redraw, what a program that draws each frame into a buffer
-			 * it then shows (chunky-to-planar games) costs the renderer per frame */
-			if (k == 1 && gn) fv[nf++] = gclk / gn;
 		}
 		if (lps) band_on(0);
 		if (!n) { notdone(S_NOT_MEASURED, S_FMT_S, T(S_SP_R_NORENDER), T(nm)); break; }
@@ -754,12 +777,15 @@ static void rnd_kinds(u32 scr, u32 rp, u32 w, u32 np, u16 nm, u32 nk)
 			}
 			if (n_part) { m = mid_idx(tv, ng); rnd_parts(nm, pd[m], pnv[m], gnv[m], tv[m]); }    /* CN4 */
 		}
-		else if (k == 1 && ng) { row = median(gv, ng); have_row = 1; }
-		if (k == 1 && nf) fullf = median(fv, nf);
 		P(S_SP_RNDROWS, T(nm), T(kind[k]), rows, n);
 	}
-	if (have_row) P(S_SP_RND, T(nm), T(S_SPK_ROW), row, T(S_SPU_NS_ROW));
-	if (fullf) P(S_SP_RND, T(nm), T(S_SPK_FULL), c2us(fullf), T(S_SPU_US_R));
+	if (nk < 2 || !unch) return;
+	/* a moved frame is a full redraw, what a program that draws each frame into a buffer it then shows (chunky-to-planar
+	 * games) costs the renderer per frame; the cost per row is that frame's above an unchanged one's. Drawn and pointer frames
+	 * add the blitter's dirty ranges and the sprite lines, whose share varies with where a frame falls against the drawing. */
+	for (i = 0; i < wf.ns; i++) wf.r[i] = c2ns(wf.v[i] > unch ? wf.v[i] - unch : 0, wf.r[i]);
+	if (wf.ns) P(S_SP_RND, T(nm), T(S_SPK_ROW), median(wf.r, wf.ns), T(S_SPU_NS_ROW));
+	wf_out(nm, S_SPK_FULL, wf.v, wf.ns);
 }
 /* the screen of a mode filled with 64 bars of colours (i * 7 + 1) & (np - 1) */
 static u32 rnd_open(u32 id, u32 depth, u16 nm)
@@ -811,8 +837,8 @@ static void rnd_grad(void)
  * The lores 256-colour screen drawn as a chunky-to-planar game draws it: a chunky buffer of the screen's size, filled
  * each frame, converted into the screen's 8 planes by c2p_e, a merge c2p (the extension's planar-to-chunky, cart/vecs.c
  * c2p_line, in reverse order: each merge is its own inverse). Each frame: fill, c2p_e (timed at IPL 7 in supervisor mode,
- * so that no render falls into it), WaitTOF; three groups of eight frames, the renderer's time per render (median
- * group) and the call's (median call). First with c2p_e made a c2p site (diag.h D_FN_C2P, struct dx_c2p: a0 the chunky
+ * so that no render falls into it), then until the frame is drawn (wf_step); 24 frames, the renderer's time per frame
+ * drawn whole and the call's (the medians). First with c2p_e made a c2p site (diag.h D_FN_C2P, struct dx_c2p: a0 the chunky
  * buffer, a1 the screen's plane pointers, two records): the extension copies the buffer and its renderer shows the copy,
  * the planes left as they were; then with the program's c2p. Check before: pictures P and Q by the program's c2p, the
  * Mac screen's rows (a hash of each) taken; picture R by the program's c2p; then with the site, P by a call in user
@@ -877,28 +903,28 @@ static u32 cp_rows(u32 *h, int cmp)
 	}
 	return n;
 }
-/* three groups of eight frames: the renderer's time per render (median group), the c2p call's (median call) */
-static void cp_run(u32 *rv, u32 *cv)
+/* a frame converted and shown: the c2p call's time */
+static u32 cp_step(u32 f, u32 keep)
 {
-	u32 g, i, gv[3], ng = 0, ct[24], nc = 0;
-	u16 keep = sv_set;
-	for (g = 0; g < 3; g++) {
-		struct rc a, b;
-		rc_get(&a);
-		for (i = 0; i < 8; i++) {
-			cp_fill(g * 8 + i);
-			sv_set = 0x2700; sv(c2p_tm, 0); sv_set = keep;
-			ct[nc++] = cp_t;
-			GFX(-270);
-		}
-		rc_get(&b);
-		if (b.n != a.n) gv[ng++] = (b.clk - a.clk) / (b.n - a.n);
-	}
-	*rv = ng ? median(gv, ng) : 0; *cv = median(ct, nc);
+	u16 s = sv_set;
+	cp_fill(f); wf_look(0);
+	sv_set = 0x2700; sv(c2p_tm, 0); sv_set = s;
+	wf_step(keep);
+	return cp_t;
+}
+/* 24 frames: the renderer's time per whole frame (its samples into rv, their number returned), the c2p call's median */
+static u32 cp_run(u32 *rv, u32 *cv)
+{
+	u32 i, ct[WF_STEPS];
+	wf.most = 0; cp_step(100, 0); cp_step(101, 0); wf_seed();
+	for (i = 0; i < WF_STEPS; i++) ct[i] = cp_step(i, 1);
+	for (i = 0; i < wf.ns; i++) rv[i] = wf.v[i];
+	*cv = median(ct, WF_STEPS);
+	return wf.ns;
 }
 static void rnd_c2p(void)
 {
-	u32 scr, bm, i, sz, mem[3] = { 0, 0, 0 }, rv[2] = { 0, 0 }, cv[2] = { 0, 0 }, np, nq, nd, ok = 0;
+	u32 scr, bm, i, sz, mem[3] = { 0, 0, 0 }, rv[2][WF_STEPS], rn[2] = { 0, 0 }, cv[2] = { 0, 0 }, np, nq, nd, ok = 0;
 	static u32 pal[1 + 3 * 256 + 1];
 	cp_fn = dx_addr(D_FN_C2P);
 	scr = rnd_open(0, 8, S_SPM_AGA8);
@@ -921,13 +947,13 @@ static void rnd_c2p(void)
 		cp_fill(1000); c2p_go(); cp_wait(); np = cp_rows(cp_hp, 1);
 		cp_fill(2000); sv(c2p_sv, 0); cp_wait(); nq = cp_rows(cp_hq, 1);
 		P(S_SP_C2PCHK, np, cp_fbh, nq, cp_fbh, nd, cp_fbh, cp_tab.calls);
-		cp_run(&rv[1], &cv[1]);
+		rn[1] = cp_run(rv[1], &cv[1]);
 		(void)sv(cp_reg, 0);
 		ok = 1;
 	} else notdone(S_NOT_MEASURED, S_FMT_S, T(cp_fn ? S_SP_R_NOC2P : S_R_NODIAG), T(S_SPK_C2P_SC));
-	cp_run(&rv[0], &cv[0]);
-	if (rv[0]) P(S_SP_RND, T(S_SPM_AGA8), T(S_SPK_C2P), c2us(rv[0]), T(S_SPU_US_R));
-	if (ok && rv[1]) P(S_SP_RND, T(S_SPM_AGA8), T(S_SPK_C2P_SC), c2us(rv[1]), T(S_SPU_US_R));
+	rn[0] = cp_run(rv[0], &cv[0]);
+	wf_out(S_SPM_AGA8, S_SPK_C2P, rv[0], rn[0]);
+	if (ok) wf_out(S_SPM_AGA8, S_SPK_C2P_SC, rv[1], rn[1]);
 	val2(S_SPI_C2P, S_SPK_C2P_PROG, c2us(cv[0]), S_SPU_US);
 	if (ok) val2(S_SPI_C2P, S_SPK_C2P_SHORT, c2us(cv[1]), S_SPU_US);
 out:
