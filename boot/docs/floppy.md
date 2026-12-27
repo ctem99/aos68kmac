@@ -26,6 +26,16 @@ The Mac's built-in drive is not among them ("The Mac's floppy drive" below).
 
   Sector I/O is a copy from or to the image. A disk change (insert, eject, write protection) counts the change counter and runs the change
   interrupts at once.
+- Device base (floppy/trackdisk.c struct tdbase), as Kickstart 3.1 has it (its trackdisk/internal.i "Device Structure"):
+
+  | Offset | Contents |
+  |---|---|
+  | 34 | flags, 0 |
+  | 36, 40, 44, 48 | units 0 to 3: address of the unit's structure from its first OpenDevice on, before that 0 |
+  | 52, 56, 60 | ExecBase, 0 (graphics.library), disk.resource |
+
+  Unit structure: the public part of devices/trackdisk.i. `unit_flags` is 0: a command is done when BeginIO returns. ProTracker 3.15 and 3.61
+  read this table and wait until no unit has UNITF_ACTIVE.
 - Kickstart's disk.resource stays. It reads the drive IDs from the emulated lines, strap mounts DFn: for each drive, and trackdisk.device
   allocates a unit with AllocUnit as Kickstart's does. Under the AROS ROM, whose trackdisk.device mounts them (no strap does), stage 2
   turns the RomTag of that device into "dfmount", which mounts DFn: for each drive that its disk.resource finds, with AROS's values

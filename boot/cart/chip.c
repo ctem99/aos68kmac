@@ -1654,7 +1654,7 @@ static int __attribute__((noinline, optimize("Os"))) fault_loop(u32 frame)
 static COLD __attribute__((noinline)) void late_fault(u32 frame) { trace_c(frame); }
 /* An address above 16 MB with nothing behind it, touched by a program (vecs.c nothing_there says when): the access ends without an exception,
  * a read gives 0, a write is dropped, as below 16 MB (void_page). An A1200 "terminates all cycles normally, except for issuing _BEER on
- * some PCMCIA access cycles" (Commodore, A1200 functional specification, "Expansion Bus Interface"), and Gayle generates DTACK for
+ * some PCMCIA access cycles" (Commodore, A1200 Functional Specification 1.6, Appendix B), and Gayle generates DTACK for
  * every range it has no other rule for (Gayle Specification 14.0). An A3000 or A4000 ends such a cycle after a time, by DSACK after RESET
  * and in exec's coldstart.asm, by BERR once its expansion.library has run (Fat Gary Specification 6-54 "Bus Timeout"; expansion/config.asm):
  * there these programs end in an exception.
