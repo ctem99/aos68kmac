@@ -372,7 +372,7 @@ table", at address 0 as on a 68000.
   - A MOVE whose second word takes the line's last copper cycle belongs to that line (copper_run). Counted on the next one, Beast III's move of a
     sprite's VSTOP came behind the comparison with the old value, and the sprite was a line late.
 - Which list the copper runs, and from where (cart/vecs.c cop_st, cop_sl, ci_end, cop_go):
-  - A list that goes on from frame to frame: the moves of its first line have the values the memory held as the frame began (cop_top; behind a
+  - A list that goes on from frame to frame: the moves before its first WAIT, on lines 0 and 1, have the values the memory held as the frame began (cop_top; behind a
     render that the frame began in). The picture is drawn later in the frame, and a program that has changed them by then meant the next one:
     Shadow of the Beast's BPLCON1. The moves of the lines from there to the drawing have the values of the drawing.
   - COP1LC is taken at line 0 ([HRM] hard_2 "About Copper restart": "At the start of each vertical blanking interval, COP1LC is

@@ -953,7 +953,7 @@ static __attribute__((noinline, optimize("Os"))) void ci_turn(void)
 	if (ci_lc == cop_st && (!in_render || cl_k[1] == CRL(0x084))) return;
 	if (fld_c && cl_rd == cl_cur && !cl_s[0].big) copper_run(); else ci_n = 0;
 }
-/* The list goes on under the same COP1LC: the moves of its first line are made as the frame begins, with the values they have then. A program that
+/* The list goes on under the same COP1LC: the moves before its first WAIT, on lines 0 and 1, are made as the frame begins, with the values they have then. A program that
  * changes them behind the beam has its change shown a frame later; read at the render alone (copper_run: top), it was shown in this one */
 static u8 cop_tp;                            /* a frame has begun in a render, which draws the one before: cop_top is due behind it */
 static __attribute__((noinline, optimize("Os"))) void cop_top(void)
@@ -965,7 +965,7 @@ static __attribute__((noinline, optimize("Os"))) void cop_top(void)
 		struct cev *e = s->ev;
 		const volatile u16 *p = (const volatile u16 *)(cop_st & chip_mask);
 		u32 n = 0;
-		if (s->key[0] == cop_st && !s->key[8]) for (; n < s->n && !e->line && EV_REG(*e) == (*p & 0x1FFu); n++, e++, p += 2)
+		if (s->key[0] == cop_st && !s->key[8]) for (; n < s->n && e->line < 2 && EV_REG(*e) == (*p & 0x1FFu); n++, e++, p += 2)
 			if (e->val != p[1]) { e->val = p[1]; s->ok = s->sok = 0; }
 		s->top = n;
 	}
@@ -3827,6 +3827,7 @@ static __attribute__((noinline, optimize("Os"))) u32 cop_meet(u32 a, u32 b, u32 
 		u32 v = line << 8 & b & 0xFF00;
 		if (v > a) break;
 		if (v != (a & 0xFF00)) continue;
+		if ((a & 0xFE) >= beam_hcc && beam_hcc > 0xE2) continue;       /* no such place on a line: met as the next one begins */
 		if (h < (a & 0xFE)) h = a & 0xFE;
 		do { if ((h & b) >= (a & 0xFE)) goto met; } while ((h += 2) < beam_hcc);
 	}
