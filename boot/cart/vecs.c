@@ -2771,18 +2771,29 @@ extern u32 m68k_regs[];                 /* m68k.c: d0-d7, a0-a6 of the program *
 #define EXC_ROOM 60                     /* cart.S */
 extern u32 m68k_sp, trace_give(u32 frame, u32 at);  /* m68k.c, chip.c */
 extern int tracing; extern void trace_off(u32 frame);       /* chip.c */
-/* An access fault that would end a program (exec's handler in the Amiga table, and in user mode the system's trap code, as crash.c
- * crash_exc has it) at an address with nothing behind it: done without an exception (chip.c nothing_take). A handler or a trap code of a
- * program's own expects the fault and gets it: WHDLoad, MMU tools, the probes of HWProbe and macether.device */
+/* An access fault that comes to exec's handler, at an address with nothing behind it: done without an exception (chip.c nothing_take).
+ * A handler of a program's own in the vector gets the fault (WHDLoad, MMU tools). A trap code of its own (tc_TrapCode) does not: the
+ * machine raises none there, and the run-time code of a compiler ends the program with it. But the one with TRAP_MARK in the long before
+ * it, which probes for bus errors: HWProbe (bench/hwprobe/rt.S), macether.device (net/macether.S).
+ * Development builds: an access in user mode below a call from the cartridge (its devices call the system: devices/romdev.c ex) stays an
+ * exception, recorded; in handlers exc_report has seen it before (the frame on istack) */
+#define TRAP_MARK 0x42455252u                 /* "BERR" */
 extern int nothing_take(u32 frame);
 extern u32 nothing_c;
 static COLD __attribute__((noinline)) int nothing_there(u32 frame)
 {
 	u32 eb = *(volatile u32 *)4, t, tc;
 	if (crash_loop_n) return 0;
-	if (!(*(volatile u16 *)frame & 0x2000) && ram_addr(eb) && (t = *(volatile u32 *)(eb + 0x114)) && ram_addr(t)) {
-		tc = *(volatile u32 *)(t + 50);
-		if (tc != *(volatile u32 *)(eb + 0x130) && !(tc >= MM_KS && tc < 0x01000000)) return 0;
+	if (!(*(volatile u16 *)frame & 0x2000)) {
+#ifndef RELEASE
+		u32 sp, i;
+		__asm__ volatile("move.l %%usp, %0" : "=a"(sp));
+		for (i = 0; i < 48; i++, sp += 2) if (!(sp & 1) && ram_addr(sp) && *(volatile u32 *)sp - MM_BLOCK < MM_CUSTOM_CELLS - MM_BLOCK) return 0;
+#endif
+		if (ram_addr(eb) && (t = *(volatile u32 *)(eb + 0x114)) && ram_addr(t)) {
+			tc = *(volatile u32 *)(t + 50);
+			if (!(tc & 1) && ram_addr(tc) && ram_addr(tc - 4) && *(volatile u32 *)(tc - 4) == TRAP_MARK) return 0;
+		}
 	}
 	if (nothing_c < 16) {                        /* before it: the serial port is behind DTT0 */
 		logf_("[mmu] nothing at \010: pc \010 ssw \004 task ", *(volatile u32 *)(frame + 0x14), *(volatile u32 *)(frame + 2), *(volatile u16 *)(frame + 0x0C));
