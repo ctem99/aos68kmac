@@ -5276,6 +5276,7 @@ static __attribute__((noinline, optimize("Os"))) int line_spr(const struct cop_l
 	for (; q < e; q++) {
 		u32 reg = EV_REG(*q);
 		if (reg >= 0x140 && reg < 0x180 && EV_PL(*q) >= SPR_LATE(reg)) spr_cut((u16)reg, q->val, 2 * cop_at(l, (int)EV_PL(*q) - 1));
+		else if (reg == 0x10C) spr_bank(q->val, 2 * cop_at(l, (int)EV_PL(*q) - 1));
 	}
 	return spr_cut_end();
 }
@@ -5652,6 +5653,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				else if (!nsl) nsl = e + 1;
 			}
 			else if (reg == 0x1FC) { if (pass) spr_fmode(ev[e].val); }
+			else if (reg == 0x10C) { if (!pass || nsl) ; else if (ev[e].reg >= lcm && !EV_LATE(ev[e])) nsl = e + 1; else spr_c4 = (u8)ev[e].val; }
 			else if (reg == 0x096) dmac = dma_set(dmac, ev[e].val);
 			e++;
 		}

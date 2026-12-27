@@ -121,6 +121,8 @@ extern u8 *spr_cq;                       /* sprite.c Collisions on demand */
 extern int spr_cqm;
 extern u32 *spr_ent;                     /* in exec memory (vecs.c rnd_alloc) */
 void spr_cut(u16 reg, u16 v, int p);
+void spr_bank(u16 v, int p);
+extern u8 spr_c4;
 int spr_cut_end(void);
 extern int spr_ln;                      /* the line of spr_move's moves */
 int spr_dma(int y, int on);

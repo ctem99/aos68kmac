@@ -72,7 +72,7 @@ struct spr {
 	u32 pt;                       /* SPRxPT, advanced by the DMA */
 	u16 pos, ctl;
 	s16 vstart, vstop;
-	u8 dma, fetch, armed, wb;     /* data lines running; POS/CTL fetch due; armed; bytes per data word */
+	u8 dma, fetch, armed, wb;     /* data lines running, a piece: BPLCON4's sprite banks; POS/CTL fetch due; armed; bytes per data word */
 	u8 a[8], b[8];                /* SPRxDATA, SPRxDATB (the first wb bytes) */
 	u16 n, t;                     /* the sprite's number; beam position of its last move within the line (spr_cut), 0: none;
 	                               * a piece: how far it shows before the sprite's next start, 35 ns units, 0: whole */
@@ -86,6 +86,7 @@ u32 *spr_ent;                         /* S and behind it cxw (Collisions on dema
 typedef char spr_ent_size[sizeof(struct spr) * SPR_NP + CX_N * 16 == SPR_ENT * 4 ? 1 : -1];
 u8 *spr_cq;                           /* the lines kept (Collisions on demand), spr_cqm bytes (vecs.c rnd_alloc) */
 int spr_cqm;
+u8 spr_c4;                            /* BPLCON4's sprite banks at the place on the line that vecs_render or line_spr has come to */
 static int spr_np = 8;                /* entries in use while a line's moves are gone through */
 u16 spr_clx;                          /* collisions found in the frame being rendered */
 u16 *spr_clxp = &spr_clx;
@@ -157,7 +158,7 @@ void spr_frame(const u16 *r)
 	spr_fmode(r[0x1FC >> 1]);
 	i = chip_ecs ? r[0x1DC >> 1] : chip_ntsc ? 0 : 0x0020;                /* BEAMCON0, as vecs.c beam_set */
 	vbe = i & 0x1000 ? r[0x1CE >> 1] & 0x7FF : i & 0x0020 ? 25 : 20;
-	spr_clx = 0; late_m = 0;
+	spr_clx = 0; late_m = 0; spr_c4 = (u8)r[0x10C >> 1];
 	spr_pgn = 0;
 	spr_cqn = spr_cqp = 0;                /* the last frame's kept lines: not read, dropped (Collisions on demand) */
 	for (n = 0; n < 8; n++) {
@@ -235,7 +236,7 @@ static __attribute__((noinline, optimize("Os"))) void spr_piece(struct spr *s, i
 		spr_over(s);
 		spr_np++;
 		for (d = (u32 *)(void *)e; d < (u32 *)(void *)(e + 1); ) *d++ = *q++;
-		e->t = 0;
+		e->t = 0; e->dma = spr_c4;
 		e->ctl = (u16)((s->ctl & ~0x80) | (S[s->n | 1].ctl & 0x80));      /* the pair attached or not: both pieces have it */
 	}
 	s->t = (u16)t;
@@ -246,6 +247,14 @@ __attribute__((optimize("Os"))) void spr_cut(u16 reg, u16 v, int p)
 	if ((reg & 0xE) == 0xA && (s->ctl ^ v) & 0x80) spr_piece(s - 1, p + 2);      /* the pair's attach bit moved: the even sprite as well */
 	spr_piece(s, p + 2 - (s->armed && (reg & 4)));
 	spr_move(reg, v);
+}
+/* BPLCON4 moved within the line, the beam at p as in spr_cut: a sprite met before keeps the banks it had (Shaq Fu: a portrait at each side,
+ * another bank for each). Not modelled: the part behind the move of one that shows then */
+__attribute__((optimize("Os"))) void spr_bank(u16 v, int p)
+{
+	struct spr *s;
+	for (s = S; s < &S[8]; s++) spr_piece(s, p - 1);
+	spr_c4 = (u8)v;
 }
 /* the line's moves done: the entries it shows, the armed sprites without those whose position the beam had passed when
  * they last changed, and the pieces */
@@ -375,11 +384,11 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
                int dpf, u8 bplam, u16 *px, u8 *pc, int max)
 {
 	u16 *const sv = spr_sv;
-	int n, k, xmin = MAXW, xmax = -1, us = 2 - res, unit = 1 << us, cnt = 0, eb = 16, ob = 16;
+	int n, k, xmin = MAXW, xmax = -1, us = 2 - res, unit = 1 << us, cnt = 0;
 	int p1 = con2 & 7, p2 = (con2 >> 3) & 7, pf2pri = (con2 & 0x40) != 0;
 	u32 hid;
 	spr_wx = x0;
-	if (chip_aga) { eb = con4 & 0xF0; ob = (con4 & 15) << 4; }
+	if (!chip_aga) con4 = 0x11;
 	if (p1 > 4) p1 = 4;
 	if (p2 > 4) p2 = 4;
 	/* from the last sprite to the first, so that the one in front is left in sv: its number + 1 and its colour register;
@@ -390,7 +399,8 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
 		for (; i >= 0; i = i > 8 ? i - 1 : i == n ? -1 : n) {
 			const struct spr *s = &S[i];
 			const int att = (i < 8 ? S[n | 1].ctl : s->ctl) & 0x80, sc = att && (n & 1) ? 2 : 0;
-			const u32 base = ((u32)n + 1) << 8 | (u32)(att ? ob : (n & 1 ? ob : eb) + 2 * (n & 6));
+			const u32 bk = i < 8 || !chip_aga ? con4 : s->dma;
+			const u32 base = ((u32)n + 1) << 8 | ((att || (n & 1) ? (bk & 15) << 4 : bk & 0xF0) + (u32)(att ? 0 : 2 * (n & 6)));
 			int a, b, by, end;
 			if (!((m >> i) & 1) || s->n != n) continue;
 			a = spr_x(s, n, x0, pw);
