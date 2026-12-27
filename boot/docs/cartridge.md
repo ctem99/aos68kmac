@@ -583,7 +583,7 @@ table", at address 0 as on a 68000.
   | The other field's rows | stand |
   | State kept for each field | signatures, page list and M bits, line records, sprite pages, rows shown (fld_v); exchanged when the field changes |
   | Beginning and end of LACE | screen filled, both fields drawn anew |
-  | LACE with LOF written back by VPOSW in every frame (lof_w) | as without LACE: all fields lie on the same rows |
+  | LOF standing (lof_w): LACE off at the frame's end, whatever the list set further up, or LOF written back by VPOSW in every frame | as without LACE: all fields lie on the same rows |
   | Frame left undrawn, the next one due in its place, two in a row at most | begun in a render; VERTB taken later than line 21; the field drawn last again |
   | 8-bit screen, fields with colours of their own | fixed colour table (fld_clut); with the same colours the CLUT. A palette change that reaches the two fields one after the other: CLUT |
   | Border colours | rows of both fields from the list of the frame drawn (chips/chips.c bd_draw) |
@@ -591,7 +591,7 @@ table", at address 0 as on a 68000.
   | Render | Before | After, a field |
   |---|---|---|
   | unchanged | 0.38 ms | 0.43 ms |
-  | full frame | 94.0 ms | __FULL__ ms |
+  | full frame | 94.0 ms | 45.7 to 49.1 ms |
   | scrolling frame | 42.7 ms | 18.8 to 21.7 ms |
   | sideways | 45.6 ms | 24.6 ms |
   | scrolling frame, no reuse | 97.8 ms | 47.5 ms |
