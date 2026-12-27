@@ -19,13 +19,15 @@ COLD void own_del(u32 lo)
 	for (i = 0; i < own_n; i++) if (own[2 * i] == lo) { own_n--; own[2 * i] = own[2 * own_n]; own[2 * i + 1] = own[2 * own_n + 1]; }
 }
 
+_Static_assert(__builtin_offsetof(struct blt, n) - __builtin_offsetof(struct blt, hw) == 8, "part 0x2C: a blit that waits for its DMA");
 /* the parts of the custom chips' state kept outside the cells (chip.c, as globals) */
 static const struct sv_ent sv_chip[] = {
 	{ 0x20, 0, 2, &intena }, { 0x21, SVF_LIVE, 2, &intreq }, { 0x22, 0, 2, &dmacon }, { 0x23, 0, 2, &adkcon },
 	{ 0x24, 0, sizeof aga_pal, aga_pal }, { 0x25, 0, sizeof chip_set, &chip_set }, { 0x26, 0, 1, &spr_arm },
 	/* the floppy drives: the disk hardware, each drive's motor, head and /CHNG; the disks in them stay those of now */
 	{ 0x27, SVF_LIVE, __builtin_offsetof(struct fdhw, dirty_m), &fd_hw },
-	{ 0x28, 0, 4, &fd[0].motor }, { 0x29, 0, 4, &fd[1].motor }, { 0x2A, 0, 4, &fd[2].motor }, { 0x2B, 0, 4, &fd[3].motor }, { 0 }
+	{ 0x28, 0, 4, &fd[0].motor }, { 0x29, 0, 4, &fd[1].motor }, { 0x2A, 0, 4, &fd[2].motor }, { 0x2B, 0, 4, &fd[3].motor },
+	{ 0x2C, 0, 12, &blt.hw }, { 0 }
 };
 /* the fourth and fifth: Akiko's and Chunky's (bm_stub.c cs_load), empty without their modules */
 static const struct sv_ent sv_none = { 0 };
@@ -44,9 +46,7 @@ COLD void sav_end(void) { if (so) so->end(); }
 COLD void sav_take(u32 *r)
 {
 	if (ak) ak->on((chip_set & ~1) == 2);           /* a state loaded may hold Akiko at work (cd32/akiko.c ak_tick) */
-	blit_all();                                     /* no state holds a blit under way (chip.c): it is finished */
-	rnd_drop();                                     /* nor a render (vecs.c) */
-	if (!(sav_req & 1)) blt.on = 0;                 /* a load: nor one that waits for its DMA */
+	rnd_drop();                                     /* no state holds a render under way (vecs.c): the next one draws the frame whole */
 	if (so) { so->take(r); return; }
 	sav_req = 0;
 	puts_("[sav] nothing saved: the save module is not loaded (WHDLoad's start loads it from the boot disk)\n");
