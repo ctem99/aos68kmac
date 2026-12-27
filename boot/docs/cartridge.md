@@ -221,7 +221,7 @@ table", at address 0 as on a 68000.
   records, the heartbeat, the overlay's rates). The renderer goes through a variable beam's lines (VARBEAMEN: those of its
   long field) up to 1024 (cart/vecs.c beam_nl, MAXLN), else lines 0-311: PAL
   and NTSC frames as before. Its per-line tables (struct rsig) have room for 312 lines at the start. A beam with more sets
-  ln_due (beam_set), and ln_fit takes larger tables for exactly its lines from exec's fast RAM and gives the old ones back:
+  ln_due (beam_set), an interlaced picture (twice the lines: a half for each field) too (fld_take), and ln_fit takes larger tables for exactly its lines from exec's fast RAM (chip RAM without fast RAM) and gives the old ones back:
   at the end of the trap of the program's own write in user mode, or, where graphics' vertical blank server wrote BEAMCON0, in the first
   tick that interrupts a task or exec's idle loop with neither Forbid nor Disable in effect ("[vecs] per-line tables: n lines").
   They stay that large until the next start. A program that has the machine for itself (VBR 0) gets them too, though Forbid
@@ -258,8 +258,9 @@ table", at address 0 as on a 68000.
   Specification, revision 1.6, 1992-10-28, 2.5.1). Which field a non-laced display gets is the software's: 3.1
   graphics keeps it long, c/cpwrup.c MakeLongFrame ("This code ensures that the frame is Long ... leaving the system
   in a permanent ShortFrame mode") and the vertical blank server, c/misc.asm ("So make sure it's Long": VPOSW with
-  LOF set when the view is not laced and LOF is clear). LOF is set from the start and stays as VPOSW writes it (vecs.c lof); a
-  laced takeover toggles it, a laced view of the system's keeps it set. So the non-laced fields are long, as WinUAE 6.1.0's (custom.cpp: a field ends at maxvpos + lof_store; log "PAL mode
+  LOF set when the view is not laced and LOF is clear). LOF is set from the start and stays as VPOSW writes it (vecs.c lof);
+  with LACE it is toggled at each frame's end, whoever wrote LACE: the BPLCON0 cell keeps LACE as the list left it (cop_keep,
+  vecs_render's end). So the non-laced fields are long, as WinUAE 6.1.0's (custom.cpp: a field ends at maxvpos + lof_store; log "PAL mode
   V=49,9204Hz ... (227x312+1)"; highest line 312 under pal.monitor, 262 under rtg.library's BeamCon0 $0000, VPOSR
   $A300). With VARBEAMEN a non-laced field has VTOTAL + 1 lines whatever LOF is (hard_c VTOTAL: "the number of lines
   in a field(+1)", laced "the long field (+2)"; the 8375 specification, BEAMCON0 VARVSYEN: "short fields (all field
@@ -373,9 +374,10 @@ table", at address 0 as on a 68000.
     early. graphics.library loses nothing: it writes COP1LC once, at its start, and its first list jumps through COP2LC behind a WAIT that
     "will allow the vertical blank routine time to set up cop2ptr" (graphics/c/cpwrup.c, copinit_end).
   - COP2LC keeps what the list wrote, as COP1LC does; a list read again in the same frame begins with the value before it (cop_2).
-    Not past the frame in a laced view of the system's: its long field's list ends with a MOVE of the short field's list to COP2LC, LOF is
-    held long there, and a vertical blank server that a long redraw made late would leave the short field's in every other frame (HWProbe SPEED, hires
-    interlace unchanged: 93 ms a render for 0.38).
+    Past the frame too: the long field's list of a laced view ends with a MOVE of the short field's list to COP2LC.
+  - A frame that begins in a render (cart/vecs.c ci_turn): no list can be read into the room the render draws from. The acting moves are those of
+    the kept list with the frame's COP1LC and COP2LC; an interlaced picture's list that is not kept is read into the other list's room; any other
+    has none made until the render's end. With the last list's moves made again, two lists that name each other ran in the wrong field from then on.
   - A write or a read of COPJMP1 and COPJMP2 by the CPU (hard_a: "any register which responds to either a read or a write, (for example
     copjmp2)"; hard_2 starts the copper with a read) starts the list at COP1LC or COP2LC on the beam's line, and the old list's moves to
     come are not made (Worms' ends with the bitplane DMA off; its loader starts another list and writes DMACON behind it). The line is the
@@ -433,20 +435,10 @@ table", at address 0 as on a 68000.
   behind it are not made. A graphics.library can rely on it: one's vertical blank server sets COP2LC behind the first
   list's end marker, at zeros (MOVE to $000); until 2026-12-24 the reading went on through what lies behind, a DMACON move
   found there cleared DMAEN, and the chip set display stayed grey.
-  A list that is not the view's (cart/vecs.c cop_again): a long render holds VERTB back, graphics' server then leaves COP2LC
-  as it was, and it can name an interlaced view's list that the program has freed since. Its first words are a free chunk's
-  header, at which the copper halts, or the memory is in use again and gives another number of moves. After an interlaced
-  frame under the OS such a COP2LC is known by GfxBase: it is neither LOFlist (offset 50) nor SHFlist (54); without that a
-  halted list counts as such when VERTB was taken later than line 21. The frame is drawn from the last drawn frame's moves when the
-  freed list gave none and one of the view's two lists loads the same plane pointers; else the picture stays for this frame,
-  never two in a row. HWProbe SPEED, hires interlace "full frame" (qemu -icount, 40.068 A1200, 2026-12-24) is the mean of
-  the renders counted, and a move of the screen gives two: the full redraw, about 93 ms, and one behind it that draws a few
-  rows. With the freed list followed it was 51.2 ms (12,104 rows in 48 renders for 24 moves, some frames blank), with every such frame
-  left undrawn, and so not counted, 92.8 (11,090 in 25), and it is 50.1 now (11,920 in 48): 102, 97 and 100 ms of drawing a move. Since
-  2026-12-26 the line counts the full redraws alone (diagnostics.md "Hardware probe", Whole frames): 93.4 ms.
-  The field of an interlaced frame (short_field) is told by COP1LC or COP2LC as the frame began: graphics' LOF list ends
-  with a MOVE of the SHF list to COP2LC, and compared with that value a still picture stood a line too low with a
-  foreign line on top (until 2026-12-24).
+  A list that a program has freed: a long render holds VERTB back, graphics' server then leaves COP2LC
+  as it was ("too far?", VERTB taken later than line 21), and it can name an interlaced view's list that the program has freed since. Its first words are a
+  free chunk's header, at which the copper halts. The picture stays for such a frame, not twice in a row; after an interlaced picture for every
+  frame whose VERTB came that late or that began in a render (Interlace, below).
   A frame that starts with another COP1LC reads the new list in the tick. bench/copdma checks it.
   A MOVE to COP1LC or COP2LC in the list is kept with them too and sets the register at its line.
   Turrican 2 starts its display through a list of MOVE COP1LC, MOVE COLOR00 and the end; read again at once, every
@@ -475,10 +467,10 @@ table", at address 0 as on a 68000.
   through no line; that frame's collisions count again for CLXDAT, and it draws the status overlay. The frame is the
   same when the renderer is on the M bits, the copper list was reused (the same kept list as the last drawn frame's),
   no full redraw is due (display setup, CLUT, the colours shown, the background), the sprite registers (pointers,
-  POS, CTL, DATA, DATB and the CPU's arming), CLXCON, CLXCON2 and DMACON are as then, no c2p copy is newer than the one drawn, an interlaced frame shows the same field, and no chip RAM page the
+  POS, CTL, DATA, DATB and the CPU's arming), CLXCON, CLXCON2 and DMACON are as then, no c2p copy is newer than the one drawn, of an interlaced picture the last drawn frame of the same field (and no program reads CLXDAT there), and no chip RAM page the
   frame reads was written since: the pages of its plane rows (the renderer's page list of the line layout, taken as
-  a frame that is not redrawn takes them) and the pages the sprite DMA read in the last drawn frame (up to 16; the
-  M-bit collector's user MBU_SPR, below 2 MB of chip RAM also the mirrors). A page found written that the frame does
+  a frame that is not redrawn takes them) and the pages the sprite DMA read in the last drawn frame (up to 16;
+  looked at by the same user of the M-bit collector). A page found written that the frame does
   not show costs one render. While older frames' places still move the picture ("Place of a line"), the 16th idle frame goes through its
   lines (idl_left). Such a render still counts (renders per second, the overlay); the diagnostic cell
   D_RND_IDLE counts them, and bit 3 of D_RND_BAND switches them off (A/B). The suite's test windows changes a frame after unchanged ones by CPU writes alone: COLOR01,
@@ -515,11 +507,11 @@ table", at address 0 as on a 68000.
 - The renderer on the M bits (cart/vecs.c "Render policy"): a line is drawn in a frame
   that is not a full redraw when its sprites changed, or one of its plane rows
   lies in a chip RAM page written since the last frame, by the program or a blit, and that row's 32-bit signature changed. Each page is looked
-  at once a frame (mb_take, the renderer's user; below 2 MB of chip RAM also its mirrors, which have descriptors of their own);
+  at once a frame (mb_take, the renderer's user MBU_RND, MBU_RND2 for a short field; below 2 MB of chip RAM also its mirrors, which have descriptors of their own);
   a plane's rows are looked up only where they reach another page. The pages a line layout shows are listed, so
   that a frame with the same layout reads only their descriptors and does no work per
   line when none was written. The signatures (312 lines x 8 planes, more for a programmed beam: "The beam"), the page bitmaps and the line records of the frame reuse
-  for scrolling (below) are in exec memory (MEMF_PUBLIC, 43,208 bytes for 312 lines; taken at the start with the copper's buffer; the cartridge has no room for them),
+  for scrolling (below) are in exec memory (MEMF_PUBLIC, 42,256 bytes for 312 lines, 81,880 for an interlaced picture; taken at the start with the copper's buffer; the cartridge has no room for them),
   and so are the renderer's line of 24-bit pixels (8 KB, behind the copper's moves in their fast RAM block, rnd_alloc)
   and its tables (struct rtab, 31,004 bytes: the frame's palettes, the line palette's pixels, the columns each Mac row
   holds, the line's sprite pixels, its line of chunky pixels and registers, the CLUT's colours, the ECS super-hires table, Paula's ring; MEMF_PUBLIC and cleared,
@@ -541,7 +533,7 @@ table", at address 0 as on a 68000.
 - Frame reuse for scrolling (cart/vecs.c "Scrolling", scr_move): a frame whose display differs from the last drawn
   one only in the plane pointers and BPLCON1 (ScrollVPort, a game's scroll) keeps its drawn rows. The frame's lines
   are worked out twice: the first pass records each shown line (plane 0's bit address, a key of its mapping, its
-  advance), scr_move gives each field row the rows of the line before with the same key a whole number of rows
+  advance), scr_move gives each line the rows of the line before with the same key a whole number of lines
   away and moves them in the frame buffer (by MOVE16 lines when source and destination lie a multiple of 16 bytes
   apart, else MOVEM.L; top down then bottom up, so that no source is overwritten first), or shifts them sideways when the address differs by less than the line's width (one fetch for all planes,
   no HAM, no ECS super-hires, 8 bits a pixel or more), and the second pass draws only the exposed strip, the lines
@@ -573,6 +565,25 @@ table", at address 0 as on a 68000.
   40 rows of border above and below; test beam, tests/ref/beam480 and beam400), else it fills the height; each line is shown on two rows where
   its pixels are that shape ("3.1 monitor drivers"); an interlaced frame is drawn 1:1 and centred when its field lines fit
   twice (NTSC 400 in 480), else scaled.
+- Interlace (cart/vecs.c fld_take, fld_ok; [HRM] hard_3 "Interlaced Mode", hard_a VPOSR "LOF=Long frame (auto toggle control bit in BPLCON0)"):
+  | Subject | Data |
+  |---|---|
+  | Field | that of the frame drawn, by LOF: the long one on the upper row of each two, the short one on the lower; from its own copper list, with its own sprites, colours and window |
+  | The other field's rows | stand |
+  | State kept for each field | signatures, page list and M bits, line records, sprite pages, rows shown (fld_v); exchanged when the field changes |
+  | Beginning and end of LACE | screen filled, both fields drawn anew |
+  | LOF standing (lof_w): LACE off at the frame's end, whatever the list set further up, or LOF written back by VPOSW in every frame | as without LACE: all fields lie on the same rows |
+  | Frame left undrawn, the next one due in its place, two in a row at most | begun in a render; VERTB taken later than line 21; the field drawn last again |
+  | 8-bit screen, fields with colours of their own | fixed colour table (fld_clut); with the same colours the CLUT. A palette change that reaches the two fields one after the other: CLUT |
+  | Border colours | rows of both fields from the list of the frame drawn (chips/chips.c bd_draw) |
+  Measured (HWProbe SPEED, hires 16 colours, qemu -icount, two runs a build, 2026-12-26; before: both fields drawn in each render from one list):
+  | Render | Before | After, a field |
+  |---|---|---|
+  | unchanged | 0.38 ms | 0.43 ms |
+  | full frame | 94.0 ms | 45.7 to 49.1 ms |
+  | scrolling frame | 42.7 ms | 18.8 to 21.7 ms |
+  | sideways | 45.6 ms | 24.6 ms |
+  | scrolling frame, no reuse | 97.8 ms | 47.5 ms |
 - Place of a line (chips/chips.c dw_line, dw_end): the Mac screen's middle column is colour clock position $81 + 160 lores
   pixels, the middle of the normal display ("A starting position of ($81,$2C) centers a normal size display", HRM 3), and each
   line starts as far from it as its window does, so that windows of one frame stand to each other as on the Amiga's monitor:
@@ -1057,9 +1068,9 @@ Line-A forms above), so a call of the routine lands in the extension instead of 
   record's first byte and inside its rows and width, takes its pixels from that record's copy instead of converting
   the planes (c2p_line), the fetch past the copy's width from the planes; such a line is drawn when its record holds
   a copy newer than the one the renderer last drew (each drawn frame marks the copies drawn), else as any line (a
-  changed display setup draws it whole, from the copy). Not from the copy: the two fields of an interlaced line
-  shown on two rows, and a line whose odd and even planes are fetched apart (dual playfield scrolling); those show
-  the planes.
+  changed display setup draws it whole, from the copy). Not from the copy: a line whose odd and even planes are fetched apart (dual playfield scrolling); it shows
+  the planes. An interlaced
+  picture's lines with a copy are drawn in every frame: the mark is one for both fields.
 - What the planes do not get: a program that draws into the planes after the routine (a status panel over the
   view), reads them back, or blits from them gets what the planes held before. Such a program is not for this
   shortcut. Nor does a change of the program's own to another routine reach the screen while the last copies' planes are
