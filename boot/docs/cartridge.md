@@ -329,8 +329,7 @@ table", at address 0 as on a 68000.
     $18), not at DDFSTRT: a start off the grid shows the pixels at the next place of the scroll value (Banshee's 256
     pixels from DDFSTRT $48). Test ham phase 6.
   - The display registers keep what the list wrote last until the CPU writes them, so a list that sets its display up
-    below the picture has it at the top of the next frame (Slam Tilt's intro); of BPLCON3 the bits of the display, not
-    BANK and LOCT, which go with the CPU's next colour (cart/vecs.c CON3_KEPT); not BPLCON0's ERSY and LACE,
+    below the picture has it at the top of the next frame (Slam Tilt's intro); CLXCON and CLXCON2 as well; not BPLCON0's ERSY and LACE,
     and nothing from a list read with the copper's DMA off, which need not be one (Agony, Zool 2).
     The renderer keeps them at its end. For a list that no render has kept, vecs.c cop_keep does it from the moves read, the
     colours with them: at the end of the list's frame (ci_end), and when the copper's DMA goes off (cop_stop), up to
@@ -433,9 +432,16 @@ table", at address 0 as on a 68000.
 - Shadow of the Beast's energy display is not cut by the port: its sprites start in line $2C (the heart) and $2D (the 12 and
   the flasks), the first lines of the display (chip RAM dump in play, 2026-12-21). WinUAE shows no sprite on a line before
   BPL1DAT is written there (drawing.cpp hstart_new, bpl1dat_enable_sprites), so lines above $2C would not show.
+- BPLCON3's BANK and LOCT are the last writer's, by the beam (cart/vecs.c con3_see). The picture is drawn before its list has run, so only the
+  bits of the display go into the cell with it; the list's last move to BPLCON3 is one of the moves that act (below) and sets BANK
+  and LOCT at its line. While a row of the CPU's writes is under way it waits: until 2 ms after the CPU's last write to BPLCON3, renders not
+  counted, since 256 colours take about 60 lines here and 8 on an Amiga; a CPU write 0.5 ms or more after the one before is no part
+  of the row and stands until the next frame's move. Before, the CPU's BANK and LOCT stayed for ever: WHDLoad reads the colours at a
+  program's end and leaves bank 7 with LOCT, and from the second start in one boot on the colours of a program that does not write BPLCON3
+  went into the low bits of 224-255 (Turrican II, Lotus 2, Chuck Rock 2, Quiksilver Pinball).
 - The copper's moves that act (cart/vecs.c ci_apply): the display model reads the list once a frame (copper_run) and
-  keeps the moves to INTREQ, INTENA, DMACON, the blitter ($040-$07E) and Paula's audio channels ($0A0-$0DA), up to 4,092
-  a frame (508 without fast RAM: rnd_alloc), each with the address of its move in the list. They are carried out as CPU writes (custom_write) when the
+  keeps the moves to INTREQ, INTENA, DMACON, ADKCON, the blitter ($040-$07E) and Paula's audio channels ($0A0-$0DA), up to 4,091
+  a frame (507 without fast RAM: rnd_alloc), each with the address of its move in the list. They are carried out as CPU writes (custom_write) when the
   beam reaches their line, in the tick or at a read of the custom page, with the list's words of that moment (where
   another instruction stands meanwhile, the list is read again, once, and gone on with behind the moves made: ci_again); so a BLTSIZE or BLTSIZH there starts the blit at that line, whose end
   counts from the line's start (ci_clk),

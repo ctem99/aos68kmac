@@ -857,6 +857,7 @@ static __attribute__((noinline)) void cw_copper(const struct cev *ev, u32 nev, c
 		} else {
 			if (k == 0x104) c2 = j; else if (k == 0x106) c3 = j; else if (k == 0x1E4) j = *cc->chip_ecs ? j | DIWH_ON : 0;      /* DIWH (vecs.h) */
 			else if (k == 0x08E || k == 0x090) cw_cv[0xF2] &= (u16)~DIWH_ON;
+			else if (k == 0x098 && *cc->chip_aga) { cw_cv[0x87] = 0; cw_cl[0x87] = ev->line; }
 			k >>= 1;
 			cw_cv[k] = (u16)j;
 		}
@@ -976,7 +977,7 @@ static int cw_cop(u32 k) { return cw_cl[k] != CW_NONE && CW_AGE(*cc->ci_frame, c
 static void cw_back(void)
 {
 	const int ci_off = *cc->ci_off;
-	static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0x18, 0x1A, 0xE4, 0xFC, 0x00 };    /* as at vecs_render's end */
+	static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0x18, 0x1A, 0xE4, 0xFC, 0x98, 0x0E, 0x00 };    /* as at vecs_render's end */
 	u32 i, k;
 	for (k = 0; k < 256; k++) cc->aga_pal[k] = cw_cop(CW_C + k) ? cw_pe[k] : cw_ps[k];
 	*cc->spr_arm = cw_arm;
