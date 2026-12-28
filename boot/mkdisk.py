@@ -83,6 +83,7 @@ def additions(images, p96=None, archives=None, kicks=(), build=BUILD, amiga=AMIG
             if r.key == 'Graphics' and not p96: why = 'Not given: Picasso96 2.0'
             elif hidden and r.key in ('AmiTCP', 'MIDI', 'DiskImages', 'DiskImageGui', 'Kermit', 'AHI'): why = hidden[0]
             for i, v in zip(images, vols) if not why else ():
+                if i.found.aros and r.key in extras.AROS: lacking[i.path] = extras.AROS[r.key]; continue
                 try: kbs.append(r.kb(volumes.Backed(v, spare)))
                 except amivol.VolError as e: lacking[i.path] = str(e)
                 except OSError as e:
@@ -140,6 +141,10 @@ class Plan:
         """why the addition cannot be put on the volume of p, or None"""
         a = self.add[key]
         return a.missing or p.image and a.lacking.get(p.image.path)
+
+    def shown(self, p):
+        """the additions that are offered for the volume of p: with AROS those that are made for it"""
+        return [a for a in self.adds if not (p.image and p.image.found.aros and a.key in extras.AROS)]
 
     def musts(self, p): return {a.key for a in self.adds if a.essential and p.workbench and not self.missing(p, a.key)}
 
@@ -492,7 +497,7 @@ def said(plan):
     for i, p in enumerate(plan.order()):
         lines.append('  %d %s: %s, %d MB%s' % (i + 1, p.name, p.path if p.volume else p.contents, p.mb, '' if not p.workbench else ', additions: ' + (', '.join(a.title for a in plan.adds if a.key in p.on) or 'none')))
         for a in plan.adds:
-            if p.workbench and a.essential and a.key not in p.on: lines.append('     Not available: %s (%s)' % (a.title, plan.missing(p, a.key)))
+            if p.workbench and a.essential and a.key not in p.on and a in plan.shown(p): lines.append('     Not available: %s (%s)' % (a.title, plan.missing(p, a.key)))
     f = plan.floppies()
     if f: lines.append('  %d %s: %s, %d MB' % (len(plan.parts) + 1, f.name, plan.media.on_floppies(), f.mb))
     lines.append('Boot partition: %s' % plan.starter().name if plan.starter() else NO_BOOT if plan.bare else NO_WORKBENCH)

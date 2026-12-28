@@ -32,6 +32,7 @@ HALF = 0x80000
 # what the system's volume does not get from the CD, drawers and files in the root, and why
 LEFT_OUT = (('developer', 'files for programmers, on request only'),
             ('boot', 'starts AROS from another Kickstart; the image starts from its ROM'),
+            ('.backdrop', "puts AROS's installer for the drives of an Amiga on the desktop"),
             ('emergency-boot', 'the same as a floppy disk'), ('emergency-boot.info', 'its icon'), ('emergency-boot.adf', 'the same as an image'))
 NAME_MAX = 30                                      # characters of a file name on FFS
 # AROS gives a program of the startup 8192 bytes of stack. Its desktop, Wanderer, uses more while it draws its icons (build of 2026-12-28: it wrote below its stack, into that of
