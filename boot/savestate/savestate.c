@@ -748,6 +748,7 @@ static void sv_take(u32 *r)
 	sav_req = 0; sv_wait = 0;
 	sv_t = 0; sv_half = 0;
 	sv_look();
+	bmc->blit_all();                                 /* no state holds a blit that runs: it is finished; one that waits for its DMA is part 0x2C */
 	sav_c2p();                                       /* the state too */
 	sv_marks();
 	if (q) { sv_save(r); sv_give(); }
