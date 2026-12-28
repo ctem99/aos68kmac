@@ -659,7 +659,7 @@ class Kickstart:
             if o + size > p.limit: raise Refused('%s: %s (%d bytes at $%06X go over the footer, the last %d bytes)' % (verb, who, size, at, FOOTER))
             over = [m for m in self.modules + self.loose if m.start < at + size and at < m.start + m.size]
             if over: raise Refused('%s: %s (%d bytes at $%06X go over %s)' % (verb, who, size, at, ', '.join(dict.fromkeys(_shown(m.name) if m.name else '$%06X' % m.address for m in over))))
-            raise Refused('%s: %s (%d bytes at $%06X go over bytes in use, of no module known)' % (verb, who, size, at))
+            raise Refused('%s: %s (%d bytes at $%06X go over bytes in use, in no known module)' % (verb, who, size, at))
         if prefer and fits(*prefer): return prefer
         rooms = [(self.parts[i] is not self._main(), i, e - (s + 3 & -4), s + 3 & -4) for i, s, e in free]
         got = min((r for r in rooms if r[2] >= size), default=None)
@@ -693,7 +693,7 @@ class Kickstart:
         m, who = self._of(op)
         if m.header: raise Refused('%s: %s (the header of the image lies in its room)' % (verb, who))
         q = self._piece(m, op['whole'], verb, who)
-        if q.relocs is None: raise Refused('%s: %s (the places of its addresses are not known in this image)' % (verb, who))
+        if q.relocs is None: raise Refused('%s: %s (its relocations are not known in this image)' % (verb, who))
         p, at = self.parts[q.part], op.get('at')
         if at == p.base + q.start: return '%s: not moved' % who, []
         data, rooms = bytes(p.data[q.start:q.end]), {k: v for k, v in self.state.rooms.items() if k[0] == q.part and q.start <= k[1] < q.end}
@@ -778,7 +778,7 @@ class Kickstart:
         m = self.module(ref)
         who, d = _shown(m.name) if m.name else '$%06X' % m.address, self.bytes(m.start, m.size)
         q = self._piece(m, True, 'Not extracted', who)
-        why = 'the places of its addresses are not known in this image' if q.relocs is None else 'it has BCPL addresses, which a load file cannot carry' if q.brelocs else 'it has no RomTag' if m.on is None else None
+        why = 'its relocations are not known in this image' if q.relocs is None else 'it has BCPL addresses, which a load file cannot carry' if q.brelocs else 'it has no RomTag' if m.on is None else None
         if raw is False and why: raise Refused('Not extracted: %s as a load file (%s; as raw bytes it can be)' % (who, why))
         load = not raw and not why
         name = re.sub(r'[^\x21-\x7e]|[:/\\*?"<>|]', '_', m.name or 'piece')

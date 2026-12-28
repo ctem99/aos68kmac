@@ -229,7 +229,7 @@ static s32 start(int quiet)
 	Permit();
 	if (why) { FreeVec(r); CloseLibrary(intuition); }
 	if (why && *why) return not("Not started: MacSerial (", why);
-	if (!quiet) PutStr(why ? "No change: serial.device follows the Serial preferences already\n"
+	if (!quiet) PutStr(why ? "No change: serial.device follows the Serial preferences\n"
 	                       : "Started: serial.device follows the Serial preferences\n");
 	return RETURN_OK;
 }

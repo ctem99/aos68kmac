@@ -23,7 +23,6 @@ vecs.h
 stage2
 stage 2
 stage1
-cartridge
 bootlog
 Boot.log
 qemu
