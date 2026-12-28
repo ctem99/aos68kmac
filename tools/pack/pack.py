@@ -5,7 +5,7 @@ usage: make -C boot RELEASE=1 cdparts
        python3 -I tools/pack/pack.py --amitools amitools-0.10.0.tar.gz [--build boot/out/release] [--to boot/out/aos68kmac.zip]
 
 The archive has one folder, aos68kmac: wrapper.py, the start files and README.txt, and in lib/ the files of the source tree that wrapper.py
-needs, at their paths in the tree: the modules (found by the import statements), the compiled parts, the AROS ROM with its licence files; and the
+needs, at their paths in the tree: the modules (found by the import statements), the compiled parts; and the
 modules of amitools that they import. The same inputs give the same bytes. Nothing is downloaded: --amitools is the source archive of PyPI (AMITOOLS)."""
 import argparse, ast, hashlib, io, os, sys, tarfile, zipfile
 
@@ -26,9 +26,8 @@ BY_PATH = ['wrapper/window.py'] + ['boot/%s.py' % n for n in (
     'cdfs/install', 'diskimage/install', 'monitor/install', 'net/install', 'p96/install', 'toolboxfs/install',
     'macfloppy/install', 'ahi/install')]
 WITHOUT = {'qemu'}            # boot/qemu.py, for runs of the source tree: wrapper.py find_qemu does without it
-# the files that the modules read: mkimage.py report.h, kssites.py kshidden.h, monitor/install.py macmodes.h and macchipset.h, net/install.py ppp-up and ppp-down; the AROS ROM
-FILES = ['boot/report.h', 'boot/cart/kshidden.h', 'boot/p96/macmodes.h', 'boot/monitor/macchipset.h', 'boot/net/ppp-up', 'boot/net/ppp-down'] + [
-    'boot/rom/aros/' + n for n in ('aros-rom.bin', 'aros-ext.bin', 'LICENSE', 'NOTICE.md', 'ACKNOWLEDGEMENTS')]
+# the files that the modules read: mkimage.py report.h, kssites.py kshidden.h, monitor/install.py macmodes.h and macchipset.h, net/install.py ppp-up and ppp-down, aros.py arosfix.h
+FILES = ['boot/report.h', 'boot/cart/kshidden.h', 'boot/p96/macmodes.h', 'boot/monitor/macchipset.h', 'boot/net/ppp-up', 'boot/net/ppp-down', 'boot/arosfix.h']
 # the files that amitools reads: the boot block of a floppy disk (amivol.floppy), the limits and relocations of known Kickstart modules (romedit.py)
 DATA = ('amitools/fs/block/bootcode/', 'amitools/data/splitdata/')
 ORIGIN = """amitools 0.10.0 by Christian Vogelgsang, https://github.com/cnvogelg/amitools
@@ -103,9 +102,9 @@ def main():
     out.update({'lib/' + p: d for p, d in amitools_files(os.path.abspath(a.amitools), names).items()})
     out['lib/amitools/COPYING'] = read('tools/pack/amitools-COPYING')
     out['lib/amitools/ORIGIN.txt'] = (ORIGIN % AMITOOLS).encode()
-    # no path of this computer, no ROM image of Commodore or Apple
+    # no path of this computer, no ROM image of Commodore, Apple or AROS
     for path, data in out.items():
-        for text in (os.path.expanduser('~'), ROOT, *(p.rstrip('/') for p in (hostpaths.VENV, hostpaths.AMINET, hostpaths.P96)), 'AMIGA ROM Operating System'):
+        for text in (os.path.expanduser('~'), ROOT, *(p.rstrip('/') for p in (hostpaths.VENV, hostpaths.AMINET, hostpaths.P96)), 'AMIGA ROM Operating System', 'AROS ROM Operating System'):
             if text.encode() in data: sys.exit('Not packed: %s holds "%s"' % (path, text))
     with zipfile.ZipFile(a.to, 'w', zipfile.ZIP_DEFLATED) as z:
         for path in sorted(out):

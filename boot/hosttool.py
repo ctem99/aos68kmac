@@ -166,7 +166,7 @@ def in_drawer(to, name):
 MODULES = ('drives.mod', 'folderfs/FolderFileSystem', 'macfs/MacFileSystem.boot', 'kickfile.mod', 'akiko.mod', 'chunky.mod', 'savestate.mod', 'chips.mod', 'pad.mod')
 # what every image is made from ("make RELEASE=1 parts"): the boot disk's pieces and the port's files for the Amiga
 PARTS = ('macdrv.bin', 'stage1.bin', 'stage2.bin', 'alloc.txt', 'cart.bin', 'bootmenu.mod', 'hwtest/hwtest.img') + MODULES + (
-    'ShutDown', 'Floppy', 'LoadRecords', 'p96/Mac.card', 'macfs/MacFileSystem.hfsplus', 'macfs/MacFileSystem.iso')
+    'ShutDown', 'Floppy', 'LoadRecords', 'p96/Mac.card', 'macfs/MacFileSystem', 'macfs/MacFileSystem.hfsplus', 'macfs/MacFileSystem.iso')
 # further ("make RELEASE=1 cdparts"): the installer's programs, and what the additions are made from: extras.py says which one is not there when a part of it is missing
 CD_PARTS = ('Install', 'InstallExtras')
 EXTRAS = ('toolboxfs/ToolboxFileSystem', 'MacChipset', 'cd32/cd.device', 'cd32/freeanim.library', 'net/macether.device', 'net/daynaport.device', 'net/dhcpc', 'net/httpget',

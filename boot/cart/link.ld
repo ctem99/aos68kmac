@@ -10,12 +10,12 @@ SECTIONS {
   /* the initial .data kept for ColdReboot (vecs.c cart_state); below the reboot stack and the MMU tables */
   cart_copy = ALIGN(cart_end, 16);
   ASSERT(cart_copy + (cart_data_end - cart_data) <= 0x00F4E000, "cartridge too big for its data copy")
-  /* RAM log ring (vecs.c blog_put, BLOG_SIZE in vecs.h): not part of the loaded image. BLOG_RING: its bytes, 32768;
+  /* RAM log ring (vecs.c blog_put, BLOG_SIZE in vecs.h): not part of the loaded image. BLOG_RING: its bytes, 16384;
    * a RELEASE=1 build links with --defsym BLOG_RING=0 (Makefile): nothing there writes or reads the ring (vecs.h:
    * the console calls compile to nothing; crash.c and diagrun.c record "Not recorded: RAM log (release build)";
    * bootlog.c is empty; bm_stub.c passes 0), and blog_buf is then defined only for an object that names it, which
-   * the ASSERT refuses. The ring's 32 KB come back as fast RAM with the idle pages (vecs.c idle_pages) */
-  BLOG_RING = DEFINED(BLOG_RING) ? BLOG_RING : 32768;
+   * the ASSERT refuses. Its room comes back as fast RAM with the idle pages (vecs.c idle_pages) */
+  BLOG_RING = DEFINED(BLOG_RING) ? BLOG_RING : 16384;
   PROVIDE(blog_buf = ALIGN(cart_copy + (cart_data_end - cart_data), 16));
   ASSERT(BLOG_RING > 0 || !DEFINED(blog_buf), "blog_buf used in a build without the RAM log ring (BLOG_RING 0)")
   ASSERT(ALIGN(cart_copy + (cart_data_end - cart_data), 16) + BLOG_RING <= 0x00F4E000, "no room for the RAM log")
