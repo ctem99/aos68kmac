@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""pack.py: packs the image tool for every system into one archive, which needs Python alone (../../aos68kmac/README.md "The packed tool").
+"""pack.py: packs the image tool for every system into one archive, which needs Python alone (../../wrapper/README.md "The packed tool").
 
 usage: make -C boot RELEASE=1 cdparts
        python3 -I tools/pack/pack.py --amitools amitools-0.10.0.tar.gz [--build boot/out/release] [--to boot/out/aos68kmac.zip]
 
-The archive has one folder, aos68kmac: aosmac.py, the start files and README.txt, and in lib/ the files of the source tree that aosmac.py
+The archive has one folder, aos68kmac: wrapper.py, the start files and README.txt, and in lib/ the files of the source tree that wrapper.py
 needs, at their paths in the tree: the modules (found by the import statements), the compiled parts, the AROS ROM with its licence files; and the
 modules of amitools that they import. The same inputs give the same bytes. Nothing is downloaded: --amitools is the source archive of PyPI (AMITOOLS)."""
 import argparse, ast, hashlib, io, os, sys, tarfile, zipfile
@@ -18,14 +18,14 @@ import hostpaths, hosttool
 NAME = 'aos68kmac'
 AMITOOLS = ('https://files.pythonhosted.org/packages/98/13/77cca7a74f8c1f503bcab2f20e1b0cbdbcc5aae013869934a7abda219d0e/amitools-0.10.0.tar.gz',
             '0d78cf7c7ddda3991fbedef9850641a595f22d3ce9c88d856bbaa33edc7f67dd')
-TOP = {'aosmac.py': 'aos68kmac/aosmac.py', 'aos68kmac.command': 'aos68kmac/aos68kmac.command', 'aos68kmac.bat': 'aos68kmac/aos68kmac.bat',
+TOP = {'wrapper.py': 'wrapper/wrapper.py', 'aos68kmac.command': 'wrapper/aos68kmac.command', 'aos68kmac.bat': 'wrapper/aos68kmac.bat',
        'README.txt': 'tools/pack/README.txt'}
-# what no import statement names: the commands of aosmac.py (OTHERS) and the install scripts, loaded by path (aosmac.py module, media.py, extras.py script)
-BY_PATH = ['aos68kmac/window.py'] + ['boot/%s.py' % n for n in (
+# what no import statement names: the commands of wrapper.py (OTHERS) and the install scripts, loaded by path (wrapper.py module, media.py, extras.py script)
+BY_PATH = ['wrapper/window.py'] + ['boot/%s.py' % n for n in (
     'mkdisk', 'mkcd', 'blockcopy', 'amiga/install', 'amiga/midi_install', 'amiga/serial_install', 'amiga/kermit_install', 'amiga/printer_prefs', 'bench/hwprobe/install', 'cd32/install',
     'cdfs/install', 'diskimage/install', 'monitor/install', 'net/install', 'p96/install', 'toolboxfs/install',
     'macfloppy/install', 'ahi/install')]
-WITHOUT = {'qemu'}            # boot/qemu.py, for runs of the source tree: aosmac.py find_qemu does without it
+WITHOUT = {'qemu'}            # boot/qemu.py, for runs of the source tree: wrapper.py find_qemu does without it
 # the files that the modules read: mkimage.py report.h, kssites.py kshidden.h, monitor/install.py macmodes.h and macchipset.h, net/install.py ppp-up and ppp-down; the AROS ROM
 FILES = ['boot/report.h', 'boot/cart/kshidden.h', 'boot/p96/macmodes.h', 'boot/monitor/macchipset.h', 'boot/net/ppp-up', 'boot/net/ppp-down'] + [
     'boot/rom/aros/' + n for n in ('aros-rom.bin', 'aros-ext.bin', 'LICENSE', 'NOTICE.md', 'ACKNOWLEDGEMENTS')]
@@ -36,7 +36,7 @@ GNU General Public License, version 2 or later: COPYING
 
 Taken unchanged from %s
 sha256 %s
-Only the modules and data files that aosmac.py uses are here; amitools' own programs are left out.
+Only the modules and data files that wrapper.py uses are here; amitools' own programs are left out.
 """
 
 
@@ -52,8 +52,8 @@ def imports(source, package):
 
 
 def own_modules():
-    """the project's modules that aosmac.py needs, and what they take from amitools"""
-    found, amitools, todo = set(), set(), ['aos68kmac/aosmac.py'] + BY_PATH
+    """the project's modules that wrapper.py needs, and what they take from amitools"""
+    found, amitools, todo = set(), set(), ['wrapper/wrapper.py'] + BY_PATH
     while todo:
         path = todo.pop()
         if path in found: continue
@@ -62,7 +62,7 @@ def own_modules():
             if name.split('.')[0] == 'amitools': amitools.add(name)
             here = [p for p in ('%s/%s.py' % (d, name) for d in ('aos68kmac', 'boot')) if os.path.isfile(os.path.join(ROOT, p))]
             if name not in WITHOUT: todo += here[:1]
-    return found - {'aos68kmac/aosmac.py', 'boot/hostpaths.py'}, amitools
+    return found - {'wrapper/wrapper.py', 'boot/hostpaths.py'}, amitools
 
 
 def amitools_files(archive, names):
@@ -111,7 +111,7 @@ def main():
         for path in sorted(out):
             entry = zipfile.ZipInfo(NAME + '/' + path, (2026, 1, 1, 0, 0, 0))
             entry.create_system, entry.compress_type = 3, zipfile.ZIP_DEFLATED            # 3: Unix, with the mode in the upper half
-            entry.external_attr = (0o100755 if path in ('aosmac.py', 'aos68kmac.command') else 0o100644) << 16
+            entry.external_attr = (0o100755 if path in ('wrapper.py', 'aos68kmac.command') else 0o100644) << 16
             z.writestr(entry, out[path])
     print('%s: %d files, %d bytes, sha256 %s' % (a.to, len(out), os.path.getsize(a.to), hashlib.sha256(open(a.to, 'rb').read()).hexdigest()))
 

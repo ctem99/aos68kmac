@@ -1,14 +1,14 @@
-"""window.py: the window of aosmac.py ("aosmac.py window"), called aos68kmac: a preinstalled hard drive (../boot/mkdisk.py), as an image file or on a hard
+"""window.py: the window of wrapper.py ("wrapper.py window"), called aos68kmac: a preinstalled hard drive (../boot/mkdisk.py), as an image file or on a hard
 drive attached to this computer, an installer CD (../boot/mkcd.py), both made from the user's own files, and the copy of a disk block by block
 (../boot/blockcopy.py). A Kickstart alone
 is exported and edited in two windows of their own (kickwin.py). README.md "aos68kmac, the window".
 
 What a file is, what is on a volume image, the Macintosh models, the partitions with their sizes and additions, the names, the
 hard drives that may be written to and what is done with an image come from the tool's functions (fields below names them per field), so what the
-tool takes later appears here by itself; every other text is in TEXT. A build or a copy is the command drive, cd or copy of aosmac.py in a process
+tool takes later appears here by itself; every other text is in TEXT. A build or a copy is the command drive, cd or copy of wrapper.py in a process
 beside the window, ended by SIGTERM, which it answers by removing what it began (hosttool.py run). A hard drive is written to only by such a command, which
 the window starts when the user has typed the drive's identifier into an empty field; the tool checks it again (hostdrives.py).
-The paths and the partitions are kept in settings_file(), in a directory beside aosmac.py, an identifier or a hard drive never."""
+The paths and the partitions are kept in settings_file(), in a directory beside wrapper.py, an identifier or a hard drive never."""
 import json, os, queue, re, shutil, signal, struct, subprocess, sys, tempfile, threading
 import tkinter as tk
 import tkinter.font
@@ -118,7 +118,7 @@ STOP_S = 20                                        # a tool that has not ended s
 
 def settings_file():
     if os.environ.get('AOSMAC_SETTINGS'): return os.environ['AOSMAC_SETTINGS']
-    return os.path.join(A.HERE, NAME + '-settings', 'window.json')        # beside aosmac.py, nowhere else
+    return os.path.join(A.HERE, NAME + '-settings', 'window.json')        # beside wrapper.py, nowhere else
 
 
 # ---- the fields
@@ -1841,7 +1841,7 @@ class Window:
         if self.building(): self.summary.configure(text=TEXT['building'] % what, foreground='')
 
     def launch(self, command, owner):
-        """a command of aosmac.py in a process beside the window; owner: the window whose output, stopping and ended it uses"""
+        """a command of wrapper.py in a process beside the window; owner: the window whose output, stopping and ended it uses"""
         self.owner, self.stopping = owner, False
         owner.out.begin()
         flags = {'start_new_session': True} if os.name == 'posix' else {}

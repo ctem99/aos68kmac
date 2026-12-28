@@ -1,5 +1,5 @@
-"""hosttool.py: what the commands of the image tool, ../aos68kmac/aosmac.py, share. Its
-window, ../aos68kmac/window.py, calls the same functions, so a file is taken, refused and named by one piece of code.
+"""hosttool.py: what the commands of the image tool, ../wrapper/wrapper.py, share. Its
+window, ../wrapper/window.py, calls the same functions, so a file is taken, refused and named by one piece of code.
 Standard library only; a volume image is opened through amivol.py (amitools) where a function needs one."""
 import argparse, errno, os, re, shutil, signal, struct, subprocess, sys
 
@@ -61,7 +61,7 @@ P96_RTG_MAJOR = 40          # rtg.library 40.3945 of Picasso96 2.0 (resources' P
 
 
 def lha_files(path):
-    """{path: data} of an LhA archive's files (../aos68kmac/lzh.py)"""
+    """{path: data} of an LhA archive's files (../wrapper/lzh.py)"""
     import lzh
     try: return lzh.files(read(path, 'LhA archive'), os.path.basename(path))
     except lzh.LzhError as e: raise Refused(str(e))
@@ -161,7 +161,7 @@ def in_drawer(to, name):
 
 
 # ---- the compiled parts
-# The one list of them: aosmac.py, mkcd.py, mkdisk.py and mkimage.py take, ask for and tools/pack/pack.py packs what stands here.
+# The one list of them: wrapper.py, mkcd.py, mkdisk.py and mkimage.py take, ask for and tools/pack/pack.py packs what stands here.
 # The modules that the cartridge loads from the disk beside the Early Startup Control, in the order of the module table (mkimage.py payload_part)
 MODULES = ('drives.mod', 'folderfs/FolderFileSystem', 'macfs/MacFileSystem.boot', 'kickfile.mod', 'akiko.mod', 'chunky.mod', 'savestate.mod', 'chips.mod', 'pad.mod')
 # what every image is made from ("make RELEASE=1 parts"): the boot disk's pieces and the port's files for the Amiga

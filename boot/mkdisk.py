@@ -4,16 +4,16 @@ Work or Mac, empty for data, or not formatted, and on each volume with a startup
 Compatibility. It goes into an image file or onto a hard drive attached to this computer. What an image holds is read from it; none is refused for its
 release, and no release is known here by name.
 
-It is the command "aosmac.py drive" (../aos68kmac/aosmac.py has its options).
+It is the command "wrapper.py drive" (../wrapper/wrapper.py has its options).
 
-Python: read_image and additions say what is there; Plan holds the choice and its rules (the window ../aos68kmac/window.py shows one); build makes the drive.
+Python: read_image and additions say what is there; Plan holds the choice and its rules (the window ../wrapper/window.py shows one); build makes the drive.
 Differences from a drive that the installer made: the dates of volumes and of files that are made here (amivol.py fixed_dates: the image's own
 last-change date, or that of the floppy and CD images' files), and the free blocks and the places of files, which the filesystem of the Mac chose there."""
 import argparse, contextlib, io, os, shutil, struct, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import hosttool, layout                            # and the path of aosmac.py and formats.py
+import hosttool, layout                            # and the path of wrapper.py and formats.py
 import amivol
 import aosmac as A
 import extras, formats, hostdrives, kickstarts, media, mkimage as MK
@@ -498,7 +498,7 @@ def said(plan):
 def command(argv, prog):
     ap = argparse.ArgumentParser(prog=prog, description='Installs AmigaOS on a hard drive image, or on a hard drive attached to this computer.')
     ap.add_argument('--to', help='the image file, or a drawer for %s; .gz, .zip, .xz: compressed' % A.DEFAULT_NAME)
-    ap.add_argument('--disk', help='an attached hard drive instead (disk5; aosmac.py copy --list)')
+    ap.add_argument('--disk', help='an attached hard drive instead (disk5; wrapper.py copy --list)')
     ap.add_argument('--identifier', default='', help='with --disk: its identifier, letter for letter')
     ap.add_argument('--entry', type=int, help='with --disk: its number in the I/O registry when it was chosen')
     ap.add_argument('--volume', dest='partitions', action=Contents, metavar='IMAGE', help='a partition from a volume image (FFS or OFS), copied file by file; in order with the next three')

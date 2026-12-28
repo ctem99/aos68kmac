@@ -45,23 +45,23 @@ Trace scan (scan.py):
 
 ## Image tool
 
-`aosmac.py build` (../aos68kmac/aosmac.py): one bootable image from files supplied by the user and the compiled parts
+`wrapper.py build` (../wrapper/wrapper.py): one bootable image from files supplied by the user and the compiled parts
 (`make RELEASE=1 parts`, out/release/; `--parts`: another drawer):
 
-    python3 -I aos68kmac/aosmac.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
+    python3 -I wrapper/wrapper.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
                                       [--size <MB>] [--workbench <MB>] [--work <MB>] [--kickstarts <file>...]
                                       [--mac-rom <rom>] [--to <image or drawer>] [--replace] [--mac q800]
 
-Further options: ../aos68kmac/README.md "Use".
+Further options: ../wrapper/README.md "Use".
 
 | Option | Input | Without it |
 |---|---|---|
-| `--kickstart` | Kickstart image, accepted or refused by its contents (kickstarts.py base; ../aos68kmac/README.md "Inputs") | AROS ROM of rom/aros (aros-rom.bin and aros-ext.bin; LICENSE and NOTICE.md beside them) |
-| `--hdf` | FFS or OFS volume image (DOS\0 to DOS\7), regardless of the AmigaOS on it. Refused: Rigid Disk Block image. Reader of the contents: volumes.py; the port's extras are fitted to them (../aos68kmac/README.md "What is read from a volume"). Access: copied, never written | no Workbench partition |
-| `--p96` | Picasso96 2.0: LhA archive (aos68kmac/lzh.py: header levels 0-2, -lh0-, -lh4- to -lh7-, CRC-16 checked) or drawer (its Picasso96Install drawer or one above it); files: p96/install.py P96_FILES, rtg.library 40 | chip set display only |
+| `--kickstart` | Kickstart image, accepted or refused by its contents (kickstarts.py base; ../wrapper/README.md "Inputs") | AROS ROM of rom/aros (aros-rom.bin and aros-ext.bin; LICENSE and NOTICE.md beside them) |
+| `--hdf` | FFS or OFS volume image (DOS\0 to DOS\7), regardless of the AmigaOS on it. Refused: Rigid Disk Block image. Reader of the contents: volumes.py; the port's extras are fitted to them (../wrapper/README.md "What is read from a volume"). Access: copied, never written | no Workbench partition |
+| `--p96` | Picasso96 2.0: LhA archive (wrapper/lzh.py: header levels 0-2, -lh0-, -lh4- to -lh7-, CRC-16 checked) or drawer (its Picasso96Install drawer or one above it); files: p96/install.py P96_FILES, rtg.library 40 | chip set display only |
 | `--kickstarts` | files for Devs/Kickstarts (kickstarts.py); on the CD an extra (install.md "Extras") | none |
-| `--size`, `--workbench`, `--work` | sizes of the partitions, by the rules of the installer (layout.py, after amiga/installer.c smallest_mb, default_mb, auto_sizes, fit_sizes, wrong) | ../aos68kmac/README.md "Inputs" |
-| `--mac-rom` | Mac ROM. Check: stored checksum, the model's $F1ACAD13. Printed: the qemu command, the qemu version and the one patch the images need (../aos68kmac/README.md "qemu": qemu-m68k-movec-68040.patch, for the AROS ROM) | no command printed |
+| `--size`, `--workbench`, `--work` | sizes of the partitions, by the rules of the installer (layout.py, after amiga/installer.c smallest_mb, default_mb, auto_sizes, fit_sizes, wrong) | ../wrapper/README.md "Inputs" |
+| `--mac-rom` | Mac ROM. Check: stored checksum, the model's $F1ACAD13. Printed: the qemu command, the qemu version and the one patch the images need (../wrapper/README.md "qemu": qemu-m68k-movec-68040.patch, for the AROS ROM) | no command printed |
 
 Contents of the image:
 
@@ -74,7 +74,7 @@ Contents of the image:
 - Image: mkimage.build_image, as in `make single`.
 - File name: default HD00_512.hda. BlueSCSI: HDxy_512.hda is SCSI ID x, LUN y, 512-byte sectors; file names over 64 characters are refused there
   (bluescsi.com/docs/Usage, 2026-12-11).
-- Endings (../aos68kmac/formats.py): .hda, .img, .img.gz, .img.zip, .img.xz.
+- Endings (../wrapper/formats.py): .hda, .img, .img.gz, .img.zip, .img.xz.
 
 Run of the tool:
 
@@ -85,14 +85,14 @@ Run of the tool:
 | Failure | one line naming the file missing or wrong; exit 1, usage errors 2 |
 | Host programs | none: amitools for the volume, hfswrite.py for HFS, m68kdis.py for the Kickstart sites, lzh.py for LhA |
 
-`aosmac.py qemu`: the qemu command for an existing image, or for an install CD with an empty disk. SCSI IDs: those in the file names, else CD 3 and
+`wrapper.py qemu`: the qemu command for an existing image, or for an install CD with an empty disk. SCSI IDs: those in the file names, else CD 3 and
 disk 0.
 
-Window (`aosmac.py window`, ../aos68kmac/window.py): no checks separate from the tool's. Each field calls the tool's function for its file: aosmac.py
+Window (`wrapper.py window`, ../wrapper/window.py): no checks separate from the tool's. Each field calls the tool's function for its file: wrapper.py
 mac_rom, qemu_version; mkcd.py kickstart, picasso96, archives, installer_base; mkdisk.py for the volume images; kickstarts.collect. A refusal is
-hosttool.Refused with the line printed by the command line. A build is a command of aosmac.py in a separate process group.
+hosttool.Refused with the line printed by the command line. A build is a command of wrapper.py in a separate process group.
 
-Packed tool (../aos68kmac/README.md "The packed tool"): ../tools/pack/pack.py packs aosmac.py, its start files, the modules, the parts, the AROS ROM
+Packed tool (../wrapper/README.md "The packed tool"): ../tools/pack/pack.py packs wrapper.py, its start files, the modules, the parts, the AROS ROM
 and amitools into one archive for every host system. No frozen executable; runs on the installed Python.
 
 ## Releases
