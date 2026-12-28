@@ -2027,6 +2027,11 @@ const char *const str_tab[S__COUNT] = {
 	[S_DX_S_LINK] = "on the Wi-Fi link", [S_DX_SL_DROP] = "Wi-Fi link: bytes received while unit 0 was closed",
 	[S_DX_RENDER_CUR] = "Render rate in effect (3: 2 of 3, 5: 2 of 5)",
 	[S_DX_NTSC] = "Agnus NTSC",
+	[S_DX_ESP_CLK] = "53C96 clock: VIA clocks measured, kHz, registers 9, 5, 12",
+	[S_SC_CLOCK] = "53C96 clock: %u kHz, by %u VIA clocks (%u us) for 655360 of its own\n",
+	[S_SC_CLOCK0] = "53C96 clock: not measured (%u VIA clocks for 655360 of its own); set as the Macintosh ROM sets it\n",
+	[S_SC_CLSET] = "53C96 registers set: clock conversion %u, selection timeout %u, configuration 3 $%02X\n",
+	[S_SC_O_CLOCK] = "53C96 clock",
 	[S_DX_ADB_LOST] = "Transactions given up (no interrupt)", [S_DX_ADB_DROP] = "Lost interrupt test (1 sending, 2 reading)",
 	[K_SP_MACMODE] = "MACMODE", [S_SP_H_MACMODE] = "Renderer, modes of the Macintosh display's size",
 	[S_SPM_MAC] = "MacChipset %u x %u, %s", [S_SPM_MAC_N] = "%u %s", [S_SPM_MAC_C] = "colours", [S_SPM_MAC_HAM] = "HAM8",
@@ -2266,6 +2271,7 @@ const unsigned short dx_label[D_COUNT] = {
 	[D_RENDER_CUR] = S_DX_RENDER_CUR,
 	[D_NTSC] = S_DX_NTSC,
 	[D_ADB_LOST] = S_DX_ADB_LOST, [D_ADB_DROP] = S_DX_ADB_DROP,
+	[D_ESP_CLK] = S_DX_ESP_CLK,
 };
 
 /* custom register names by offset / 2 (hardware/custom.h) */
