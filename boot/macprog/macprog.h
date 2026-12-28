@@ -24,7 +24,7 @@ u32 super(u32 (*fn)(u32), u32 arg);
 u32 mmu_read(u32 v), cache_push(u32 v);
 u32 map_load(struct map *m);
 void do_fsave(void *b), do_frest(void *b), mac_jsr(u32 *r, u32 pc);
-extern void mp_launch(void), mp_switch(void), mp_trap(void), mp_gend(void), mp_jret(void), mac_entry(void);
+extern void mp_launch(void), mp_switch(void), mp_trap(void), mp_gend(void), mp_jret(void), mp_adbop(void), mac_entry(void);
 extern u8 drv_disk[], drv_disk_end[], drv_video[], drv_video_end[];
 extern u32 mp_usp, mp_regs[16], mp_first[18], mp_low, mp_hsp, mp_nal, mp_nsw, mp_ring[256];
 extern struct map mp_sys, mp_mac, *mp_cur;

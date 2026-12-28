@@ -233,6 +233,19 @@ mac_entry:
 \name\()_end:
 	.endm
 
+/* ADBOp ($A07C; Inside Macintosh: Devices, "ADB Manager Reference"): d0 the command, a0 the address of {buffer, completion routine,
+ * optional data}. The answer is there at once (the gate), so the completion routine is called before the return */
+	.globl	mp_adbop
+mp_adbop:
+	movem.l	%d0-%d3/%a0-%a3, -(%sp)
+	.word	0x7161
+	move.l	%a1, %d3
+	beq.s	1f
+	jsr	(%a1)
+1:	movem.l	(%sp)+, %d0-%d3/%a0-%a3
+	moveq	#0, %d0
+	rts
+
 	DRIVER	drv_disk, 0x4F00, 0x10, ".AmigaDisk"
 	DRIVER	drv_video, 0x4C00, 0x20, ".AmigaDisplay"
 

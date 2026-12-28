@@ -16,6 +16,7 @@ static const struct fix fixes[] = {
 	{ 0xB35C6, 2, { 0x40C2, 0x007C }, { 0x7102, 0x4ED5 } },                                  /* clock and parameter RAM, by the serial line of VIA1 */
 	{ 0x07460, 2, { 0x205F, 0x301F }, { 0x7150, 0x4E71 } },                                  /* SCSIDispatch: a bus with nothing on it; disks come through the driver */
 	{ 0x041FA, 1, { 0xA000 }, { 0x7130 } },                                                  /* the open of .Sony: this program's disk driver in its place */
+	{ 0x0A3DC, 3, { 0x48E7, 0x1030, 0x2678 }, { 0x4E71, 0x4E71, 0x4E71 } },                  /* ADBOp: a jump to low.S mp_adbop, below */
 	{ 0x01142, 1, { 0xA000 }, { 0x7131 } },                                                  /* the open of .Sound */
 };
 static void put(u32 at, u32 v) { W(at) = v >> 16; W(at + 2) = v; }
@@ -69,9 +70,12 @@ int rom_prepare(u32 fb, u32 w, u32 h, u32 bpr)
 			if (W(rom_copy + f->at + k * 2) != f->old[k]) { mlog("rom: other words at %x: %x\n", f->at, W(rom_copy + f->at + k * 2)); return 0; }
 		for (k = 0; k < f->n; k++) W(rom_copy + f->at + k * 2) = f->neu[k];
 	}
+	W(rom_copy + 0xA3DC) = 0x4EF9; put(rom_copy + 0xA3DE, (u32)mp_adbop);
 	nb = rom_copy + UNIV + L(rom_copy + UNIV + 12);          /* the slots: 0 has a declaration ROM, the others are empty */
 	B(nb) = 3; for (i = 1; i < 16; i++) B(nb + i) = 8;
 	declaration(fb, w, h, bpr);
+	/* the picture's address: the ROM adds the lower 24 bits of the declaration ROM's to the one in the machine's record (ROM $8C304) */
+	put(rom_copy + UNIV + L(rom_copy + UNIV + 8) + 4, fb & 0xFF000000); put(rom_copy + UNIV + L(rom_copy + UNIV + 8) + 8, fb & 0xFF000000);
 	/* what the ROM's start has found out when it comes to $FE: the machine's record, its flags, the table of RAM */
 	u = ROM_AT + UNIV;
 	mp_first[0] = L(rom_copy + UNIV + 0x18); mp_first[1] = L(rom_copy + UNIV + 0x1C); mp_first[2] = L(rom_copy + UNIV + 0x10) | 0x10000000;

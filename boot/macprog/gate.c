@@ -100,6 +100,21 @@ static void scsi(struct gate *g)
 	g->r[15] = sp + 6 + n;
 	MW(g->r[15]) = sel == 0 || sel == 1 || sel == 10 || sel == 14 ? 0 : 2;       /* scCommErr: no device answers */
 }
+/* the keyboard and the mouse as the bus has them ("Guide to the Macintosh Family Hardware", chapter 8): address, handler */
+static u8 adb_dev[2][2] = { { 2, 2 }, { 3, 1 } };
+static void adb(u32 *r)
+{
+	u32 c = r[0] & 0xFF, pb = r[8], buf = ML(pb), i, reg = c & 3, len = 0;
+	r[8] = buf; r[9] = ML(pb + 4); r[10] = ML(pb + 8); r[0] = c;
+	if ((c & 15) == 0) { adb_dev[0][0] = 2; adb_dev[1][0] = 3; return; }           /* SendReset */
+	for (i = 0; i < 2; i++) {
+		if (adb_dev[i][0] != c >> 4) continue;
+		if ((c & 12) == 12 && reg == 3) { len = 2; MB(buf + 1) = 0x60 | adb_dev[i][0]; MB(buf + 2) = adb_dev[i][1]; }
+		if ((c & 12) == 12 && reg == 2 && !i) { len = 2; MB(buf + 1) = 0xFF; MB(buf + 2) = 0xFF; }
+		if ((c & 12) == 8 && reg == 3 && (MB(buf + 2) == 0xFE || !MB(buf + 2))) { adb_dev[i][0] = MB(buf + 1) & 15; return; }
+	}
+	if ((c & 12) == 12) MB(buf) = len;
+}
 void gate_c(struct gate *g)
 {
 	u32 op = g->op & 0xFF, keep = mac_sp, *r = g->r;
@@ -112,6 +127,7 @@ void gate_c(struct gate *g)
 	case 0x30: install(r); break;
 	case 0x31: r[0] = -43; break;
 	case 0x50: scsi(g); break;
+	case 0x61: adb(r); break;
 	case 0x40: MW(0xD00) = 5000; MW(0xD02) = 2500; MW(0xB24) = 2500; MW(0xCEA) = 5000; break;     /* TimeDBRA, TimeSCCDB, TimeSCSIDB, TimeRAMDB */
 	case 0x41:                         /* a4: what the MMU's set-up has written of the memory */
 		r[14] = ram_base + ram_size; ML(r[12] - 0x14) = r[14];

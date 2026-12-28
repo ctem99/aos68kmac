@@ -63,12 +63,13 @@ static void interrupt(struct frame *f)
  * exceptions (tc_ExceptCode) are no way: they come back through ExecBase at address 4, which is the Mac's */
 void launch_c(u32 task)
 {
-	u32 sp = L(task + 54), end = mp_usp, a;
+	u32 sp = L(task + 54), end = mp_usp, a, sr, pc;
 	if (!mp_go || mp_host || (mp_srh & 7)) return;
 	if (sp - 1024 - ram_base >= ram_size - 1024 || end - sp >= 512) return;
+	sr = W(end - 62); pc = L(end - 66);
 	for (a = sp; a < end; a += 2) W(a - 8) = W(a);
 	L(task + 54) = sp - 8;
-	W(end - 8) = (W(end - 62) & 0xFF) | mp_srh << 8; W(end - 6) = W(end - 66); W(end - 4) = W(end - 64); W(end - 2) = 0x64;
+	W(end - 8) = (sr & 0xFF) | mp_srh << 8; W(end - 6) = pc >> 16; W(end - 4) = pc; W(end - 2) = 0x64;
 	L(end - 8 - 66) = L(mp_low + 0x64);
 	B(io_cells + 0x1A00) = 2; B(io_cells + 0x1C00) = 0x82;
 	mp_srh = 0x21; mp_pend = 0; trap_n[3]++; trap_n[5]++;
@@ -129,7 +130,7 @@ void last_traps(void)
 {
 	u32 i;
 	mlog("A-lines:");
-	for (i = 24; i--;) { u32 a = mp_ring[(mp_ri / 4 - i) & 255]; if (i % 8 == 7) mlog("\n  "); if (a) mlog(" %x@%x", W(ha(a)), a & 0xFFFFFF); }
+	for (i = 24; i--;) { u32 a = mp_ring[(mp_ri / 4 - i) & 255]; if (i % 8 == 7) mlog("\n  "); if (a) mlog(" %x@%x", W(ha(a)), a); }
 	mlog("\n");
 }
 void trap_c(u32 vec, struct frame *f)
