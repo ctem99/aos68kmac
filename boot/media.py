@@ -133,14 +133,14 @@ class Entry:
 
 
 class CD:
-    """a CD image: name, its volume's ('' without one); files: Entry by path in small letters; floppies: the files on it that are floppy images; tree: the drawer that
+    """a CD image: name, its volume's ('' without one); files: Entry by path in small letters; drawers: the paths of its drawers; floppies: the files on it that are floppy images; tree: the drawer that
     is a floppy disk's (None: none), entry: the mount entry it lacks; own: it is a system's disk; mac: it has an Apple partition map"""
     kind = 'cd'
 
     def __init__(self, path, given=None):
         self.path, self.given = path, given or path
         self.sectors = s = Sectors(path)
-        self.mac, self.files, self.name, self.stamp = s.read(0)[:2] == b'ER', {}, '', b'\0' * 7
+        self.mac, self.files, self.drawers, self.name, self.stamp = s.read(0)[:2] == b'ER', {}, [], '', b'\0' * 7
         self.tree, self.entry = None, None
         try:
             if s.read(16)[1:6] == b'CD001': self._volume()
@@ -182,7 +182,9 @@ class CD:
             if text.endswith('.') and not ridge: text = text[:-1]
             if ridge: text, bits = self._ridge(r[33 + r[32] + (r[32] + 1) % 2:], text)
             sector, length = struct.unpack_from('>I', r, 6)[0], struct.unpack_from('>I', r, 14)[0]
-            if r[25] & 2: self._walk(sector, length, path + text + '/', wide, ridge, seen)
+            if r[25] & 2:
+                self.drawers.append(path + text)
+                self._walk(sector, length, path + text + '/', wide, ridge, seen)
             else: self.files.setdefault((path + text).lower(), Entry(path + text, sector, length, bits))
 
     def _ridge(self, d, text):

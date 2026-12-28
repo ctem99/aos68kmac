@@ -76,7 +76,7 @@ Host side:
 | bench/nubusrom/ | declaration ROM of a second display for qemu (docs/bench.md) |
 | scan.py, scan_words.txt, scan_allow.txt | trace scan with its lists (docs/release.md) |
 | kssites.py, m68kdis.py | chip register write sites of a Kickstart; 68040 disassembler |
-| rom/aros/ | the AROS ROM |
+| aros.py, arosfix.h | AROS: download, package, volume; the places changed in the copy of its ROM (docs/aros.md) |
 | Makefile, deps.mk | build; form of a compile rule |
 
 ## Build
@@ -94,7 +94,7 @@ Host side:
 
 | Subject | Data |
 |---|---|
-| ROM | cart/ks.rom, without it the AROS ROM of rom/aros/; read by mkimage.py alone |
+| ROM | cart/ks.rom, without it the AROS ROM of ../wrapper/AROS (`wrapper.py aros --download`); read by mkimage.py alone |
 | Compiled parts | independent of the ROM |
 | Image file | full size; maps, driver, HFS volume (hfswrite.py), payload and Amiga partition written at their places |
 | Memory use of mkimage.py | independent of the size of the HFS volume (`--hfs-mb`) |

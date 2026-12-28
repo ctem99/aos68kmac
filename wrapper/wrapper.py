@@ -3,14 +3,15 @@ r"""wrapper.py: the image tool: bootable disk images of AmigaOS for a 68040 Maci
 disk. This is the command line, and the only file of the tool that is run; aos68kmac.command and aos68kmac.bat beside it open its window.
 
 usage: wrapper.py window
-       wrapper.py build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--size MB] [--workbench MB] [--work MB]
+       wrapper.py aros [--download | --from PACKAGE] [--developer] [--offline]
+       wrapper.py build [--kickstart ROM|AROS] [--hdf HDF | --aros] [--p96 ARCHIVE_OR_DRAWER] [--size MB] [--workbench MB] [--work MB]
                     [--kickstarts FILE...] [--media IMAGE... [--replace-media]] [--hfs-mb MB]
                     [--mac-rom ROM [--qemu PROGRAM] [--script]] [--to IMAGE] [--replace] [--format ENDING] [--scsi-id ID]
                     [--mac q800] [--parts DIR] [--make-parts]
        wrapper.py drive (--to IMAGE | --disk DISK --identifier TEXT)
-                    [--volume IMAGE | --work | --mac | --unformatted]... [--none] [--media IMAGE... [--replace-media]]
+                    [--volume IMAGE | --aros | --work | --mac | --unformatted]... [--none] [--media IMAGE... [--replace-media]]
                     [--size MB] [--sizes LIST] [--names NAME/NAME...] [--extras LIST[/LIST...]] [--start N]
-                    [--ks ROM] [--p96 ARCHIVE_OR_DRAWER] [--archives DRAWER] [--kickstarts FILE...]
+                    [--ks ROM|AROS] [--p96 ARCHIVE_OR_DRAWER] [--archives DRAWER] [--kickstarts FILE...]
                     [--replace] [--format ENDING] [--scsi-id ID] [--build DIR] [--make-parts]
        wrapper.py cd --out ISO --ks ROM --hdf HDF [NAME] [--hdf HDF [NAME]]... --p96 ARCHIVE_OR_DRAWER --archives DRAWER
                     [--kickstarts FILE...] [--replace] [--build DIR] [--make-parts] [--work DIR] [--keep]
@@ -26,10 +27,14 @@ usage: wrapper.py window
 
 wrapper.py window opens the window for all of this (window.py); its builds and copies are the commands drive, cd and copy.
 
+wrapper.py aros loads AROS for 68k Amigas, ROM and system, from the AROS project's latest release, found at the time, and keeps it in the drawer AROS beside this file
+(../boot/aros.py; ../boot/docs/aros.md). Nothing of AROS comes with the tool. Without an option: what is kept, and the latest release.
+  --download   loads it; --from: takes a package that is there; --developer: the system with its drawer Developer; --offline: no look at the network
+
 wrapper.py build makes an image with one volume:
-  --kickstart  a Kickstart image (../wrapper/README.md "Inputs"; kickstarts.py base): taken or refused by what is in it. Without
-               it the image boots the AROS ROM (AROS_DIR: aros-rom.bin at $F80000, aros-ext.bin at $E00000; its
-               LICENSE and NOTICE.md in the same drawer).
+  --kickstart  a Kickstart image (../wrapper/README.md "Inputs"; kickstarts.py base): taken or refused by what is in it. AROS: the
+               AROS ROM of the package kept (aros-rom.bin at $F80000, aros-ext.bin at $E00000). One of the two is needed, unless --aros is given
+  --aros       the system of AROS in the place of --hdf, started with its ROM
   --hdf        an FFS or OFS volume image (DosType DOS\0 to DOS\7, no Rigid Disk Block). Read, never written: the image gets a copy. Any
                system is taken: what is on the volume is read from it and what the port adds is fitted to that (../boot/volumes.py); what keeps
                it from starting is said in a line. A volume that is too small for the port's files gets a larger partition.
@@ -67,7 +72,7 @@ wrapper.py build makes an image with one volume:
                packed tool (../tools/pack.py) has its own. --make-parts: that make first, where the compiler is.
 
 wrapper.py drive makes the hard drive that the installer CD makes, without its run on the Mac (../boot/mkdisk.py):
-  --volume, --work, --mac, --unformatted   the partitions in the order of their numbers, each as often as wanted: a volume image, copied file by file; an empty
+  --volume, --aros, --work, --mac, --unformatted   the partitions in the order of their numbers, each as often as wanted: a volume image, copied file by file; the system of AROS; an empty
                 AmigaDOS volume; an empty HFS volume; a partition that AmigaOS asks to be formatted. Without one: a Work partition. --none: no partition
   --sizes       their MB, divided by commas; an empty place or left out: the installer's proposal (twice the files plus 100 MB, the empty ones the rest)
   --names       the names of the volumes, divided by "/"; an empty place: the image's own, Work, Mac
@@ -82,12 +87,13 @@ wrapper.py drive makes the hard drive that the installer CD makes, without its r
                 One of these files that exists is replaced with --replace-media only
   --disk        the hard drive (disk5) instead of an image file: its size is the drive's. --identifier: "wrapper.py copy --list" shows it.
                 It is written block by block, read back and compared as "wrapper.py copy" does; exit status 3 says that it is incomplete
-  --ks          the Kickstart ROM image that the drive starts from (../boot/kickstarts.py base); without it the AROS ROM
+  --ks          the Kickstart ROM image that the drive starts from (../boot/kickstarts.py base), or AROS for the AROS ROM, the default with --aros; not
+                needed with Mac volumes only
   --p96, --archives, --kickstarts   what additions are made from; those whose files are missing are not among the ones that can be chosen
 
 wrapper.py cd makes an installer CD (../boot/mkcd.py):
   --hdf        a volume image, a system of the CD; NAME: what the installer calls it, by default the volume's own name.
-  --ks, --p96, --archives, --kickstarts   as for drive; the first three are needed. --out: the image, or a drawer for it.
+  --ks, --p96, --archives, --kickstarts   as for drive, without AROS; the first three are needed. --out: the image, or a drawer for it.
 
 wrapper.py copy copies a disk block by block, reads it back and compares it (../boot/blockcopy.py):
   DISK          disk5 or /dev/disk5, a whole one; a file of such a name is given as ./disk5
@@ -149,12 +155,10 @@ BOOT = os.path.join(ROOT, 'boot')
 sys.path[:0] = [LIB] * PACKED + [os.path.join(ROOT, 'wrapper'), BOOT]
 sys.modules.setdefault('wrapper', sys.modules[__name__])        # the modules that import this file get the running program
 import amivol               # amitools
-import formats, hosttool, kickstarts, layout, media, romedit, volumes
+import aros, formats, hosttool, kickstarts, layout, media, romedit, volumes
 from hosttool import Refused, read
 
 PARTS = os.path.join(BOOT, 'out', 'release')
-AROS_DIR = os.path.join(BOOT, 'rom', 'aros')
-KS_SIZE = 0x80000
 # Mac models: qemu machine, the ROM's stored checksum (its first long: the sum of its words from offset 4;
 # the checksum of the Mac ROM), the RAM of the qemu command in MB (boot/qemu.py MEM)
 MODELS = {'q800': dict(name='Quadra 800', machine='q800', rom_checksum=0xF1ACAD13, ram=64)}
@@ -184,14 +188,9 @@ def module(name, path):
 
 # ---- the Kickstart
 def kickstart(path):
-    """(the ROM image for the payload, its name): a Kickstart (512 KB), or the AROS ROM with its extension image (1 MB)"""
-    if path is None:
-        rom = read(os.path.join(AROS_DIR, 'aros-rom.bin'), 'the AROS ROM')
-        ext = read(os.path.join(AROS_DIR, 'aros-ext.bin'), "the AROS ROM's extension image")
-        if len(rom) != KS_SIZE or len(ext) != KS_SIZE:
-            raise Refused('Not accepted: %s (the AROS ROM and its extension image are 512 KB each)' % AROS_DIR)
-        return rom + ext, 'the AROS ROM (no --kickstart; %s, its licence in LICENSE and NOTICE.md there)' % AROS_DIR
-    return kickstarts.base(path, aros=True)
+    """(the ROM image for the payload, its name): a Kickstart (512 KB), or with aros.WORD the AROS ROM of the package kept, with its extension image (1 MB)"""
+    if path is None: raise Refused('Not given: a Kickstart. A ROM file, or %s for the AROS ROM (%s)' % (aros.WORD, aros.HOW))
+    return aros.rom() if path == aros.WORD else kickstarts.base(path)
 
 
 # ---- the Workbench volume
@@ -348,8 +347,8 @@ def target(to, scsi_id=None, ending='.hda'):
 
 
 def first_mb(parts=PARTS):
-    """the MB at which the first partition starts, with the AROS ROM; 28 without the compiled parts (measured)"""
-    try: return -(-mac_part(parts, kickstart(None)[0])[1]['total'] // layout.MB)
+    """the MB at which the first partition starts, with the AROS ROM; 28 without it or without the compiled parts (measured)"""
+    try: return -(-mac_part(parts, kickstart(aros.WORD)[0])[1]['total'] // layout.MB)
     except (Refused, OSError, ValueError): return 28
 
 
@@ -445,6 +444,9 @@ def use(out, drive=DRIVE_ID):
 
 
 def build(a):
+    if a.aros:
+        if a.hdf: raise Refused('Not accepted: --aros with --hdf (one volume)')
+        a.hdf, a.kickstart = aros.system(), a.kickstart or aros.WORD
     out = target(a.to, a.scsi_id, a.format)
     drive = drive_id(a.scsi_id, out)
     given = media.Media(a.media)
@@ -459,6 +461,7 @@ def build(a):
     if not HFS_MB <= a.hfs_mb <= HFS_MOST: raise Refused('Not accepted: --hfs-mb %d (%d to %d)' % (a.hfs_mb, HFS_MB, HFS_MOST))
     ks, ks_what = kickstart(a.kickstart)
     found = volumes.look(a.hdf) if a.hdf else None
+    if found and found.aros and not kickstarts.version(ks).aros: raise Refused('Not accepted: %s with this Kickstart (%s)' % (a.hdf, volumes.AROS_ONLY))
     if a.mac_rom: mac_rom(a.mac_rom, a.mac)
     kicks = kickstarts.collect(a.kickstarts)
     kickstarts.report(kicks)
@@ -714,6 +717,7 @@ def edit_kickstart(a):
 OTHERS = {'window': ('window', 'opens the window for all of this'),
           'drive': ('mkdisk', 'makes a hard drive with any number of partitions, in an image file or on an attached disk'),
           'cd': ('mkcd', 'makes an installer CD'),
+          'aros': ('aros', 'loads AROS, ROM and system, from the AROS project, and shows what is kept of it'),
           'copy': ('blockcopy', 'copies a disk block by block; lists the disks that may be written to')}
 
 
@@ -732,7 +736,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest='cmd', required=True, metavar='COMMAND')
     for name, (_, text) in OTHERS.items(): sub.add_parser(name, help=text)
     b = sub.add_parser('build', help='makes an image with one volume')
-    b.add_argument('--kickstart', help='the Kickstart it starts from (512 KB); without it the AROS ROM')
+    b.add_argument('--kickstart', help='the Kickstart it starts from (512 KB), or AROS: the AROS ROM (wrapper.py aros); not needed with --aros')
+    b.add_argument('--aros', action='store_true', help='the system of AROS (wrapper.py aros) as the volume')
     b.add_argument('--hdf', help='a volume image (FFS or OFS) for the Workbench partition; without it the hard drive has no Workbench partition')
     b.add_argument('--size', type=int, metavar='MB', help='the size of the hard drive in MB of 1,048,576 bytes (default with --workbench or --work: %d). '
                    'With one of the three the volume is copied file by file into a partition of its own size; without them it keeps its size and is the only partition' % DRIVE_MB)

@@ -11,6 +11,8 @@ OWN_ROM = 46                   # a system from this version on asks for a Kickst
 # drawers that only a startup file makes work: the words by which one does
 STARTED = (('Devs/Monitors', rb'monitors|loadmondrvs', 'the Mac display and the chip set monitors are not added at startup'),
            ('Devs/DOSDrivers', rb'dosdrivers', 'the CD-ROM drive and the Mac volumes are not mounted at startup'))
+# the package's README.txt: "None of the programs on this disk are expected to operate under any version of AmigaOS at this time"
+AROS_ONLY = 'AROS starts with the AROS ROM alone'
 NAME_MAX = 27                  # of a volume's name, with room for "_2" (amiga/installer.c give_name)
 
 
@@ -24,19 +26,20 @@ def number(data):
 class Found:
     """the volume in the image at path: its DosType in words, name, size and blocks in use, the version of its Libs/version.library (None without one),
     whether it has a Startup-Sequence, the drawers of STARTED that no file in S names, its links, files: the paths of its files in small letters,
-    user_startup: the text of S:User-Startup; namesakes: the files of its startup and settings that name the volume itself, with the number of
+    user_startup: the text of S:User-Startup; aros: it is AROS's system for m68k (its file AROS.boot); namesakes: the files of its startup and settings that name the volume itself, with the number of
     times"""
 
     def __init__(self, path, kind, vol):
         self.path, self.kind, self.name = path, kind, str(vol.vol.get_volume_name())
         self.size, self.used = os.path.getsize(path), vol.vol.get_used_blocks()
         self.version = number(vol.read(VERSION)) if vol.exists(VERSION) else None
+        self.aros = vol.exists('AROS.boot') and vol.read('AROS.boot').strip() == b'm68k'
         self.starts, self.links, paths = vol.exists(STARTUP), vol.links(), vol.files()
         self.files = {f.lower() for f in paths}
         self.user_startup = vol.read('S/User-Startup').decode('latin-1') if vol.exists('S/User-Startup') else ''
         texts = {f: vol.read(f) for f in paths if f.lower().startswith(('s/', 'prefs/env-archive/'))}
         startup = b'\n'.join(d for f, d in texts.items() if f.lower().startswith('s/') and f.count('/') == 1)
-        self.unstarted = [(d, why) for d, words, why in STARTED if not re.search(words, startup, re.I)]
+        self.unstarted = [(d, why) for d, words, why in STARTED if not re.search(words, startup, re.I) and not (self.aros and d == 'Devs/Monitors')]       # AROS's ROM starts them itself, C:AROSMonDrvs
         own = re.compile(rb'(?<![\w.])' + re.escape(self.name.encode('latin-1', 'replace')) + rb':', re.I)
         self.namesakes = {f: n for f, n in ((f, len(own.findall(d))) for f, d in texts.items()) if n}
 
@@ -49,14 +52,16 @@ class Found:
         return '%s volume "%s", %d MB, %d MB in use%s' % (self.kind, self.name, -(-self.size >> 20), -(-self.used // amivol.ALIGN), ', version %d.%d' % self.version if self.version else '')
 
     def runs(self, kickstart):
-        """whether the system is not made for a later Kickstart than this (version, revision)"""
+        """whether the system runs on this Kickstart (kickstarts.Version): AROS on its own ROM alone, another when it is not made for a later one"""
+        if self.aros or kickstart.aros: return kickstart.aros or not self.aros
         return not self.version or self.version[0] < OWN_ROM or self.version[0] <= kickstart[0]
 
     def notes(self, kickstart=None):
         """what keeps the system from starting with this Kickstart, (version, revision), or a part of the port from working on it: a line each"""
         out, of = [], ' on %s' % self.path
         if not self.starts: out.append('no %s%s: no Workbench is started from it' % (STARTUP, of))
-        if kickstart and not self.runs(kickstart):
+        if kickstart and self.aros and not kickstart.aros: out.append(self.path + ': ' + AROS_ONLY)
+        elif kickstart and not self.runs(kickstart):
             out.append('%s%s is version %d.%d and the Kickstart %d.%d: AmigaOS from version %d on is made for a Kickstart of its own version' % ((VERSION, of) + self.version + kickstart + (OWN_ROM,)))
         if self.starts: out += ['no file in S%s names %s: %s' % (of, d, why) for d, why in self.unstarted]
         if self.links: out.append('%d link%s%s: not copied (%s)' % (len(self.links), 's' if self.links[1:] else '', of, ', '.join(self.links[:3])))

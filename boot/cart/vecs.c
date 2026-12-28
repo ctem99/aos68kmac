@@ -1011,6 +1011,25 @@ static __attribute__((noinline, optimize("Os"))) void ci_turn(void)
 	if (ci_lc == cop_st && (!in_render || cl_k[1] == CRL(0x084))) return;
 	ci_n = 0; ci_lc = 1;
 }
+/* The list goes on under the same COP1LC: the moves before its first WAIT, on lines 0 and 1, are made as the frame begins, with the values they have then. A program that
+ * changes them behind the beam has its change shown a frame later; read at the render alone (copper_run: top), it was shown in this one */
+static u8 cop_tp;                            /* a frame has begun and cop_top is due: not while a list is read or drawn from; a render that is left has done
+                                              * with these moves from line 2 on */
+static __attribute__((noinline, optimize("Os"))) int cop_free(void) { return !in_render && !ci_rd && (!rnd_on || rnd_y > 1); }
+static __attribute__((noinline, optimize("Os"))) void cop_top(void)
+{
+	struct cslot *s = cl_s;
+	int i;
+	cop_tp = 0;
+	if (s) for (i = 0; i < 2; i++, s++) {
+		struct cev *e = s->ev;
+		const volatile u16 *p = (const volatile u16 *)(cop_st & chip_mask);
+		u32 n = 0;
+		if (s->key[0] == cop_st && !s->key[8]) for (; n < s->n && e->line < 2 && EV_REG(*e) == (*p & 0x1FFu); n++, e++, p += 2)
+			if (e->val != p[1]) { e->val = p[1]; s->ok = s->sok = 0; }
+		s->top = n;
+	}
+}
 /* the frame's end: the rest of its moves, unless done; in frame f the list runs again */
 static __attribute__((noinline, optimize("Os"))) void ci_end(u32 f)
 {
@@ -1022,7 +1041,8 @@ static __attribute__((noinline, optimize("Os"))) void ci_end(u32 f)
 	cop_jl = cop_j.n ? cop_j.n--, cop_j.line : 0;
 	cop_st = cop_1 = CRL(0x080); cop_2 = 0;
 	cop_sl = 0;
-	if (cl_s) cl_s[0].top = cl_s[1].top = 0;
+	cop_tp = 1;
+	if (cop_free()) cop_top();
 	ci_turn();
 }
 /* The time of a write to a sound register, or of a blit's start (b): the clock; for the copper's the start of its move's line
@@ -1732,11 +1752,12 @@ __attribute__((optimize("Os"))) void cus_late(void)
 	ir_show();
 	(void)wait_for(7, -1);
 }
-/* The list of a frame begun with another one, read by the tick: 1,700 moves take some 2 ms. So as a render reads it, at IPL 3 with ticks nested that
- * dispatch nothing */
+/* The list of a frame that has begun, by the tick before it dispatches anything: the first moves of one that goes on (cop_top), another one read. 1,700 moves
+ * take some 2 ms. So as a render reads it, at IPL 3 with ticks nested that dispatch nothing */
 static __attribute__((noinline, optimize("Os"))) void cop_read(void)
 {
-	if (in_render || ci_lc == COP_LC()) return;
+	if (cop_tp && cop_free()) cop_top();
+	if (in_render || ci_lc == cop_st || ci_lc == COP_LC()) return;
 	in_render = 1;
 	__asm__ volatile ("move.w #0x2300,%%sr" ::: "memory", "cc");
 	copper_run();
@@ -1763,7 +1784,8 @@ static __attribute__((noinline, optimize("Os"))) void rnd_run(int ipl)
 	}
 	in_render = 0;
 	dt += clk_since(t0);                         /* a full redraw can take longer than T2 */
-	if (rnd_on) { render_wait = 0; cop_read(); beam_live(); return; }     /* a frame that began in it: its list, its moves so far */
+	if (cop_tp || ci_lc != cop_st) cop_read();   /* a frame that began in it: its list, */
+	if (rnd_on) { render_wait = 0; beam_live(); return; }     /* its moves so far */
 	if (vbl_n != v0 && (~intena & 0x4020)) fld_late = 1;     /* else its VERTB was let in: VERTB_LATE tells */
 	{
 		rnd_clk += dt; if (dt > rnd_max) rnd_max = dt;
@@ -1859,7 +1881,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		}
 		beam_on(d, lines);
 		/* a frame begun with another list: its moves from the frame's start, not the last list's */
-		if (ci_lc != cop_st) cop_read();
+		if (cop_tp || ci_lc != cop_st) cop_read();
 		ci_apply(vpos_c);
 		if (con3_p) con3_see();
 		if (paula_tick(clk_c)) ev_new |= 1 << EV_AUD;       /* Paula up to now (paula.c) */
@@ -2622,7 +2644,7 @@ static COLD void relayout(u32 chip, u32 p96)
  * "cmp.l #LOC_MEM_UPPER,a3"); above 2 MB the bound becomes the layout's chip RAM size. Below 2 MB the
  * mirror ends the sizing (memmap.h). The AROS ROM tests chip RAM from 0 to 2 MB in 256 KB steps after
  * it has called the cartridge at $F00000 (arch/m68k-amiga/boot/rom_init.S: "move.l #0x00200000,%a1",
- * "move.l #0x00040000,%d0", "jsr __MemoryTest"; at $F801F8 in boot/rom/aros/aros-rom.bin): the same bound.
+ * "move.l #0x00040000,%d0", "jsr __MemoryTest"; at $F801F8 in the AROS ROM): the same bound.
  * Found again patched at a ColdReboot. */
 static COLD int patch_locmem(u32 lo, u32 chip)
 {
@@ -3984,6 +4006,7 @@ static __attribute__((noinline, optimize("Os"))) u32 cop_meet(u32 a, u32 b, u32 
 		u32 v = line << 8 & b & 0xFF00;
 		if (v > a) break;
 		if (v != (a & 0xFF00)) continue;
+		if ((a & 0xFE) >= beam_hcc && beam_hcc > 0xE2) continue;       /* no such place on a line: met as the next one begins */
 		if (h < (a & 0xFE)) h = a & 0xFE;
 		do { if ((h & b) >= (a & 0xFE)) goto met; } while ((h += 2) < beam_hcc);
 	}
@@ -4082,7 +4105,7 @@ again:
 		u16 a = *(volatile u16 *)pc, b = *(volatile u16 *)(pc + 2);
 		pc += 4;
 		sl += 2;
-		if (sl >= L->ns) { sl -= L->ns; if (++line >= fl) break; COP_L(); }
+		if (sl > L->ns) { sl -= L->ns; if (++line >= fl) break; COP_L(); }      /* the second word may take the line's last cycle: still this line's */
 		if (!(a & 1)) {
 			u16 reg = (u16)(a & 0x1FE);
 			if (reg < low) { cop_halt = 1; break; }     /* the copper halts (cop_low) */
@@ -5460,6 +5483,7 @@ static __attribute__((noinline, optimize("Os"))) int line_spr(const struct cop_l
 	for (; q < e; q++) {
 		u32 reg = EV_REG(*q);
 		if (reg >= 0x140 && reg < 0x180 && EV_PL(*q) >= SPR_LATE(reg)) spr_cut((u16)reg, q->val, 2 * cop_at(l, (int)EV_PL(*q) - 1));
+		else if (reg == 0x10C) spr_bank(q->val, 2 * cop_at(l, (int)EV_PL(*q) - 1));
 	}
 	return spr_cut_end();
 }
@@ -5905,6 +5929,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				else if (!nsl) nsl = e + 1;
 			}
 			else if (reg == 0x1FC) { if (pass) spr_fmode(ev[e].val); }
+			else if (reg == 0x10C) { if (!pass || nsl) ; else if (ev[e].reg >= lcm && !EV_LATE(ev[e])) nsl = e + 1; else spr_c4 = (u8)ev[e].val; }
 			else if (reg == 0x096) dmac = dma_set(dmac, ev[e].val);
 			e++;
 		}
@@ -6245,7 +6270,10 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			swiv = !chip_aga && !dpf && !ham && planes >= 5 && ((c2 >> 3) & 7) >= 5;
 			/* sprites finer than the playfield where a lores pixel is two of the Mac's, or colours changed within the line on AGA, which
 			 * shows them half a lores pixel later (chips/chips.c "colours within a line"): from here on a line of twice the pixels */
-			if (out && xs == 2 && !dbl && ((sm && (pw < (4 >> res) || (spr_fr & (0x10 >> res)))) || (nlc && chip_aga))) {
+			u32 k2;
+			int lcl = 0;                                     /* a colour that shows from the line's last pixels on (EV_LATE) */
+			if (out && s_multi && nxe == y + 1) for (k2 = e; k2 < nev && EV_LATE(ev[k2]); k2++) if (EV_REG(ev[k2]) - 0x180 < 0x40) { lcl = 1; break; }
+			if (out && xs == 2 && !dbl && ((sm && (pw < (4 >> res) || (spr_fr & (0x10 >> res)))) || ((nlc || lcl) && chip_aga))) {
 				fs = 1; st = lay = 0; xs = 1; res++;
 				w *= 2; wd *= 2; cut *= 2; cx *= 2; g0 *= 2; g1 *= 2; e0 *= 2; e1 *= 2;
 			}
@@ -6258,7 +6286,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			hk = ham ? 2 + (planes == 8) : ehb;                        /* what T->pal holds: pal_ehb */
 			hb = ham && fbdepth == 8 && clut_mode == 1;
 			/* colours changed within the line's pixels */
-			int lc = out && s_multi && (nlc || (nxe == y + 1 && EV_LATE(ev[e]))) && co ?
+			int lc = out && s_multi && (nlc || lcl) && co ?
 				co->lc_set(nlc, y, e, dmac, w, (hstart << res) + cut, res, hk | (hb ? LC_HB : 0) | (eshr ? LC_ES : 0) | (dec ? LC_DEC : 0)) : 0;
 			lpal = clut_direct || hb || lc ? 0 : T->pal;
 			if (out && ham) {

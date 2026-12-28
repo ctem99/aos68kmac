@@ -121,6 +121,8 @@ extern u8 *spr_cq;                       /* sprite.c Collisions on demand */
 extern int spr_cqm;
 extern u32 *spr_ent;                     /* in exec memory (vecs.c rnd_alloc) */
 void spr_cut(u16 reg, u16 v, int p);
+void spr_bank(u16 v, int p);
+extern u8 spr_c4;
 int spr_cut_end(void);
 extern int spr_ln;                      /* the line of spr_move's moves */
 int spr_dma(int y, int on);
@@ -316,7 +318,7 @@ extern u32 cpu_attn_real, cc_allow, cc_orig;
 extern const u8 cpu_cache_default[7];
 void cc_hook(void);
 
-#define BLOG_SIZE 32768                 /* RAM log ring (vecs.c blog_put, bootlog.c), power of 2; must match cart/link.ld BLOG_RING (0, no ring, in RELEASE=1) */
+#define BLOG_SIZE 16384                 /* RAM log ring (vecs.c blog_put, bootlog.c), power of 2; must match cart/link.ld BLOG_RING (0, no ring, in RELEASE=1) */
 /* Debug console (vecs.c). RELEASE: each call reduces to the evaluation of its arguments, so no log
  * text reaches the binary. */
 #ifdef RELEASE
