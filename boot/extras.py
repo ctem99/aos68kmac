@@ -40,7 +40,7 @@ GROUPS = (('Essentials', (('Tools', 'essential'), ('MacDisks', 'essential'), ('M
 AROS = {'Monitor': 'sets the monitors of AmigaOS, which AROS has not', 'Graphics': 'AROS has a driver of its own for Picasso96 cards, p96gfx.hidd',
         'DiskImages': 'AROS has a diskimage.device of its own', 'DiskImageGui': 'AROS has a program of its own for it', 'CD32': 'AROS has cd.device and lowlevel.library in its ROM',
         'AHI': 'AROS has an AHI of its own', 'AmiTCP': 'AROS has a TCP/IP stack of its own, AROSTCP', 'Modem': 'set up for AmiTCP', 'MIDI': 'AROS has a camd.library of its own',
-        'Printer': 'a driver for the printer.device of AmigaOS', 'Serial': 'AROS has SER1: and serial preferences of its own'}
+        'Kermit': 'its program shows nothing under AROS', 'Printer': 'a driver for the printer.device of AmigaOS', 'Serial': 'AROS has SER1: and serial preferences of its own'}
 
 
 KICKS = ('Software', 'Kickstarts', 'recommended')      # the group, name and level of the extra with the user's Kickstart files

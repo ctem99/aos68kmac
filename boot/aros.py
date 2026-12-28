@@ -15,7 +15,7 @@ import hashlib, json, os, re, shutil, struct, sys, tempfile, urllib.error, urlli
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import amivol, hosttool, media
+import amivol, blockcopy, hosttool, media
 from hosttool import Refused
 
 WORD = 'AROS'                                      # in place of a file: the ROM or the system of the package kept
@@ -210,7 +210,7 @@ def system(): return need().volume
 
 # ---- what is made of a package
 def _progress(what, share):
-    print('%s: %d %%' % (what, share), flush=True)
+    print(blockcopy.PROGRESS % share, what, flush=True)
 
 
 def _iso(path, work):
@@ -254,7 +254,9 @@ def _volume(cd, out, developer):
 def take(path, developer=False, url='', move=False):
     """the package at path (the zip, or its CD image) becomes the one kept: its ROM looked through, its system made a volume. move: path is a download in the drawer, and stays
     there; another file stays where it is and is asked for again only when the volume is to be made anew. The one kept before goes when all is done"""
-    at = drawer()
+    at, was = drawer(), kept()
+    if was and os.path.abspath(path) == was.package: url = url or was.url
+    move = move or os.path.dirname(os.path.abspath(path)) == os.path.abspath(at)
     try:
         os.makedirs(at, exist_ok=True)
         work = tempfile.mkdtemp(prefix='.work-', dir=at)
@@ -361,7 +363,7 @@ def command(argv, prog):
 def remake(k, developer):
     """the volume of the package kept with or without Developer"""
     if not os.path.isfile(k.package): raise Refused('Not found: %s (the package that the system is made from)' % k.package)
-    return take(k.package, developer, k.url, bool(k.url))
+    return take(k.package, developer)
 
 
 def lines(k):

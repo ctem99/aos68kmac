@@ -14,7 +14,7 @@ import tkinter as tk
 import tkinter.font
 from tkinter import filedialog, messagebox, ttk
 import wrapper as A
-import blockcopy, formats, hostdrives, hosttool, kickstarts, kickwin, layout, media, mkcd as CD, mkdisk as D, volumes
+import aros, blockcopy, formats, hostdrives, hosttool, kickstarts, kickwin, layout, media, mkcd as CD, mkdisk as D, volumes
 from hosttool import Refused
 
 NAME = 'aos68kmac'
@@ -39,8 +39,13 @@ TEXT = {
     'new': 'New Partition', 'delete': 'Delete Partition', 'whole': 'Use Entire Drive', 'fit': 'Fit Sizes', 'all': 'All', 'none': 'None', 'recommended': 'Recommended', 'update': 'Update List',
     'replace': 'Replace', 'end': 'End Build', 'endcopy': 'End Copy', 'cancel': 'Cancel', 'about': 'About %s', 'quit': 'Quit', 'copy': 'Copy',
     # what a field takes, as long as it is empty
-    'takes': 'Accepted: %s', 'takes.default': 'Accepted: %s. Default: %s', 'aros': 'AROS ROM', 'noadditions': 'none, without %s', 'graphics': 'Mac Graphics', 'archived': 'Internet (AmiTCP), Mac MIDI Ports, Kermit File Transfer, Disk Image Files, Disk Image Window and AHI Sound',
-    'takes.p96': 'Picasso96 2.0, LhA archive or drawer', 'takes.kickstart': 'Kickstart image', 'takes.macrom': 'ROM image of the %s', 'takes.qemu': '%s with the machine %s',
+    'takes': 'Accepted: %s', 'takes.default': 'Accepted: %s. Default: %s', 'noadditions': 'none, without %s', 'graphics': 'Mac Graphics', 'archived': 'Internet (AmiTCP), Mac MIDI Ports, Kermit File Transfer, Disk Image Files, Disk Image Window and AHI Sound',
+    'takes.p96': 'Picasso96 2.0, LhA archive or drawer', 'takes.kickstart': 'Kickstart image', 'takes.kickstart.drive': 'Accepted: Kickstart image; %s: the ROM of AROS (below)', 'takes.macrom': 'ROM image of the %s', 'takes.qemu': '%s with the machine %s',
+    # AROS (../boot/aros.py)
+    'aros': 'AROS', 'aros.none': 'Not there: AROS for 68k Amigas, ROM and system. Accepted: its latest release, by download from the AROS project; its package, AROS-...-amiga-m68k-boot-iso.zip',
+    'aros.is': '%s. Package: %s', 'aros.latest': 'Latest Release...', 'aros.package': 'Package...', 'aros.use': 'Use for Image', 'aros.developer': 'Drawer Developer (for programmers, about 300 MB)',
+    'aros.asked': 'Latest release: being looked for', 'aros.same': '%s\nThe latest release: %s', 'aros.ask': '%s\n\nROM and system are loaded into %s.', 'aros.ask.newer': '%s\n\nIt takes the place of the one there: %s, in %s.',
+    'aros.download': 'Download', 'aros.busy': 'AROS: being loaded', 'aros.taking': 'AROS: being read', 'aros.stopped': 'Not loaded: AROS (ended)', 'aros.cd': 'Not accepted: AROS for an installer CD (the installer gives the hard drive the Kickstart of the CD)',
     'takes.volumes': 'Accepted: volume images (FFS or OFS)', 'media': 'Floppy and CD images', 'column.media.is': 'Contents',
     'takes.media': 'Accepted: floppy images of 880 KB, raw or compressed, and one CD image (2048-byte or raw sectors, alone or by its .cue or .ccd). '
                    'The first floppy image is in DF0: when the Mac starts; all lie on the partition Floppies, from which they are changed. A CD gets a boot floppy disk where its files have one',
@@ -133,7 +138,7 @@ def fields(model):
     same = lambda text: lambda kind: text
     names = ', '.join(n for _, n in CD.ARCHIVES)
     f = {
-        'kickstart': (same(x['kickstart']), 'file', CD.kickstart, either(x['takes.kickstart'], x['aros']), CD.KS),
+        'kickstart': (same(x['kickstart']), 'file', lambda p: A.kickstart(p)[1], lambda kind: x['takes.kickstart.drive'] % aros.WORD if kind == 'drive' else x['takes'] % x['takes.kickstart'], CD.KS),
         'p96': (same(x['p96']), 'both', lambda p: x['p96.is'] % len(CD.picasso96(p)), either(x['takes.p96'], x['noadditions'] % x['graphics']), A.module('p96_install', os.path.join(A.BOOT, 'p96', 'install.py')).P96),
         'archives': (same(x['archives']), 'folder', CD.archives, either(names, x['noadditions'] % x['archived']), CD.ARCHIVES_AT),
         'macrom': (same(x['macrom']), 'file', lambda p: A.mac_rom(p, model()), takes(lambda: x['takes.macrom'] % A.MODELS[model()]['name']), None),
@@ -145,7 +150,7 @@ def fields(model):
 EMULATOR = ('macrom', 'qemu')
 MADE_OF = ('kickstart', 'p96', 'archives', 'volumes', 'kicks')        # what the partitions and their additions are read from
 # the kinds of image and what a build of each is held back without
-PAGES = {'drive': (), 'cd': ('kickstart', 'p96', 'archives', 'volumes')}
+PAGES = {'drive': ('kickstart',), 'cd': ('kickstart', 'p96', 'archives', 'volumes')}
 # the tabs in the order of the work: the kinds of image that each has a meaning for, and its fields
 TABS = {'volumes': (('drive', 'cd'), ('kickstart',)), 'media': (('drive',), ()), 'partitions': (('drive',), ()), 'compat': (('drive', 'cd'), ('p96', 'archives')), 'kicks': (('drive', 'cd'), ()),
         'target': (('drive', 'cd'), ()), 'emulator': (('drive', 'cd'), EMULATOR), 'copy': (('drive', 'cd'), ())}
@@ -386,10 +391,10 @@ class Made:
         except OSError as e: return TEXT['notread'] % '%s (%s)' % (path, e.strerror)
 
     def first(self, ks):
-        """the MB before the first partition; as measured without the compiled parts"""
-        if hosttool.lacking(D.BUILD, hosttool.PARTS): return 27 if ks else 28
-        at = (ks and self.stamp(ks), self.stamp(os.path.join(D.BUILD, 'cart.bin')))
-        if at not in self.parts: self.parts[at] = D.mac_part(D.BUILD, ks or None)[1]
+        """the MB before the first partition; as measured without a Kickstart or the compiled parts"""
+        if not ks or hosttool.lacking(D.BUILD, hosttool.PARTS): return 28 if ks == aros.WORD else 27
+        at = (self.stamp(aros.need().rom if ks == aros.WORD else ks), self.stamp(os.path.join(D.BUILD, 'cart.bin')))
+        if at not in self.parts: self.parts[at] = D.mac_part(D.BUILD, ks)[1]
         return self.parts[at]
 
     def read(self, paths, ks, p96, archives, kicks):
@@ -458,6 +463,7 @@ class Partitions:
         if not ok: self.error = got
         else:
             images, adds, self.plan.full = got
+            self.plan.rom = self.win.kickstart_version()
             self.refused = {p: i for p, i in images.items() if not isinstance(i, D.Image)}
             self.plan.use([i for i in images.values() if isinstance(i, D.Image)], adds)
             for p, on in zip(self.plan.parts, self.kept):
@@ -753,8 +759,6 @@ class Additions:
         if self.at not in rows or None in rows and not self.many: self.at = rows[0] if rows else None
         self.many = None in rows
         self.names()
-        keys = tuple((a.key, a.title) for a in self.parts.plan.adds)
-        if keys != self.drawn: self.draw_marks(keys)
         self.show()
 
     def names(self):
@@ -764,10 +768,15 @@ class Additions:
         for p in rows: self.list.insert('end', TEXT['allparts'] if p is None else TEXT['numbered'] % (plan.parts.index(p) + 1, p.name))
         if rows: self.list.selection_set(rows.index(self.at))
 
+    def offered(self):
+        """the additions made for what is on one of the volumes selected at least (mkdisk.Plan shown)"""
+        plan, parts = self.parts.plan, self.chosen()
+        return [a for a in plan.adds if not parts or any(a in plan.shown(p) for p in parts)]
+
     def draw_marks(self, keys):
         for x in self.frame.winfo_children(): x.destroy()
         self.marks, self.drawn = {}, keys
-        adds = sorted(self.parts.plan.adds, key=lambda a: a.place)
+        adds = sorted(self.offered(), key=lambda a: a.place)
         groups = list(dict.fromkeys(a.group for a in adds))
         for n, g in enumerate(groups):
             f = ttk.Frame(self.frame)
@@ -784,10 +793,13 @@ class Additions:
     def show(self):
         if not hasattr(self, 'list'): return
         parts, plan = self.chosen(), self.parts.plan
+        keys = tuple((a.key, a.title) for a in self.offered())
+        if keys != self.drawn: self.draw_marks(keys)
         for k, m in self.marks.items():
-            a, on = plan.add[k], sum(k in p.on for p in parts)
-            m.state(['!alternate', 'selected' if on == len(parts) and on else '!selected'])
-            if 0 < on < len(parts): m.state(['alternate'])
+            of = [p for p in parts if plan.add[k] in plan.shown(p)]
+            a, on = plan.add[k], sum(k in p.on for p in of)
+            m.state(['!alternate', 'selected' if on == len(of) and on else '!selected'])
+            if 0 < on < len(of): m.state(['alternate'])
             m.state(['disabled' if a.essential or not parts or all(plan.missing(p, k) for p in parts) else '!disabled'])
         for g in self.gadget.values(): g.configure(state='normal' if parts and self.marks else 'disabled')
         self.tell(self.key)
@@ -795,7 +807,8 @@ class Additions:
     def tell(self, key):
         """the text of an addition, with what it needs, what is missing beside it or why it cannot be chosen (installer.c)"""
         self.key, plan, parts = key, self.parts.plan, self.chosen()
-        a = plan.add.get(key)
+        a = plan.add.get(key) if key in self.marks else None
+        if a: parts = [p for p in parts if a in plan.shown(p)]
         if not a: return self.text.configure(text='' if parts else TEXT['nowb'], foreground=HINT)
         lack = next((x for p in parts for x in [plan.lacks(p, key)] if x), None)
         why = next((p.open[key] for p in parts if key in p.open and key not in p.on), None)
@@ -1146,6 +1159,87 @@ class BlockCopy:
     def saved(self): return dict(path=self.slot.value(), to=self.drawer.get(), name=self.name.get())
 
 
+class Aros:
+    """AROS for an image, on the tab Volumes: what of it is kept beside the tool (../boot/aros.py), its latest release, a package that is there. ROM and system are taken from
+    the same package; the network is used when Latest Release is chosen, and nothing is loaded before the user has seen what and from where"""
+
+    def __init__(self, win, page):
+        self.win, self.turn, self.frame = win, 0, ttk.LabelFrame(page, text=TEXT['aros'], padding=(10, 4, 10, 6))
+        self.text = win.text(self.frame, 95)
+        self.text.pack(anchor='w')
+        g = ttk.Frame(self.frame)
+        g.pack(anchor='w', pady=(6, 0))
+        self.gadget = {k: ttk.Button(g, text=TEXT['aros.' + k], command=c) for k, c in (('use', self.use), ('latest', self.latest), ('package', self.package))}
+        for b in self.gadget.values(): b.pack(side='left', padx=(0, 6))
+        self.developer = tk.BooleanVar(win.root)
+        self.mark = ttk.Checkbutton(g, text=TEXT['aros.developer'], variable=self.developer, command=self.remake)
+        self.mark.pack(side='left', padx=(6, 0))
+        self.asking = False
+        self.read()
+
+    @property
+    def out(self): return self.win.out
+
+    def read(self):
+        self.kept = k = aros.kept()
+        self.developer.set(bool(k and k.developer))
+        self.text.configure(text=TEXT['aros.is'] % (k, k.name) if k else TEXT['aros.none'], foreground=GOOD if k else HINT)
+        self.gadgets()
+
+    def gadgets(self):
+        mine, free = self.win.child and self.win.owner is self, not self.win.child and not self.asking
+        for k, b in self.gadget.items(): b.configure(state='normal' if free and (k != 'use' or self.kept) else 'disabled')
+        self.mark.configure(state='normal' if free and self.kept and os.path.isfile(self.kept.package) else 'disabled')
+        self.gadget['latest'].configure(text=TEXT['stop'] if mine else TEXT['aros.latest'], state='normal' if mine and not self.win.stopping or free else 'disabled')
+
+    def use(self):
+        """the system as a volume image of the list, with its ROM"""
+        self.win.slots['kickstart'].var.set(aros.WORD)
+        self.win.volumes.add([self.kept.volume])
+
+    def latest(self):
+        if self.win.child: return self.win.stop()
+        self.asking, self.turn = True, self.turn + 1
+        self.win.outcome(TEXT['aros.asked'], HINT)
+        self.gadgets()
+        self.win.work(self.turn, self, aros.latest)
+
+    def answer(self, turn, ok, got):
+        self.asking = False
+        self.gadgets()
+        if not ok: return self.win.outcome(got, BAD)
+        lines, k = '\n'.join(got.lines()), self.kept
+        if k and k.name == got.name: return self.win.outcome(TEXT['aros.same'] % (k, got.name), GOOD)
+        self.win.outcome('', '')
+        ask = TEXT['aros.ask.newer'] % (lines, k, aros.drawer()) if k else TEXT['aros.ask'] % (lines, aros.drawer())
+        if not self.win.child and self.win.ask.confirm(self.win.root, TEXT['aros'], ask, TEXT['aros.download']): self.start(['--download'], 'aros.busy')
+
+    def package(self):
+        p = self.win.ask.file(TEXT['aros'], self.win.folder_of(''))
+        if p: self.start(['--from', p], 'aros.taking')
+
+    def remake(self):
+        """the volume again with or without Developer, from the package kept"""
+        self.start(['--from', self.kept.package], 'aros.taking')
+
+    def start(self, args, text):
+        self.built = None, TEXT['aros'], None, None
+        self.win.launch(['aros'] + args + ['--developer'] * self.developer.get(), self)
+        if self.win.child: self.outcome(TEXT[text], HINT)
+        self.gadgets()
+
+    def now_stopping(self): self.gadgets()
+
+    def ended(self, status, stopped):
+        self.read()
+        self.outcome(*((str(self.kept), GOOD) if status == 0 else (TEXT['aros.stopped'], NOTE) if stopped else (self.out.last() or TEXT['failed'] % (TEXT['aros'], status), BAD)))
+        w = self.win
+        if w.slots['kickstart'].value() == aros.WORD: w.slots['kickstart'].changed()
+        if self.kept and self.kept.volume in w.volumes.paths(): w.volumes.changed()
+
+    def outcome(self, text, colour): self.win.outcome(text, colour)
+
+
 class Window:
     def __init__(self, root, dialogs=None):
         self.root, self.ask = root, dialogs or Dialogs()
@@ -1347,6 +1441,7 @@ class Window:
         g.pack(fill='x')
         g.columnconfigure(1, weight=1)
         self.draw_field(g, 'kickstart', 'volumes')
+        self.aros = Aros(self, f)
 
     def draw_partitions(self, f):
         self.sizes.draw(f)
@@ -1635,6 +1730,7 @@ class Window:
         for k, f in self.targets.items(): f.pack(fill='x') if k == kind else f.pack_forget()
         for f, on, how in ((self.additions_frame, kind == 'drive', dict(fill='both', expand=True, pady=(8, 0))), (self.empty_drive, kind == 'cd', dict(fill='x', pady=(8, 0), before=self.start_gadget))):
             f.pack(**how) if on else f.pack_forget()
+        self.aros.frame.pack(fill='x', pady=(8, 0)) if kind == 'drive' else self.aros.frame.pack_forget()
         self.volume_name.grid() if kind == 'cd' else self.volume_name.grid_remove()       # the installer's name for a volume
         at = self.tab.get() if self.tab.get() in there else there[0]
         for k, f in self.frames.items(): self.tabs.tab(f, state='normal' if k in there else 'hidden')
@@ -1652,10 +1748,15 @@ class Window:
         return os.path.expanduser('~')
 
     def kickstart_version(self):
-        """(version, revision) of the Kickstart chosen, without one of the AROS ROM; None when it cannot be read"""
+        """the kickstarts.Version of the Kickstart chosen; None when none is or it cannot be read"""
         s = self.slots['kickstart']
-        try: return kickstarts.version(A.kickstart(s.value() or None)[0]) if s.state in ('ok', 'empty') else None
+        try: return kickstarts.version(A.kickstart(s.value())[0]) if s.state == 'ok' else None
         except hosttool.Refused: return None
+
+    def kickstart_file(self):
+        """the file in the field Kickstart, '' for the AROS ROM"""
+        p = self.slots['kickstart'].value()
+        return '' if p == aros.WORD else p
 
     def choose_model(self, key):
         """the model decides the Mac ROM accepted, the qemu machine and --mac"""
@@ -1734,7 +1835,7 @@ class Window:
         if not self.child: self.gadgets()
         lists, sizes, on = {'volumes': self.volumes, 'kicks': self.kicks, **({'media': self.disks} if kind == 'drive' else {})}, self.sizes, kind == 'drive'
         state = {**{k: self.slots[k].state for k in READ}, **{k: s.state for k, s in lists.items()}}
-        bad, missing = [k for k, s in state.items() if s == 'bad'], [k for k in PAGES[kind] if state[k] == 'empty']
+        bad, missing = [k for k, s in state.items() if s == 'bad'], [k for k in PAGES[kind] if state[k] == 'empty' and not (kind == 'drive' and self.sizes.plan.bare)]
         if not self.on_drive(): missing += [(n, kind) for n, v in (('drawer', self.to[kind]), ('name', self.name[kind])) if not v.get().strip()]
         elif not disk and not self.drives.busy: missing.append('drives')
         wrong = ['partitions'] if on and not sizes.busy and (sizes.error or sizes.why) else []
@@ -1742,6 +1843,8 @@ class Window:
         said = lambda ks: ', '.join(TEXT['to.drive'] if k == 'drives' else label(TEXT[k[0]]) if isinstance(k, tuple) else self.title(k) if k in self.fields else lists[k].title for k in ks)
         if bad: return self.sum_up(TEXT['bad'] % said(bad), BAD, bad[0])
         if missing: return self.sum_up(TEXT['missing'] % said(missing), NOTE, missing[0])
+        for k, on_cd in (('kickstart', self.slots['kickstart'].value() == aros.WORD), ('volumes', any(s.found.aros for s in self.volumes.systems))):
+            if kind == 'cd' and on_cd: return self.sum_up(TEXT['aros.cd'], BAD, k)
         if 'reading' in state.values() or on and sizes.busy or self.on_drive() and not disk: return self.sum_up(TEXT['reading'], HINT)
         if wrong: return self.sum_up(sizes.error or (sizes.why if sizes.why in sizes.refused.values() else TEXT['bad'] % sizes.why), BAD, 'partitions')
         self.sum_up(TEXT['measuring'], HINT)
@@ -1804,6 +1907,7 @@ class Window:
         q = there and not formats.packed(self.plan[0]) and all(self.slots[k].state == 'ok' for k in EMULATOR) and not self.emulator
         self.start_gadget.configure(state='normal' if q else 'disabled')
         self.copy.gadgets()
+        self.aros.gadgets()
 
     # ---- the build
     def command(self, out):

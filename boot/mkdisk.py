@@ -352,7 +352,15 @@ OPTIONS = {WORK: '--work', MAC: '--mac', NONE: '--unformatted'}      # the conte
 
 # ---- the drive
 def mac_part(build, ks):
-    """(the Mac part, hfswrite.Volume, MB before the first partition) from the Kickstart ks (wrapper.py kickstart)"""
+    """(the Mac part, hfswrite.Volume, MB before the first partition) from the Kickstart ks (wrapper.py kickstart); None, for a drive with Mac volumes only: its maps
+    and driver alone"""
+    if ks is None:
+        try: part, entry, head = MK.load_driver(os.path.join(build, 'macdrv.bin'))
+        except OSError as e: raise Refused('Not read: %s (compiled part: %s)' % (e.filename, e.strerror))
+        struct.pack_into('>I', entry, 4, 2)
+        img = bytearray(MK.HFS_START * layout.B)
+        for at, d in ((0, head), (1, MK.pm_entry(1, 63, b'Apple', b'Apple_partition_map', 0x37, 2)), (2, entry), (MK.DRV_START, part)): img[at * layout.B:at * layout.B + len(d)] = d
+        return img, layout.MAC_FIRST
     try: img, lay = MK.disk_parts(build, A.kickstart(ks)[0])
     except OSError as e: raise Refused('Not read: %s (compiled part: %s)' % (e.filename, e.strerror))
     return img, -(-len(img) // (MB * layout.B))
@@ -422,7 +430,7 @@ def build(plan, spare, out, ks=None, parts=BUILD, disk=None, files=(), replace=F
     order, work, beside = plan.order(), tempfile.mkdtemp(prefix='mkdisk-'), None
     try:
         mac, first = mac_part(parts, ks)
-        if first != plan.full: raise Refused('Not completed: the Mac part (%d MB, %d expected)' % (first, plan.full))
+        if first != plan.full and not plan.bare: raise Refused('Not completed: the Mac part (%d MB, %d expected)' % (first, plan.full))
         images = filled(plan, order, spare, work, parts)
         if out: beside = tempfile.mkdtemp(prefix='.mkdisk-', dir=os.path.dirname(out))      # the image takes its name when it is whole
         tmp = os.path.join(beside if out and not formats.packed(out) else work, 'image.hda')
@@ -556,7 +564,8 @@ def command(argv, prog):
         hosttool.not_an_input(out, files)
         hosttool.free(out, a.replace)
         media.free(taken, out, a.replace_media, files)
-    rom, ks = kickstart(a.ks)
+    bare = a.partitions and all(k == MAC for k, _ in a.partitions) and not taken      # nothing starts from it
+    rom, ks = (None, None) if bare and not a.ks else kickstart(a.ks)
     p96 = CD.picasso96(a.p96) if a.p96 else None
     kicks = kickstarts.collect(a.kickstarts)
     kickstarts.report(kicks)
@@ -564,7 +573,7 @@ def command(argv, prog):
     hosttool.need_parts(a.build, hosttool.PARTS, 'cdparts')
     images = [Image(p) for p in given]
     for i in images: print('\n'.join(['Volume: %s: %s' % (i.path, i.text)] + i.found.notes(rom)), flush=True)
-    print('Starts from: %s' % ks, flush=True)
+    if ks: print('Starts from: %s' % ks, flush=True)
     adds, spare = additions(images, p96, a.archives, kicks, a.build)
     plan = Plan(images, adds, disk.size >> 20 if disk else a.size or A.DRIVE_MB, mac_part(a.build, a.ks)[1], taken)
     plan.fixed, plan.rom = bool(disk), rom
