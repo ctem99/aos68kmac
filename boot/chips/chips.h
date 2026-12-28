@@ -117,6 +117,9 @@ struct ch_cart {
 	/* the display window */
 	int *idl_left;                                  /* so many idle frames from now one goes through its lines all the same; 0: none */
 
+	/* the board's picture or the chips' (p96/front.h) */
+	unsigned int *cop_st;                           /* the copper's list */
+
 	/* colours within a line */
 	unsigned int **rgbl;                            /* a line of long pixels, and free for the border when the frame is drawn */
 	unsigned char **spc;                            /* the colour indexes of the line's sprite pixels (rtab's spx: their places) */
@@ -184,6 +187,9 @@ struct ch_ops {
 	void (*dw_scan)(const struct cev *ev, unsigned int a, unsigned int b, const unsigned short *r, unsigned int dm);
 	                                                /* the scanned frame's windows; ev[a, b): from the first move of DIWSTRT, DIWSTOP or DIWHIGH to the last */
 	const struct dw_run *dw_run;                    /* they: from line to line, behind the last one a line that no frame has */
+
+	/* the board's picture or the chips' */
+	int (*rf_look)(unsigned int dm);                /* before each render, dm DMACON: may change RTGINFO[6]; 1: the picture shown was switched since the last one */
 
 	/* colours within a line */
 	struct lcol *lcol;                              /* the moves of colours on a line, LCOL_N (vecs_render) */
