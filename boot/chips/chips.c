@@ -211,6 +211,8 @@ static u32 cw_b0, cw_b1;                        /* the last redraw's first and l
 static u16 cw_t2; static u8 cw_go;              /* VIA timer 2 at the last write of a burst; it went on as the redraw began */
 #define CW_BEAM (CRL(0x004) >> 8 & 0x7FF)       /* a tick old at most */
 #define CW_LINES (*cc->ci_frame * *cc->rnd_nl + CW_BEAM)
+/* a redraw hid the line of a write just now: its end is near, or it is under way still */
+#define CW_HID() (*cc->rnd_on ? CW_LINES - cw_b0 > CW_NEAR : cw_b1 - cw_b0 > CW_NEAR && CW_LINES - cw_b1 < CW_NEAR + 4)
 #define SP_BORD(c0, c3) (((c3) & 0x22) == 2 && ((c0) & 1) && *cc->chip_aga)
 static int bd_runs(const struct cev *ev, u32 nev, const u16 *r, int direct, u32 dm)
 {
@@ -796,7 +798,7 @@ static __attribute__((noinline)) void cw_start(int l3)
 	int lo = *cc->s_firstp, hi = *cc->s_lastp, bad = (l3 &= cw_own) && cw_l0 == CW_NOLN;
 	if (lo < 0 || lo > 0x2C) lo = 0x2C;
 	if (hi < 0x2C + 256) hi = 0x2C + 256;
-	cw_bc = 0;
+	cw_bc = cw_go = 0;
 	if (!bad && (int)ln + 5 >= lo && (int)ln <= hi) {
 		cc->beam_live();
 		f = *cc->ci_frame; ln = CW_BEAM;
@@ -810,7 +812,7 @@ static __attribute__((noinline)) void cw_start(int l3)
 				while (c->l.n) c->cnt[c->l.e[--c->l.n].key] = 0;
 				c->fr = f;
 			}
-			bad = !l3 && cw_b1 - cw_b0 > CW_NEAR && CW_LINES - cw_b1 < CW_NEAR + 4;
+			bad = !l3 && CW_HID();
 			cw_bc = !bad; cw_bi = c->l.n;
 			cw_tol = cw_bl == 2 || (*cc->vbr_virt0 && !(*(const u16 *)*cc->trap_fr & 0x0700)) ? 1 : CW_FAR;
 		}
@@ -833,7 +835,7 @@ static u32 cw_line(void)
 		if (cw_l0 == CW_NOLN) known = 0;
 		else t = cw_l0 + (u16)(cw_t0 - bmc->t2()) / CW_LCK;
 		ln = t <= ln + CW_NEAR ? t : 0;
-	} else if (cw_b1 - cw_b0 > CW_NEAR && CW_LINES - cw_b1 < CW_NEAR + 4) known = 0;
+	} else if (CW_HID()) known = 0;
 	if (!known) ln = *cc->cop_jl;
 	if (ln < CJ_TOP) return 0;
 	j->n = f - at <= 4 && cw_dist(ln, j->line) <= CW_NEAR ? 4 : 0;
@@ -1289,11 +1291,17 @@ static int sp_fill(u8 *L, int a, int b, int w, int x0, int res, u32 am, int out)
  * A frame that is not drawn has the hits of the last drawn one. What a frame has behind its last read is taken over
  * when the next one is drawn (cx_new): of CX_KEEP frames after a read, so that a program which read CLXDAT once, at its start,
  * does not pay for it ever after; a later read has the hits of those and of the last drawn frame.
+ * A handler can read amid a render (cart/vecs.c "A render beside the program"): the lines not drawn yet have the hits of the frame drawn
+ * before (cx_old), for which, for CX_KEEP frames after such a read, all kept lines are worked out as the next render begins. The first such read
+ * goes to the line the render has come to, and a later one on from there.
  * A program's first read has no read before it: it gives the whole frame as it was drawn, and the next frame goes through
  * the renderer even if nothing changed, for its lines' words. */
 #define CX_KEEP 50
 #define cw ((volatile u16 *)0x00DFE000)                    /* the custom page's writable alias (cart/chip.c) */
 static u16 cx_hit[MAXROWS];                                /* per line: the bits found */
+static u16 cx_old[MAXROWS];                                /* and those of the frame drawn before, for a read amid a render: */
+static int cx_lim = MAXROWS;                               /* the lines from here on are not drawn yet */
+static u32 cx_half;                                        /* the last such read's frame */
 static u16 cx_acc;                                         /* those the next read gives already, */
 static u32 cx_f, cx_n;                                     /* of the lines before line cx_n of frame cx_f */
 static u32 cx_rd;                                          /* the last read's frame */
@@ -1324,7 +1332,7 @@ static __attribute__((noinline)) void cx_add(int a, int b)
 	for (; q < e; q += ((const struct cx *)(const void *)q)->len)
 		if (((const struct cx *)(const void *)q)->y + ((const struct cx *)(const void *)q)->n > a) break;
 	cx_at = q; cx_al = a;
-	for (y = a; y < b; y++) cx_acc |= cx_hit[y];
+	for (y = a; y < b; y++) cx_acc |= y < cx_lim ? cx_hit[y] : cx_old[y];
 	*cc->spr_clxp = &cx_acc;
 	for (; q < e; q += ((const struct cx *)(const void *)q)->len) {
 		const struct cx *const c = (const struct cx *)(const void *)q;
@@ -1356,26 +1364,29 @@ static int cx_zero(const u16 *r, u16 *to)
 	*to |= 1;
 	return 1;
 }
+static void cx_lines(int old);
 static u16 *cx_new(void)
 {
 	const u32 f = *cc->ci_frame;
 	u16 *h = 0;
+	int i;
 	if (*cc->clx_rd) {
 		if (f != cx_f && f - cx_rd < CX_KEEP) cx_to(f, 0);
+		if (f - cx_half < CX_KEEP) { cx_lines(1); for (i = 0; i < MAXROWS; i++) cx_old[i] = cx_hit[i]; }
 		h = cx_clear();
 	}
 	cx_at = 0;
 	*cc->spr_clxp = cc->spr_clx;
 	return h;
 }
-static void cx_pin(void)
+static void cx_lines(int old)                             /* old: all of them */
 {
 	u8 *q = *cc->spr_cq, *const e = q + *bmc->spr_cqn;
-	const int all = e - q > *cc->spr_cqm - CX_MAX;     /* no room for the next line: none stays */
+	const int all = old || e - q > *cc->spr_cqm - CX_MAX;     /* no room for the next line: none stays */
 	u16 *const at = *cc->spr_clxp;
 	int b0 = 0;
 	cx_at = 0;
-	if (q == e) { cx_clear(); cx_acc = 0; return; }
+	if (q == e) { if (!old) { cx_clear(); cx_acc = 0; } return; }
 	for (; q < e; q += ((struct cx *)(void *)q)->len) {
 		struct cx *const c = (struct cx *)(void *)q;
 		if (!all && !c->np) continue;
@@ -1393,15 +1404,24 @@ static void cx_pin(void)
 	*cc->spr_cqp = 0;
 	if (all) *bmc->spr_cqn = 0;
 }
+static void cx_pin(void) { cx_lines(0); }
 static void cx_read(void)
 {
 	const u32 f = *cc->ci_frame;
+	int n;
 	if (!*cc->clx_rd) {
 		*cc->clx_rd = 1; *cc->last_sig = 0;
 		cx_clear(); cx_acc = *cc->spr_clx; cx_f = f - 2;
 	}
 	if (*cc->spr_cqp) cx_pin();
-	cx_to(f, (int)(*(volatile u32 *)&CW(0x004) >> 8 & 0x7FF));
+	n = (int)(*(volatile u32 *)&CW(0x004) >> 8 & 0x7FF);
+	if (*cc->rnd_on) {                                 /* a frame half drawn */
+		cx_lim = *cc->rnd_y;
+		if (f - cx_half < CX_KEEP) cx_to(f, n);
+		else if (f != cx_f || n > cx_lim) cx_to(cx_f, cx_lim);
+		else cx_to(f, n);
+		cx_lim = MAXROWS; cx_half = f;
+	} else cx_to(f, n);
 	cx_rd = f;
 	CW(0x00E) = cx_acc | 0x8000;                       /* bit 15: "not used" */
 	cx_acc = 0;

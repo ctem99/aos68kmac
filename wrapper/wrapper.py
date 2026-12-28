@@ -1,33 +1,33 @@
 #!/usr/bin/env python3
-r"""aosmac.py: the image tool: bootable disk images of AmigaOS for a 68040 Macintosh and installer CDs, built from the user's own files, and the copy of a
+r"""wrapper.py: the image tool: bootable disk images of AmigaOS for a 68040 Macintosh and installer CDs, built from the user's own files, and the copy of a
 disk. This is the command line, and the only file of the tool that is run; aos68kmac.command and aos68kmac.bat beside it open its window.
 
-usage: aosmac.py window
-       aosmac.py build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--size MB] [--workbench MB] [--work MB]
+usage: wrapper.py window
+       wrapper.py build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--size MB] [--workbench MB] [--work MB]
                     [--kickstarts FILE...] [--media IMAGE... [--replace-media]] [--hfs-mb MB]
                     [--mac-rom ROM [--qemu PROGRAM] [--script]] [--to IMAGE] [--replace] [--format ENDING] [--scsi-id ID]
                     [--mac q800] [--parts DIR] [--make-parts]
-       aosmac.py drive (--to IMAGE | --disk DISK --identifier TEXT)
+       wrapper.py drive (--to IMAGE | --disk DISK --identifier TEXT)
                     [--volume IMAGE | --work | --mac | --unformatted]... [--none] [--media IMAGE... [--replace-media]]
                     [--size MB] [--sizes LIST] [--names NAME/NAME...] [--extras LIST[/LIST...]] [--start N]
                     [--ks ROM] [--p96 ARCHIVE_OR_DRAWER] [--archives DRAWER] [--kickstarts FILE...]
                     [--replace] [--format ENDING] [--scsi-id ID] [--build DIR] [--make-parts]
-       aosmac.py cd --out ISO --ks ROM --hdf HDF [NAME] [--hdf HDF [NAME]]... --p96 ARCHIVE_OR_DRAWER --archives DRAWER
+       wrapper.py cd --out ISO --ks ROM --hdf HDF [NAME] [--hdf HDF [NAME]]... --p96 ARCHIVE_OR_DRAWER --archives DRAWER
                     [--kickstarts FILE...] [--replace] [--build DIR] [--make-parts] [--work DIR] [--keep]
-       aosmac.py copy --list
-       aosmac.py copy --from FILE --to DISK --identifier TEXT
-       aosmac.py copy --from DISK --to DISK --identifier TEXT
-       aosmac.py copy --from DISK --to FILE [--replace]
-       aosmac.py qemu --mac-rom ROM (IMAGE | --cd ISO [--disk IMAGE] [--disk-mb MB]) [--floppy ADF] [--scsi-id ID]
+       wrapper.py copy --list
+       wrapper.py copy --from FILE --to DISK --identifier TEXT
+       wrapper.py copy --from DISK --to DISK --identifier TEXT
+       wrapper.py copy --from DISK --to FILE [--replace]
+       wrapper.py qemu --mac-rom ROM (IMAGE | --cd ISO [--disk IMAGE] [--disk-mb MB]) [--floppy ADF] [--scsi-id ID]
                    [--qemu PROGRAM] [--script [--replace]] [--start]
-       aosmac.py list FILE [--name NAME] [--free] [--dump ADDRESS [BYTES]] [--search TEXT] [--search-bytes HEX] [--compare FILE]
-       aosmac.py export FILE --to FILE [--name NAME] [--adapted] [--size 256|512|1024] [--swap] [--pair] [--replace]
-       aosmac.py edit FILE [--name NAME] CHANGE... [--extract MODULE FILE] [--save-changes FILE] [--to FILE] [--replace]
+       wrapper.py list FILE [--name NAME] [--free] [--dump ADDRESS [BYTES]] [--search TEXT] [--search-bytes HEX] [--compare FILE]
+       wrapper.py export FILE --to FILE [--name NAME] [--adapted] [--size 256|512|1024] [--swap] [--pair] [--replace]
+       wrapper.py edit FILE [--name NAME] CHANGE... [--extract MODULE FILE] [--save-changes FILE] [--to FILE] [--replace]
 
-aosmac.py window opens the window for all of this (window.py); its builds and copies are the commands drive, cd and copy.
+wrapper.py window opens the window for all of this (window.py); its builds and copies are the commands drive, cd and copy.
 
-aosmac.py build makes an image with one volume:
-  --kickstart  a Kickstart image (../aos68kmac/README.md "Inputs"; kickstarts.py base): taken or refused by what is in it. Without
+wrapper.py build makes an image with one volume:
+  --kickstart  a Kickstart image (../wrapper/README.md "Inputs"; kickstarts.py base): taken or refused by what is in it. Without
                it the image boots the AROS ROM (AROS_DIR: aros-rom.bin at $F80000, aros-ext.bin at $E00000; its
                LICENSE and NOTICE.md in the same drawer).
   --hdf        an FFS or OFS volume image (DosType DOS\0 to DOS\7, no Rigid Disk Block). Read, never written: the image gets a copy. Any
@@ -52,7 +52,7 @@ aosmac.py build makes an image with one volume:
                The files are made beside the image; the command and the script of --mac-rom start them with it. One that exists is replaced
                with --replace-media only.
   --mac-rom    the Mac ROM of the model (its stored checksum, MODELS); with it the qemu command that runs the image is
-               printed (aos68kmac/README.md "qemu": qemu 11.1.2 and the patch it needs). The image is built without it.
+               printed (wrapper/README.md "qemu": qemu 11.1.2 and the patch it needs). The image is built without it.
                --qemu: the qemu program in that command; --script: the command as a script beside the image (script_name).
   --to         the image file, or a drawer for HD00_512.hda (the default name: BlueSCSI's HDxy_512.hda, SCSI ID x,
                LUN y, 512-byte sectors; bluescsi.com/docs/Usage); default HD00_512.hda in the current drawer. A name that ends
@@ -66,7 +66,7 @@ aosmac.py build makes an image with one volume:
   --parts      the compiled parts (PARTS): "make RELEASE=1 parts" puts them in boot/out/release, the default; the
                packed tool (../tools/pack.py) has its own. --make-parts: that make first, where the compiler is.
 
-aosmac.py drive makes the hard drive that the installer CD makes, without its run on the Mac (../boot/mkdisk.py):
+wrapper.py drive makes the hard drive that the installer CD makes, without its run on the Mac (../boot/mkdisk.py):
   --volume, --work, --mac, --unformatted   the partitions in the order of their numbers, each as often as wanted: a volume image, copied file by file; an empty
                 AmigaDOS volume; an empty HFS volume; a partition that AmigaOS asks to be formatted. Without one: a Work partition. --none: no partition
   --sizes       their MB, divided by commas; an empty place or left out: the installer's proposal (twice the files plus 100 MB, the empty ones the rest)
@@ -80,16 +80,16 @@ aosmac.py drive makes the hard drive that the installer CD makes, without its ru
   --media       floppy images and one CD image, of a system's own installer or any other (../boot/media.py): the drive gets the partition Floppies at its end, and
                 the files that start them are made beside the image file. Without partitions given: the empty partitions Workbench and Work for the installer.
                 One of these files that exists is replaced with --replace-media only
-  --disk        the hard drive (disk5) instead of an image file: its size is the drive's. --identifier: "aosmac.py copy --list" shows it.
-                It is written block by block, read back and compared as "aosmac.py copy" does; exit status 3 says that it is incomplete
+  --disk        the hard drive (disk5) instead of an image file: its size is the drive's. --identifier: "wrapper.py copy --list" shows it.
+                It is written block by block, read back and compared as "wrapper.py copy" does; exit status 3 says that it is incomplete
   --ks          the Kickstart ROM image that the drive starts from (../boot/kickstarts.py base); without it the AROS ROM
   --p96, --archives, --kickstarts   what additions are made from; those whose files are missing are not among the ones that can be chosen
 
-aosmac.py cd makes an installer CD (../boot/mkcd.py):
+wrapper.py cd makes an installer CD (../boot/mkcd.py):
   --hdf        a volume image, a system of the CD; NAME: what the installer calls it, by default the volume's own name.
   --ks, --p96, --archives, --kickstarts   as for drive; the first three are needed. --out: the image, or a drawer for it.
 
-aosmac.py copy copies a disk block by block, reads it back and compares it (../boot/blockcopy.py):
+wrapper.py copy copies a disk block by block, reads it back and compares it (../boot/blockcopy.py):
   DISK          disk5 or /dev/disk5, a whole one; a file of such a name is given as ./disk5
   --identifier  the identifier of the disk that is written to (--list shows it): its brand and size, HITACHI_10GB. Nothing is written
                 without it, letter for letter
@@ -97,10 +97,10 @@ aosmac.py copy copies a disk block by block, reads it back and compares it (../b
   --replace     replaces FILE when it exists; without it that one is not changed
   --list        the disks that may be written to (../boot/hostdrives.py: never the system's, this program's, the source's), with their identifiers
 
-aosmac.py qemu prints the command for an image, or for an install CD with a hard disk image to install on: --disk,
+wrapper.py qemu prints the command for an image, or for an install CD with a hard disk image to install on: --disk,
 made empty with --disk-mb when it is not there (default: the CD's name with "-disk.hda"); --floppy: a floppy image for DF0:. --start runs it.
 
-aosmac.py list, export and edit work on a Kickstart alone, without building an image (../boot/romedit.py). FILE: a ROM file (its rom.key beside it), a
+wrapper.py list, export and edit work on a Kickstart alone, without building an image (../boot/romedit.py). FILE: a ROM file (its rom.key beside it), a
 disk image or install CD that these tools made, a volume image, or a disk image with volumes that have Kickstarts in Devs/Kickstarts, each also
 compressed as .gz, .zip or .xz; --name says which one when there are several. A file that is read is never written, one that exists is replaced with --replace only.
   list         the Kickstarts in FILE; for one alone, or with --name, its header, checksum and modules. --free: the free room too; --dump: bytes in
@@ -146,8 +146,8 @@ LIB = os.path.join(HERE, 'lib')                    # in the packed tool (../tool
 PACKED = os.path.isdir(LIB)
 ROOT = LIB if PACKED else os.path.dirname(HERE)
 BOOT = os.path.join(ROOT, 'boot')
-sys.path[:0] = [LIB] * PACKED + [os.path.join(ROOT, 'aos68kmac'), BOOT]
-sys.modules.setdefault('aosmac', sys.modules[__name__])        # the modules that import this file get the running program
+sys.path[:0] = [LIB] * PACKED + [os.path.join(ROOT, 'wrapper'), BOOT]
+sys.modules.setdefault('wrapper', sys.modules[__name__])        # the modules that import this file get the running program
 import amivol               # amitools
 import formats, hosttool, kickstarts, layout, media, romedit, volumes
 from hosttool import Refused, read
@@ -167,7 +167,7 @@ WORKBENCH = 'Workbench'       # the empty partition that an installer is to fill
 DRIVE_MB = 512                # the size of the hard drive when --size does not say it
 HFS_MB, HFS_MOST = 24, 1000   # the Mac volume of the image: the size without --hfs-mb (with the save states' files), and the largest (../boot/mkimage.py HFS_MB)
 DISK_MB = 512                 # an empty hard disk for the installation in qemu: the systems of a CD and room for more
-# the qemu patch the images need (aos68kmac/README.md "qemu"): the AROS ROM reads PCR with MOVEC at its start, which
+# the qemu patch the images need (wrapper/README.md "qemu"): the AROS ROM reads PCR with MOVEC at its start, which
 # stock qemu 11.1.2 ends with "Unimplemented control register read 0x808"; the Kickstart image needs none
 QEMU_PATCH = 'qemu-m68k-movec-68040.patch'
 BLUESCSI_NAME_MAX = 64       # bluescsi.com/docs/Usage (2026-12-11): longer file names are refused
@@ -564,7 +564,7 @@ def build(a):
 
 def show_qemu(args, script, notes):
     for n in notes: print(n)
-    print('qemu 11.1.2 with boot/qemupatches/%s (aos68kmac/README.md "qemu"):' % QEMU_PATCH)
+    print('qemu 11.1.2 with boot/qemupatches/%s (wrapper/README.md "qemu"):' % QEMU_PATCH)
     print('  ' + qemu_command(args))
     if script: print('The command as a script: %s' % script)
 
@@ -647,7 +647,7 @@ def export_kickstart(a):
     return 0
 
 
-# the changes of "aosmac.py edit" in the order given: option, the names of its values (those from the second number on may be left out), the command line's help
+# the changes of "wrapper.py edit" in the order given: option, the names of its values (those from the second number on may be left out), the command line's help
 CHANGES = (('off', ('MODULE',), 1, 'switches a module off'), ('on', ('MODULE',), 1, 'switches a module on'), ('set', ('MODULE', 'FIELD', 'VALUE'), 3, 'changes the version, type, priority, flags, name or id of a module'),
            ('header', ('VERSION.REVISION', 'ADDRESS'), 1, 'changes the version in the ROM header'), ('put', ('ADDRESS', 'HEX'), 2, 'changes bytes'), ('remove', ('MODULE',), 1, 'removes a module'),
            ('move', ('MODULE', 'ADDRESS'), 1, 'moves a module'), ('add', ('FILE', 'ADDRESS'), 1, 'adds a module from a file'), ('exchange', ('MODULE', 'FILE', 'ADDRESS'), 2, 'replaces a module by a file'),
@@ -721,14 +721,14 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] in OTHERS:
         if argv[0] == 'window':
-            argparse.ArgumentParser(prog='aosmac.py window', description='Opens the window: hard drives, installer CDs, copies of disks, Kickstart export and editor.').parse_args(argv[1:])
+            argparse.ArgumentParser(prog='wrapper.py window', description='Opens the window: hard drives, installer CDs, copies of disks, Kickstart export and editor.').parse_args(argv[1:])
             tk = importlib.import_module('_tkinter').TK_VERSION if importlib.util.find_spec('_tkinter') else ''
             if not tk or tuple(map(int, tk.split('.'))) < (8, 6):
                 sys.exit('Not found: tkinter with Tk 8.6 or later for %s (Python %d.%d%s)' % ((sys.executable,) + sys.version_info[:2] + (', Tk ' + tk if tk else '',)))
             return importlib.import_module('window').main()
-        return importlib.import_module(OTHERS[argv[0]][0]).main(argv[1:], 'aosmac.py ' + argv[0])
-    ap = argparse.ArgumentParser(prog='aosmac.py', description='Builds bootable AmigaOS disk images for a 68040 Macintosh and installer CDs; copies disks; '
-                                 'lists, exports and changes the Kickstart in a file. "aosmac.py COMMAND --help" shows the options of a command.')
+        return importlib.import_module(OTHERS[argv[0]][0]).main(argv[1:], 'wrapper.py ' + argv[0])
+    ap = argparse.ArgumentParser(prog='wrapper.py', description='Builds bootable AmigaOS disk images for a 68040 Macintosh and installer CDs; copies disks; '
+                                 'lists, exports and changes the Kickstart in a file. "wrapper.py COMMAND --help" shows the options of a command.')
     sub = ap.add_subparsers(dest='cmd', required=True, metavar='COMMAND')
     for name, (_, text) in OTHERS.items(): sub.add_parser(name, help=text)
     b = sub.add_parser('build', help='makes an image with one volume')

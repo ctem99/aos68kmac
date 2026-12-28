@@ -35,9 +35,9 @@ zeros of the save states' slot files, about 20 MB, which the installer writes: l
 Partition images are copied file by file (amitools Repacker: names, protection bits, comments and dates kept)
 into volumes of their used size plus 1 % and 256 blocks, in whole MB.
 
-It is the command "aosmac.py cd" (../aos68kmac/aosmac.py has its options); the Makefile runs this file for "make cd".
+It is the command "wrapper.py cd" (../wrapper/wrapper.py has its options); the Makefile runs this file for "make cd".
 Python: build_cd(out, build, ks, systems, work) returns the layout (mkcd.Layout). What the window
-(../aos68kmac/window.py) asks before a build: kickstart, systems, installer_base, picasso96, archives, size, target; after it: use."""
+(../wrapper/window.py) asks before a build: kickstart, systems, installer_base, picasso96, archives, size, target; after it: use."""
 import argparse, os, re, shutil, struct, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))

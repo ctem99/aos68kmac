@@ -111,12 +111,12 @@ Host side:
     make RELEASE=1 single AMIGA_PART=<hdf>        # out/release/HD0_512-single.hda
     make RELEASE=1 scan                           # trace scan of out/release again
     make RELEASE=1 cd CD_ARGS='--hdf <hdf> ...'   # install CD: docs/install.md "Install CD"
-    make RELEASE=1 parts && python3 -I ../aos68kmac/aosmac.py build --kickstart <rom> --hdf <hdf> [--p96 <archive>]
+    make RELEASE=1 parts && python3 -I ../wrapper/wrapper.py build --kickstart <rom> --hdf <hdf> [--p96 <archive>]
                                                   # one image from the user's files: docs/release.md "Image tool"
-    python3 -I ../aos68kmac/aosmac.py drive --to <image> ...
+    python3 -I ../wrapper/wrapper.py drive --to <image> ...
                                                   # installed on the host, with the installer's choices: docs/install.md "Installation on the host"
-    python3 -I ../aos68kmac/aosmac.py copy --list # attached disks copied block by block: ../aos68kmac/README.md "Copy"
-    python3 ../aos68kmac/aosmac.py window         # the window for these tools: ../aos68kmac/README.md "aos68kmac, the window"
+    python3 -I ../wrapper/wrapper.py copy --list # attached disks copied block by block: ../wrapper/README.md "Copy"
+    python3 ../wrapper/wrapper.py window         # the window for these tools: ../wrapper/README.md "aos68kmac, the window"
 
 Trace scan: every output of a release build. A hit fails the build (docs/release.md).
 
