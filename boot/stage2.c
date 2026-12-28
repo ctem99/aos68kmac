@@ -222,6 +222,12 @@ static u32 aros_patch(u8 *rom)
 			}
 		}
 	}
+	{	/* a place that another build of the ROM words differently is named, its change missing */
+		static const char what[8][44] = { "timer waits for the TOD", "debug output", "Zorro III configuration", "motherboard RAM scan",
+			"TT registers", "RomTags to be disabled", "ICR reads", "trackdisk.device RomTag" };
+		static const u8 due[8] = { 2, 1, 1, 1, 1, 3, 2, 1 };
+		for (k = 0; k < 8; k++) if ((n >> (4 * k) & 15) < due[k]) { puts_("[s2] AROS ROM: not found, or fewer than expected: "); puts_(what[k]); puts_("\n"); }
+	}
 	return n;
 }
 
