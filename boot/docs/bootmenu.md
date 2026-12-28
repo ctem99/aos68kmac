@@ -64,6 +64,13 @@ Display Mode:
   Mac restarts once into it.
 - A mode that the driver does not offer, or a restart that did not select it, leaves the Mac's mode as it is.
 - Mac.card offers the mode the Mac runs in to Picasso96: 8 bits CLUT, 16 bits R5G5B5 or 32 bits A8R8G8B8.
+- The chip set's display takes the depth set here and changes none by itself:
+
+  | Bits | Colours of the chip set's display | Video RAM at 640 x 480 |
+  |---|---|---|
+  | 8 | 256 of a frame exact, more than that by a palette made for the frame (cartridge.md "Colours on 8-bit video") | 307,200 bytes |
+  | 16 | every one, HAM too, at 5 bits a gun | 614,400 bytes |
+  | 32 | every one exact | 1,228,800 bytes |
 
 Module, stub and call table. The menu is a module on the startup disk, not part of the cartridge:
 
