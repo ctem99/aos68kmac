@@ -52,7 +52,7 @@ Probe sets:
 | `SERIAL [EXTLOOP]` | SCC read registers and baud rates, serial.device units, the MIDI clock at both ports ("MIDI clock" below), channel A internal loopback at 300-57600 baud (characters, errors, measured rate); `EXTLOOP`: the same through a loopback plug | channel A, only while serial.device unit 0 is closed; channel B (clock only), only with the debug console off and unit 1 closed; loader set-up restored |
 | `TIMERS` | VIA1 T1 latch, VIA2 T2, the cartridge tick, timer.device E-clock, CIA TOD, DateStamp over 1 s of VIA1 T2; timer.device requests; clock chip against the system time | none |
 | `ADB [SECS=n]` | Talk R3 of addresses 1-15 (handler IDs), then every Talk reply with data for n seconds (5 by default) | none |
-| `SCSI [FILES] [WRITETEST=<drawer> WRITE] [SIZE=KB]` | Per ID 0-6: INQUIRY (vendor-specific bytes), unit serial number, TEST UNIT READY, REQUEST SENSE in words, READ CAPACITY, MODE SENSE pages (geometry, caching, Apple page `$30`, BlueSCSI page `$31`). Rates: READ(10) at 512 bytes, 8 KB and 64 KB per command with errors and retries; CMD_READ. BlueSCSI Toolbox (after page `$31`): capabilities, device types, working drawer, debug flag, CD images | none; `FILES`: shared file count and list (the firmware creates its shared drawer when absent); `WRITETEST`: writes, reads back and deletes HWProbe.tmp in the drawer |
+| `SCSI [FILES] [WRITETEST=<drawer> WRITE] [SIZE=KB]` | The 53C96's clock as measured, the registers set by it. Per ID 0-6: INQUIRY (vendor-specific bytes), unit serial number, TEST UNIT READY, REQUEST SENSE in words, READ CAPACITY, MODE SENSE pages (geometry, caching, Apple page `$30`, BlueSCSI page `$31`). Rates: READ(10) at 512 bytes, 8 KB and 64 KB per command with errors and retries; CMD_READ. BlueSCSI Toolbox (after page `$31`): capabilities, device types, working drawer, debug flag, CD images | none; `FILES`: shared file count and list (the firmware creates its shared drawer when absent); `WRITETEST`: writes, reads back and deletes HWProbe.tmp in the drawer |
 | `SCSI UNIT=id DEBUGLOG=0\|1 NEXTCD=n WRITE` | Toolbox debug flag (`$D6`) and next CD image (`$D8`) of that ID | BlueSCSI settings |
 | `DAYNA [SCAN]` | DaynaPORT by INQUIRY (Dayna or AmigaNET, type 3). `$09`: MAC address and counters. `$1C`/04: current Wi-Fi network, BSSID, RSSI, channel. `$1C`/02, 03: scan state and results. `SCAN`: a new scan (`$1C`/01). SANA-II view through daynaport.device: device query, station address, global and type statistics, online state | `SCAN`: Wi-Fi scan; opening daynaport.device |
 | `CACHE` | ALU loop, reads, writes and a copy timed on VIA1 T2: caches as found, data cache off, both off, the test buffer write-through and copyback | CACR and the buffer's page descriptors, restored |
@@ -719,7 +719,7 @@ Part 2, the ROM left (IPL 7, the test's vector table, MMU off, I/O non-cachable 
 | Sound | chip registers and FIFO rate; 440 Hz on the left only, 880 Hz on the right only; sound input (Gestalt: present or not; the level is not measured: no record interface of the sound chip is known) |
 | Clock chip, parameter RAM | read directly (VIA1 serial lines) against the ROM's view |
 | ADB | Talk R3 of addresses 1-15 (polled VIA1 shift register) |
-| SCSI | 53C96 registers, bus scan, selection timeout of a free ID, INQUIRY with parity checking, read rate, the scratch area write test |
+| SCSI | 53C96 clock with the registers set by it (devices.md "SCSI chip clock"), 53C96 registers, bus scan, selection timeout of a free ID, INQUIRY with parity checking, read rate, the scratch area write test |
 | Floppy | controller parameter RAM (on a SWIM2 its late and early times, by the high digits, the bits the chip keeps), the clock of a SWIM2, drive, disk, motor speed, recalibration, seek, track 0 capture; the write test on cylinder 79 only with W and S |
 | Ethernet | SONIC PROM and MAC loopback |
 | Slot ROMs | read again |
@@ -734,7 +734,7 @@ qemu (q800, 11.1): every part runs. Not modelled, so that the items fail or stay
 |---|---|
 | Cache timing | no cache |
 | SCC | baud rates: characters move at once; RR15 |
-| 53C96 | selection timeout; Quadra 800 SCSI rates |
+| 53C96 | clock, selection timeout; Quadra 800 SCSI rates |
 | Floppy drive | register sets only: no motor, index or data |
 | Slot cards | slot 0 only, without a CRC in its format block; one more with bench.md "A second display" |
 | Sound input | |

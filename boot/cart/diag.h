@@ -160,6 +160,9 @@ enum dx_id {
 	/* adb.c: ADB transactions given up because no interrupt came (ADB_WAIT); development builds: 1 or 2 makes the next
 	 * interrupt in A_SENDING or A_READING one that did not come (bench/adbtest) */
 	D_ADB_LOST, D_ADB_DROP,
+	/* scsi.c: the SCSI chip's clock (espclk.h struct espclk): VIA clocks of the measure, kHz by them (0: none), the conversion
+	 * factor, time-out and Configuration 3 registers as set */
+	D_ESP_CLK,
 	D_COUNT
 };
 /* the render's parts (D_RND_PART), in their order: its entry, the registers and the copper run; the signatures and the

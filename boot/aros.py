@@ -87,7 +87,7 @@ def check_rom(rom, of):
     if len(rom) != 2 * HALF: raise Refused('Not accepted: %s (%s and %s have %d bytes together, not 1 MB)' % (of, ROM, EXT, len(rom)))
     if rom[0x18:0x20] != b'AROS ROM': raise Refused('Not accepted: %s (%s is not the AROS ROM)' % (of, ROM))
     lacks = ['%s (found: %d, needed: %d)' % (p, n, least) for p, n, least in places(rom) if n < least]
-    if lacks: raise Refused('Not accepted: %s (its ROM does not start on a Macintosh with this version of the tool. Not found in it: %s)' % (of, '; '.join(lacks)))
+    if lacks: raise Refused('Not accepted: %s (its ROM cannot be adapted to the Macintosh; not found in it: %s)' % (of, '; '.join(lacks)))
 
 
 def built(rom):
@@ -156,7 +156,7 @@ def latest():
             url = LISTING + '%s/%s/Binaries' % (FOLDER, d)
             out = _releases(_text(url), url)[0]
             if out: break
-        else: raise Refused('Not found: a package of AROS for m68k (looked through at %s: %s)' % (PAGE, ', '.join(days) or 'no nightly builds'))
+        else: raise Refused('Not found: a package of AROS for m68k (searched at %s: %s)' % (PAGE, ', '.join(days) or 'no nightly builds'))
     return max(out, key=lambda r: r.day)
 
 
@@ -193,7 +193,7 @@ HOW = 'wrapper.py aros --download loads ROM and system from the AROS project'
 
 def need():
     k = kept()
-    if not k: raise Refused('Not there: AROS (%s; --from takes a package that is there)' % HOW)
+    if not k: raise Refused('Not loaded: AROS (%s; --from takes a package file)' % HOW)
     return k
 
 
@@ -339,7 +339,7 @@ def command(argv, prog):
     ap = argparse.ArgumentParser(prog=prog, description='AROS for m68k, ROM and system: loads the latest release of the AROS project, or takes a package that is there, and keeps it beside the tool. '
                                  'Without an option: what is kept, and what the latest release is.')
     ap.add_argument('--download', action='store_true', help='loads the latest release (%s), when it is not the one kept' % (HOST + '/files' + FOLDER))
-    ap.add_argument('--from', dest='file', metavar='FILE', help='takes a package that is there: AROS-...-amiga-m68k-boot-iso.zip or its %s' % ISO)
+    ap.add_argument('--from', dest='file', metavar='FILE', help='takes a package file: AROS-...-amiga-m68k-boot-iso.zip or its %s' % ISO)
     ap.add_argument('--developer', action='store_true', help='the system with its drawer Developer (about 300 MB); alone: the package kept, made anew with it')
     ap.add_argument('--offline', action='store_true', help='shows what is kept, and does not ask for the latest release')
     a = ap.parse_args(argv)
@@ -350,7 +350,7 @@ def command(argv, prog):
     elif a.download:
         r = latest()
         for l in r.lines(): print(l, flush=True)
-        if k and k.name == r.name and k.developer == a.developer: print('Kept already: %s' % k.name)
+        if k and k.name == r.name and k.developer == a.developer: print('No change: %s' % k.name)
         else: k = download(r, a.developer)
     elif a.developer and k and not k.developer: k = remake(k, True)
     elif a.developer and not k: need()

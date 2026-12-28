@@ -936,26 +936,26 @@ int vol_flush(struct vol *v)
 
 /* The words of the RO_ reasons, for the console and the packet side's requester: lines of at most 52 characters, which fit a
  * screen of 512 dots in the system's font */
-#define RO_CHECK "Disk First Aid or Disk Utility on the Macintosh checks and\nrepairs it. After that it can be changed."
-#define RO_BACKUP "The disk may be faulty or write protected. Make a\nbackup of the volume, then check it with Disk First\nAid or Disk Utility."
+#define RO_CHECK "Disk First Aid or Disk Utility on the Macintosh\nchecks and repairs it. It is writable after that."
+#define RO_BACKUP "Possible causes: disk faulty or write protected.\nThe volume is to be backed up, then checked with\nDisk First Aid or Disk Utility."
 const struct rotext ro_text[RO_COUNT] = {
 	[RO_NONE]       = { "", "" },
-	[RO_OPTION]     = { "its mount entry has no WRITE option", "With the word WRITE in the Control line of the entry\nin DEVS:DOSDrivers it can, from the next start on." },
-	[RO_DEVICE]     = { "its disk is write protected", "Without that protection it can be changed." },
-	[RO_NOWRITER]   = { "writing on HFS+ volumes is not installed", "The extra \"Writing on HFS+ Volumes\" of the install CD\nadds it, from the next start on." },
-	[RO_OTHERBUILD] = { "the extra that writes HFS+ is of another version", "Install the extras \"CD and Macintosh Volumes\" and\n\"Writing on HFS+ Volumes\" again from one CD." },
-	[RO_LOCKED]     = { "it is locked", "Once it is unlocked on the Macintosh it can be changed." },
-	[RO_UNCLEAN]    = { "it was not unmounted cleanly", RO_CHECK },
-	[RO_FAULTS]     = { "it has faults, and it was not unmounted", RO_CHECK },
-	[RO_JOURNAL]    = { "its journal holds unfinished changes", RO_CHECK },
-	[RO_NOJOURNAL]  = { "its journal is not set up yet", "The Macintosh does that when it mounts the volume." },
-	[RO_VERSION]    = { "its format is of an unknown version", "Its files can be read and copied." },
-	[RO_NUMBERS]    = { "its file numbers are used up", "Its files can be copied to a newly made volume." },
+	[RO_OPTION]     = { "no WRITE option in its mount entry", "Writable from the next start on with the word WRITE\nin the Control line of its entry in DEVS:DOSDrivers." },
+	[RO_DEVICE]     = { "disk write protected", "Writable without the write protection." },
+	[RO_NOWRITER]   = { "writing on HFS+ volumes not installed", "Writable from the next start on with the extra\n\"Writing on HFS+ Volumes\" of the install CD." },
+	[RO_OTHERBUILD] = { "the extra that writes HFS+ is of another version", "The extras \"CD and Macintosh Volumes\" and \"Writing\non HFS+ Volumes\" are to be installed from one CD." },
+	[RO_LOCKED]     = { "volume locked", "Writable once it is unlocked on the Macintosh." },
+	[RO_UNCLEAN]    = { "not unmounted cleanly", RO_CHECK },
+	[RO_FAULTS]     = { "faults in the volume, not unmounted", RO_CHECK },
+	[RO_JOURNAL]    = { "unfinished changes in its journal", RO_CHECK },
+	[RO_NOJOURNAL]  = { "its journal is not set up", "The Macintosh sets it up when it mounts the volume." },
+	[RO_VERSION]    = { "unknown version of its format", "Its files can be read and copied." },
+	[RO_NUMBERS]    = { "its file numbers are used up", "Its files can be copied to a new volume." },
 	[RO_HEADER]     = { "its volume header is damaged", RO_CHECK },
 	[RO_SECOND]     = { "its two volume headers differ", RO_CHECK },
-	[RO_CATALOG]    = { "its catalog is not as expected", RO_CHECK },
+	[RO_CATALOG]    = { "unknown format of its catalog", RO_CHECK },
 	[RO_WRITE]      = { "a change could not be written", RO_BACKUP },
-	[RO_MEMORY]     = { "there was too little free memory", "With more free memory it can be changed after the\nnext start." },
+	[RO_MEMORY]     = { "not enough free memory", "Writable after the next start with more free memory." },
 	[RO_READ]       = { "a part of it could not be read", RO_BACKUP },
 };
 

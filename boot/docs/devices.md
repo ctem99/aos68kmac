@@ -99,6 +99,35 @@ second keys.
 - Paddles: POTGO's START bit counts POT0DAT up, a line a count, to the place of the mouse (0 to 255 each way, kept at the ends). Port 2 has no paddles;
   POT1DAT stays 0.
 
+## SCSI chip clock (53C96)
+
+Clock conversion factor and selection timeout registers: set by the chip's clock, measured once per start at the chip's first set-up, before the drives
+are searched (espclk.h; macscsi.device and the hardware test).
+
+| Subject | Data |
+|---|---|
+| Rule | "All timings longer than 400 ns depend on this register correctly agreeing with the CLK frequency" (NCR 53C94/95/96 data sheet, February 1990, "Clock Conversion") |
+| Quadra 800, board | 20 MHz through R103 or 40 MHz through R101, one of the two fitted (drawing 051-0063 rev. C, sheet 16) |
+| Quadra 800, ROM $F1ACAD13 | factor 5, timeout register 167, the values for 25 MHz ($D1E3C, $D1E42; Mac OS source SCSIMgrHW96BIOS.a) |
+| Linux mac_esp.c, NetBSD | 16.5 MHz |
+| Values the ROM leaves in the chip | not readable: both registers are write-only (data sheet, table 7) |
+| Measure | selection of ID 7, the Mac's own ID, with factor 5 and timeout register 16: 655,360 periods of the chip's clock until the timeout, timed on VIA1 timer 2 |
+| Duration | 40 ms at 16.5 MHz, 33 at 20, 26 at 25, 16 at 40; bus held: given up after 60 ms; blurred by an interrupt of the processor for more than 0.5 ms: repeated, 3 runs at most |
+| No sensible result | the ROM's values |
+| Report | console line `[scsi] chip clock`; `HWProbe SCSI`, `HWProbe CART`; hardware test, item "53C96 clock" |
+| In qemu | the chip ends a selection without an answer at once, whatever the registers hold: no result, the ROM's values |
+
+| Clock measured | Factor (register 9) | Timeout register | Configuration 3 | Selection timeout | Factor x period |
+|---|---|---|---|---|---|
+| 14 to 19 MHz | 4 | 126 | $00 | 250 ms at 16.5 MHz | 242 ns |
+| 19 to 23.5 MHz | 4 | 153 | $00 | 251 ms at 20 MHz | 200 ns |
+| 23.5 to 32 MHz | 5 | 153 | $00 | 251 ms at 25 MHz | 200 ns |
+| 32 to 48 MHz | 0 (8) | 153 | $08 (FASTCLK) | 251 ms at 40 MHz | 200 ns |
+| none | 5 | 167 | $00 | 415, 342, 274, 171 ms at 16.5, 20, 25, 40 MHz | 303, 250, 200, 125 ns |
+
+Limits of the data sheets: selection timeout 250 ms recommended; factor x period 200 ns or more; Reset SCSI Bus (130 x factor x period) 25 us or more; clock 25 MHz at
+most for the 53C96, 40 MHz for the 53CF96, above 25 MHz with FASTCLK set (53CF94/96-2 data manual, Configuration 3).
+
 ## SCSI block transfers (macscsi.device)
 
 Block data: blind transfer (cart/scsi.c esp_blind: the 53C96's pseudo-DMA port at $50F10100, a wait for the target at every 512-byte boundary, as

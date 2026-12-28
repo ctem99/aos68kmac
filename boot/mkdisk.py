@@ -434,7 +434,7 @@ def build(plan, spare, out, ks=None, parts=BUILD, disk=None, files=(), replace=F
         images = filled(plan, order, spare, work, parts)
         if out: beside = tempfile.mkdtemp(prefix='.mkdisk-', dir=os.path.dirname(out))      # the image takes its name when it is whole
         tmp = os.path.join(beside if out and not formats.packed(out) else work, 'image.hda')
-        print('Image: written' if out else 'Hard drive: its blocks put together', flush=True)
+        print('Image: written' if out else 'Hard drive: blocks prepared', flush=True)
         layout.write_drive(tmp, mac, plan.first, plan.lay(order) + [f for f in [plan.floppies()] if f], images, plan.drive, disk and disk.size // layout.B)
         for p in images:
             if p: os.remove(p)
@@ -550,7 +550,7 @@ def command(argv, prog):
     given = list(dict.fromkeys(p for k, p in a.partitions or () if k == VOLUME))
     taken = media.Media(a.media)
     files = [p for p in [a.ks, a.p96, a.archives, *given, *a.kickstarts, *taken.files] if p]
-    if taken and a.disk: raise Refused('Not accepted: --media with --disk (the files that start the images are made beside an image file)')
+    if taken and a.disk: raise Refused('Not accepted: --media with --disk (the start files of the images lie beside an image file)')
     out = A.target(a.to, a.scsi_id, a.format) if a.to else None
     drive = A.drive_id(a.scsi_id, out) if out else None
     if taken and formats.packed(out): raise Refused('Not accepted: --media with %s (the hard drive that images start with is not compressed)' % out)

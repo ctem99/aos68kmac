@@ -274,6 +274,7 @@ void set_cart(void)
 		static const u16 g2[10] = { DG_SERIAL, S_G_SERIAL, DG_ADB, S_G_ADB, DG_JOY, S_G_JOY, DG_LOG, S_G_LOG, DG_SCSI, S_G_SCSI };
 		for (i = 0; i < 12; i += 2) group(g[i], g[i + 1]);
 		for (i = 0; i < 10; i += 2) group(g2[i], g2[i + 1]);
+		esp_clock();
 		trap_sites();
 		memranges();
 	}

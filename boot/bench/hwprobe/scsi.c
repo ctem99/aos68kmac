@@ -338,6 +338,16 @@ static void wtest(void)
 	FreeMem((u32)b, 65536);
 }
 
+/* the chip's clock and the registers set by it (cart/scsi.c esp_clk, espclk.h) */
+void esp_clock(void)
+{
+	u32 v = dx_get(D_ESP_CLK, 0), khz = dx_get(D_ESP_CLK, 1);
+	if (!dx_find(D_ESP_CLK)) { notdone(S_NOT_READ, S_SC_O_CLOCK, T(S_R_NODIAG)); return; }
+	if (khz) P(S_SC_CLOCK, khz, v, v * 1000u / 783u);
+	else P(S_SC_CLOCK0, v);
+	P(S_SC_CLSET, dx_get(D_ESP_CLK, 2), dx_get(D_ESP_CLK, 3), dx_get(D_ESP_CLK, 4));
+}
+
 void set_scsi(void)
 {
 	u32 id, io[12], blocks, bsz, act;
@@ -345,6 +355,7 @@ void set_scsi(void)
 	char ven[10], prod[18], rev[6], p31[48];
 	s32 e;
 	head(S_H_SCSI);
+	esp_clock();
 	if (!buf) { notdone(S_NOT_RUN, S_SC_O_INQ, T(S_R_NOMEM)); return; }
 	for (id = 0; id < 7 && !brk(); id++) {
 		int t, has31 = 0;
