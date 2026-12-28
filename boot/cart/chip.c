@@ -742,6 +742,7 @@ static __attribute__((noinline, optimize("Os"))) void blit_fin(void)
 	b->irq = clk_now() + (b->n < 39 ? b->n : 39);
 	if ((s32)(b->irq - b->end) < 0) b->irq = b->end;
 	b->on = 1;
+	if (beam_rd && (u32)(b->ipl - 3) < 5) beam_lag += clk_now() - (b->end - b->n);     /* a handler's, over a program that waits for a line (vecs.c) */
 	if (intena & 0x0040) ev_blit();
 }
 /* the rows to the next gap; IPL 6 or 7 */
@@ -1473,14 +1474,10 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 			/* a read of the custom page: the beam position as it is now, the page readable for the
 			 * restarted instruction (traced; trace_c makes it invalid again) */
 			rdfaults_c++;
-			/* VPOSR, VHPOSR: a beam poll (vecs.c beam_rd); another read: the program does more (beam_n). The level is
-			 * asked first: the other order costs every trap 16 instructions, the compiler short of registers */
-			if ((F16(0) & 0x0700) < 0x0300) {
-				if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = F32(2); } else beam_n = 0;
-			} else if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = 0; }
 			if (__builtin_expect(((fa - 0x018) & 0xFFF) < 8, 0)) vb_poll(frame);   /* INTREQR, DSKBYTR (vecs.c) */
 			if ((F16(0) & 0x0700) >= 0x0600) cus_late();   /* no tick at IPL 6-7: CIA timers, INTREQ, the frame's end (vecs.c) */
-			beam_live();
+			if (((fa - 4) & 0xFFF) < 4 && (F16(0) & 0x0700) < 0x0300) beam_see(F32(2));   /* VPOSR, VHPOSR (vecs.c beam_lag) */
+			else beam_live();
 			/* DMACONR, INTREQR; the range asked as for vb_poll, so once: otherwise every read costs 4 to 8 instructions more */
 			if (!(fa & 0xFFC) || (((fa - 0x018) & 0xFFF) < 8 && (fa & 4))) blit_rd(F16(0) >> 8 & 7, fa & 0xFFC);
 			if ((fa & 0xFFC) == 0x088) cop_go(fa & 0xFFE);     /* COPJMP1, COPJMP2: a read strobes them too (HRM hard_2 "Starting the Copper After Reset") */
@@ -1560,7 +1557,6 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 	}
 	if (pg != 0x00DFF000) return 0;
 	wfaults_c++;
-	if ((F16(0) & 0x0700) < 0x0300) beam_n = 0;        /* the program goes on (vecs.c beam_n) */
 	acc_range(fa, ssw, pg, &lo, &hi, &ehi);
 	if (wbs_done(frame, ssw)) { TRAP_NOTE(1); return 1; }
 	/* No write-back completed the write: RTE restarts the instruction (qemu's 68040 restarts it instead of
