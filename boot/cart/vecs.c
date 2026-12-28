@@ -833,6 +833,7 @@ static u8 fld_c;                         /* the picture drawn last: 0 not interl
 static u32 cl_k[CL_K];                   /* the key of the list being read (cl_pick, cl_kept) */
 static struct cim *ci;                   /* none before rnd_alloc: the list is not read then (copper_run) */
 static int ci_n, ci_next, ci_max;
+static volatile u8 ci_rd;                    /* a list is being read (copper_run): a frame's end in the tick meanwhile takes no other one, nor reads one */
 static u32 ci_lc = 1;                 /* the list the moves come from (cop_lc; 1: none, or it runs from another line now) */
 /* the line after the last move carried out this frame (0: none): a list read again within its frame goes on there (ci_go).
  * By its place in ci it went wrong when the program had put a move in or taken one out meanwhile: Monkey Island's lists set
@@ -934,9 +935,9 @@ static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 {
 	int any = 0, re = 0;
 	if (!((dmacon & 0x0280) == 0x0280)) return;  /* DMAEN + COPEN */
-	if (ci_off) { if (in_render) return; if (ci_lc != COP_LC()) copper_run(); ci_off = 0; }
+	if (ci_off) { if (in_render || ci_rd) return; if (ci_lc != COP_LC()) copper_run(); ci_off = 0; }
 	if (cop_jl && v >= cop_jl) {
-		if (in_render || v <= cop_jl + COP_JN) v = cop_jl - 1u;
+		if (in_render || ci_rd || v <= cop_jl + COP_JN) v = cop_jl - 1u;
 		else { cop_jl = 0; copper_run(); }
 	}
 	while (ci_next < ci_n && ci[ci_next].line <= v && (dmacon & 0x0280) == 0x0280) {
@@ -976,7 +977,7 @@ static __attribute__((noinline, optimize("Os"))) void ci_turn(void)
 {
 	struct cslot *s = cl_s;
 	int i;
-	if (!s || cop_jl || (ci_lc != cop_st && !in_render)) return;
+	if (!s || ci_rd || cop_jl || (ci_lc != cop_st && !in_render)) return;
 	for (i = 0; i < 2; i++, s++)
 		if (s->ok && s->key[0] == cop_st && s->key[1] == CRL(0x084) && !s->key[8]) { ci = s->ci; ci_n = (int)s->cin; ci_lc = cop_st; return; }
 	if (ci_lc == cop_st && (!in_render || cl_k[1] == CRL(0x084))) return;
@@ -3945,6 +3946,7 @@ static u32 copper_run(void)
 	COP_L();
 	/* the same list as before keeps the frame's progress (its earlier moves were applied already) */
 	if (new) ci_done = 0;
+	ci_rd = 1;
 	ci_next = 2 * (int)ci_half; ci_n = 0; ci_lc = lc;     /* a tick meanwhile carries out none */
 	ci_w = 0; cop_be = 0; cop_b[0] = CR(0x040); cop_b[1] = CR(0x042); cop_b[14] = CR(0x05C);
 again:
@@ -4024,7 +4026,7 @@ again:
 		goto again;
 	}
 #undef COP_L
-	if ((n >= ev_max || ci_n >= ci_max) && cl_rd != 0xFF) { ci_n = 0; ci_lc = 1; return cop_n = 0; }      /* no room beside the render's (ci_turn) */
+	if ((n >= ev_max || ci_n >= ci_max) && cl_rd != 0xFF) { ci_n = 0; ci_lc = 1; ci_rd = 0; return cop_n = 0; }      /* no room beside the render's (ci_turn) */
 	if ((n >= ev_max || ci_n >= ci_max) && cl_cur) { cl_s[0].big = 1; return copper_run(); }     /* too long for the second: read as the first (cl_pick) */
 	for (n1 = 0; n1 < 4; n1++) if (c1m[n1].at) {               /* ci_max leaves room for them */
 		if (ci_n && c1m[n1].line < ci[ci_n - 1].line) c1m[n1].line = ci[ci_n - 1].line;
@@ -4034,6 +4036,7 @@ again:
 		for (n1 = ci_n++; n1 && ci[n1 - 1].line > c3m.line; n1--) ci[n1] = ci[n1 - 1];
 		ci[n1] = c3m;
 	}
+	ci_rd = 0;
 	cop_c2 = c2;
 	if (!ci_off) ci_go();
 	if (s) cl_kept(s, pc, n);
