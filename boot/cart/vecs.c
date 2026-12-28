@@ -1111,20 +1111,22 @@ static u32 beam_o, beam_pc;                  /* where the beam stood for the las
 /* VPOSR or VHPOSR read at pc below level 3: the beam as the program sees it (beam_lag). A program's own beam: as it is */
 __attribute__((noinline, optimize("Os"))) void beam_see(u32 pc)
 {
-	const u32 now = clk_now(), q = beam_lq >> 16, f = (u32)frame_lines * beam_lq;
-	u32 p, n;
+	const u32 now = clk_now(), q = beam_lq >> 16, c = ci_frame;
+	u32 p, n, f;
 	beam_live();
 	rnd_sl = 1; beam_rd = 15;
 	if (beam_var || BEAM_STOPPED()) beam_lag = 0;
-	if (beam_lag > f >> 16) { beam_lag -= f >> 16; beam_o += f >> 16; }
 	if (pc <= beam_pc) {
 		if ((p = beam_o + q - (now - beam_lag)) <= q) beam_lag = beam_lag > p ? beam_lag - p : 0;
 		beam_o = now - beam_lag;
 	}
 	beam_pc = pc;
-	n = beam_lag << 16;
-	if ((p = clk_since(now)) > 16) beam_lag += p;    /* the new frame's list was read (beam_live) */
+	n = beam_lag;
+	if (ci_frame != c) beam_lag += clk_since(now);   /* the new frame's list was read (beam_live) */
 	if (!n) return;
+	f = (frame_lines * beam_lq) >> 16;
+	if (n > f) { n -= f; beam_lag -= f; beam_o += f; }
+	n <<= 16;
 	p = vpos_c * beam_lq + t2_acc + ((now - clk_c) << 16);
 	if (p < n) {                                 /* the frame before's */
 		n -= p; p = (CR(0x100) & 4) ? 0x8000 : 0;
@@ -1674,8 +1676,8 @@ int vecs_service(int ipl, u32 pc, u32 fv)
 	return r;
 }
 /* The beam's frame has ended: VERTB, and the render of the new one is due, or not. Of pictures that change with each frame (two in turn, a sprite in
- * every second one) an even rhythm shows one alone. So where frames are left out, by the render time (render_cur 3, 5) or because a render lasts
- * longer than one, no two gaps in a row are the same: 1 and 2 frames in turn, 2 of 3 are drawn, or 2 and 3, 2 of 5. One gap in 8 renders comes twice, for
+ * every second one) an even rhythm shows one alone. So with Display Updates Automatic an even gap between two renders does not come twice in a row, be it by the
+ * rate (render_cur) or by a render's own length: 2 and 3 frames in turn at 2 of 5, 1 and 2 at 2 of 3. Once in 8 renders it is the other way round, for
  * three pictures in turn. An interlaced picture has a rule of its own (fld_ok) */
 static __attribute__((noinline, optimize("Os"))) void frame_end(void)
 {
@@ -1696,7 +1698,7 @@ static __attribute__((noinline, optimize("Os"))) void frame_end(void)
 		vbl_n++;
 	}
 	g = vbl_n - rnd_f;
-	if (!fld_skip && (g < render_cur >> (render_cur > 2) || (au_n && !fld_c && g == rnd_gap && (g | render_cur) != 1))) { render_due = 0; return; }
+	if (!fld_skip && (g < render_cur >> (render_cur > 2) || (render_div == UPD_AUTO && !fld_c && g == rnd_gap && (g | render_cur) != 1 && !(g & 1 && render_cur != 3) == !!au_n))) { render_due = 0; return; }
 	if (render_due && !in_render && !rnd_on && render_gap >= render_line) render_late = 1;     /* its window passed undrawn */
 	render_due = 1; render_gap = 0;
 	if (!rnd_on) render_wait = 0;
@@ -1797,7 +1799,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		if (x >= (s32)T1_PER) { x /= (s32)T1_PER; ticks_lost_c += (u32)x; hk_t += (u32)x * T1_PER; }
 	}
 	if (blt.on & 1 && !in_render) blit_tick(ipl, pc);
-	if (ipl < 3 && !in_render && !(beam_rd >>= 1)) beam_lag = 0;
+	if (beam_rd && ipl < 3 && !in_render && !(beam_rd >>= 1)) beam_lag = 0;
 	{
 		u32 vbr;                         /* a MOVEC to VBR that was not rerouted, a level handler in an adopted table (vbr.c) */
 		__asm__ volatile("movec %%vbr, %0" : "=d"(vbr));
