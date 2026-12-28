@@ -15,5 +15,6 @@ struct rfront {
 	u32 gfx;                             /* GfxBase, 0: not open */
 	volatile u32 over;                   /* the chips' picture is shown though rtg.library's screen is in front */
 	volatile u32 other;                  /* rtg.library has brought another screen to the front since */
+	volatile u32 n;                      /* one more at each switch: two can come between two renders */
 };
 #endif

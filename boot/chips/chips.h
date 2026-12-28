@@ -173,7 +173,7 @@ struct ch_ops {
 	const int *(*dw_line)(int at, int wd, int xs, int s);   /* a line's place on the Mac screen: {ox, cx, wd} (chips.c) */
 
 	/* the board's picture or the chips' */
-	void (*rf_look)(unsigned int dm);               /* before each render, dm DMACON: may change RTGINFO[6] */
+	int (*rf_look)(unsigned int dm);                /* before each render, dm DMACON: may change RTGINFO[6]; 1: the picture shown was switched since the last one */
 
 	/* colours within a line */
 	struct lcol *lcol;                              /* the moves of colours on a line, LCOL_N (vecs_render) */

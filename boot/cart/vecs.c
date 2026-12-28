@@ -5594,7 +5594,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	{
 		static u32 rtg_was;
 		u32 r = 0;
-		if (co) co->rf_look(dmacon);
+		if (co && co->rf_look(dmacon)) rtg_was = 2;
 		if (sg_p && (r = sg_p->render(rlim = ovl_on ? fbh - OVL_H : fbh))) {
 			ovl_dirty |= (r >> 1) & 1;
 			if (ovl_on) ovl_draw(r >> 8, 0);

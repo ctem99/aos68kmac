@@ -1758,6 +1758,7 @@ static int rt_rw(struct fdrive *f, u32 off, u8 *data, u32 len, int write)
 #define RF_LEN 1024                             /* instructions of the list looked at */
 static u32 rf_cop;                              /* the list behind a screen brought to the front, 0: none */
 static u8 rf_n;
+static u32 rf_sw;                               /* the switches seen */
 static __attribute__((noinline, optimize("Os"))) int rf_shows(u32 p)
 {
 	const u32 m = *bmc->chip_mask & ~3u;
@@ -1773,12 +1774,11 @@ static __attribute__((noinline, optimize("Os"))) int rf_shows(u32 p)
 	}
 	return 0;
 }
-static __attribute__((optimize("Os"))) void rf_look(u32 dm)
+static __attribute__((noinline, optimize("Os"))) void rf_rule(struct rfront *q, u32 dm)
 {
-	struct rfront *const q = (struct rfront *)RTGINFO[RF_SLOT];
 	const u32 l = *cc->cop_st;
 	int own;
-	if (!q || q->magic != RF_MAGIC || !q->gfx || !(q->over || RTGINFO[6])) return;
+	if (!q->gfx || !(q->over || RTGINFO[6])) return;
 	own = l && l != *(volatile u32 *)(q->gfx + 38);
 	if (q->over) {
 		if (own && !q->other) return;
@@ -1788,6 +1788,16 @@ static __attribute__((optimize("Os"))) void rf_look(u32 dm)
 	if (!own) rf_cop = 0;
 	if (!own || l == rf_cop || (dm & 0x0280) != 0x0280 || !rf_shows(l)) { rf_n = 0; return; }
 	if (rf_n) q->front(0); else rf_n = 1;
+}
+static __attribute__((optimize("Os"))) int rf_look(u32 dm)
+{
+	struct rfront *const q = (struct rfront *)RTGINFO[RF_SLOT];
+	int d;
+	if (!q || q->magic != RF_MAGIC) return 0;
+	rf_rule(q, dm);
+	d = q->n != rf_sw;
+	rf_sw = q->n;
+	return d;
 }
 
 static const struct ch_ops ops = {

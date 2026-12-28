@@ -74,7 +74,7 @@ extern void exec_super(void (*fn)(void));      /* card.S */
 static struct BoardInfo *front_bi;       /* board 0's */
 static volatile u32 busy;                /* Mac.card is at the switch, the video base or the colours */
 static u32 front_irq(u32 board);
-static struct rfront rf = { RF_MAGIC, front_irq, 0, 0, 0 };
+static struct rfront rf = { RF_MAGIC, front_irq, 0, 0, 0, 0 };
 extern void cb_WidthFit(void);           /* card.S: rtg.library's width compare before a bitmap is shown */
 extern void abm_wrap(void);              /* card.S: AllocBitMap wrapper for the V40 picture.datatype */
 extern u32 abm_orig;
@@ -560,6 +560,7 @@ static void front_to(int board, int irq)
 	struct BoardInfo *bi = front_bi;
 	struct board *b = &boards[0];
 	volatile u32 *const v = (volatile u32 *)(b->fb & ~0xFFFu), *const s = (volatile u32 *)b->save;
+	rf.n++;
 	if (board) RTGINFO[RI_ACTIVE] = 1;         /* renderer out first, then our picture and colours */
 	if (s && b->hid == board) {
 		if (!board) copy32(s, v, b->pages << 12);
