@@ -1524,7 +1524,10 @@ the cartridge's data below it. So does a program's exception whose handler canno
   handler begins with such a word. It would come again and again, each frame below the one before, through all the program's memory
   (Sabre Team with NoVBRMove, whose vector 2 holds data of the program);
 - there are less than 60 bytes of RAM below the frame (cart.S EXC_ROOM; also looked at before an Amiga interrupt is dispatched,
-  .Ldisp). A chip write of the handler is an access fault with a frame of 60 bytes.
+  .Ldisp). A chip write of the handler is an access fault with a frame of 60 bytes;
+- it comes in user mode, the task's trap code is the ROM's, and there is no RAM below the program's own stack pointer, or only the vectors
+  (vecs.c trap_lost). dos.library's trap code saves the registers there: with the pointer at $7 it wrote over ExecBase's address at 4, and
+  the CPU halted (Sound Editor).
 
 What the CPU cannot stack stays a halt, as on an Amiga with a 68040 (UM 7.6.3): the frame itself, a chip write of the program with less
 than 60 bytes left; and an exception that goes through a stub of vbr_tab (TRAP) with less than 12 bytes below its frame.

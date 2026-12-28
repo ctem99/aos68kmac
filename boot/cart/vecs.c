@@ -2966,6 +2966,17 @@ static COLD __attribute__((noinline)) int nothing_there(u32 frame)
 	}
 	return nothing_take(frame);
 }
+/* An exception in user mode that the ROM's trap code (tc_TrapCode 50: dos.library's for a process, exec's for a task) is to report: dos.library's saves 15
+ * registers below the program's stack pointer first. Sound Editor runs into a CHK with $7 there: the registers went to $FFFFFFCB to $6, over
+ * ExecBase's address at 4, and the processor halted some instructions later. 1: there is no such room above the vectors */
+static COLD __attribute__((noinline)) int trap_lost(void)
+{
+	u32 eb = *(volatile u32 *)4, t, sp;
+	__asm__ volatile("move.l %%usp, %0" : "=a"(sp));
+	sp -= 64;
+	if (sp - 0x400u < 0xFFFFFC00u && ram_addr(sp)) return 0;
+	return !ram_addr(eb) || !ram_addr(t = *(volatile u32 *)(eb + 276)) || *(volatile u32 *)(t + 50) >> 19 == 0xF80000 >> 19;
+}
 __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 {
 	u16 sr, fv = *(volatile u16 *)(frame + 6);
@@ -3001,7 +3012,8 @@ did:
 	 * and again, each frame below the one before, through all the program's memory; or no RAM is left below the frame for the
 	 * largest one the CPU stacks, where the handler's first chip write would halt the CPU (cart.S EXC_ROOM). Taken as an
 	 * exception of the cartridge's own */
-	if ((pc == h && v < 12 && (0xC14 >> v & 1) && (v != 2 || (*(volatile u16 *)(frame + 12) & 3) == 2)) || (v == 3 && (h & 1)) || !ram_addr(frame - EXC_ROOM)) {
+	if ((pc == h && v < 12 && (0xC14 >> v & 1) && (v != 2 || (*(volatile u16 *)(frame + 12) & 3) == 2)) || (v == 3 && (h & 1)) || !ram_addr(frame - EXC_ROOM)
+	    || (h == vbr_exec_tab[v & 255] && !(sr & 0x2000) && trap_lost())) {
 own:
 		own_alert[0] = 0x80000000u | v; own_alert[1] = frame;
 		h = vbr_exec_tab[v & 255];
