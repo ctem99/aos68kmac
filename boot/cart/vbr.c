@@ -265,7 +265,7 @@ static COLD int priv_near(u32 a, u32 d)
 	return 0;
 }
 /* MMU_KEEP in the 96 bytes before a MOVEC: the program says that it leaves the cartridge's tables to supervisor mode and to every other
- * task, and gives user mode a copy of them in URP while a task of its own runs (tc_Launch, tc_Switch): MacRun's low.S */
+ * task, and gives user mode a copy of them in URP while a task of its own runs (tc_Launch, tc_Switch): ../macprog/low.S */
 #define MMU_KEEP 0x4D4D554Bu            /* "MMUK" */
 static COLD int mmu_kept(u32 a)
 {

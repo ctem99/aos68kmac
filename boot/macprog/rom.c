@@ -2,16 +2,21 @@
  * read, copied to RAM, and only the copy is changed. A change is a line of the table below: the place, the words that must stand there
  * before (else the ROM is refused), the words put there. A place whose code only writes or reads chip registers needs none: the chips'
  * addresses are cells of RAM for the Mac task (map.c). So changed are: what waits for a chip's answer, what sets the machine's
- * memory and MMU up, and what MacRun takes over (clock and parameter RAM, drivers, video's declaration ROM).
- * Words $71nn are gates into MacRun (gate.c). */
-#include "macrun.h"
+ * memory and MMU up, and what this program takes over (clock and parameter RAM, drivers, video's declaration ROM).
+ * Words $71nn are gates into this program (gate.c). */
+#include "macprog.h"
 struct fix { u32 at; u16 n; u16 old[4], neu[10]; };
 static const struct fix fixes[] = {
 	{ 0x007C0, 2, { 0x7E02, 0x4EFB }, { 0x7E04, 0x4E75 } },                                  /* CPU type: 68040 */
 	{ 0x81504, 1, { 0x660C }, { 0x4E71 } },                                                  /* the MMU's set-up ends as on a machine without one */
+	{ 0x0010E, 2, { 0x2C6C, 0xFFEC }, { 0x7141, 0x4E71 } },                                  /* the end of RAM as an address: RAM does not begin at 0 */
+	{ 0x005FC, 2, { 0x4E75, 0x4E71 }, { 0x7142, 0x4E75 } },                                  /* RAM's sizes behind it */
+	{ 0x0023A, 2, { 0x46FC, 0x2000 }, { 0x7143, 0x4E71 } },                                  /* the start lets interrupts in, the drivers' part begins */
 	{ 0x00800, 4, { 0x2F38, 0x0064, 0x40E7, 0x007C }, { 0x7140, 0x4E75 } },                  /* loops timed against VIA1's timer: the values from the gate */
 	{ 0xB35C6, 2, { 0x40C2, 0x007C }, { 0x7102, 0x4ED5 } },                                  /* clock and parameter RAM, by the serial line of VIA1 */
-	{ 0x01142, 1, { 0xA000 }, { 0x7130 } },                                                  /* the open of .Sound: MacRun's drivers */
+	{ 0x07460, 2, { 0x205F, 0x301F }, { 0x7150, 0x4E71 } },                                  /* SCSIDispatch: a bus with nothing on it; disks come through the driver */
+	{ 0x041FA, 1, { 0xA000 }, { 0x7130 } },                                                  /* the open of .Sony: this program's disk driver in its place */
+	{ 0x01142, 1, { 0xA000 }, { 0x7131 } },                                                  /* the open of .Sound */
 };
 static void put(u32 at, u32 v) { W(at) = v >> 16; W(at + 2) = v; }
 
@@ -31,12 +36,12 @@ static void declaration(u32 fb, u32 w, u32 h, u32 bpr)
 	u32 btype, bname, vend, vinf, board, vtype, vname, drv, dir, base, len, par, mode, video, top, i, crc = 0, n;
 	d0 = dp = dbuf;
 	btype = at_(); w_(1); w_(0); w_(0); w_(0);
-	bname = at_(); st("MacRun Display");
+	bname = at_(); st("Amiga Display");
 	vend = at_(); st("aos68kmac");
 	vinf = at_(); of(1, vend); end_();
 	board = at_(); of(1, btype); of(2, bname); rs(0x20, 0x4D52); of(0x24, vinf); end_();
 	vtype = at_(); w_(3); w_(1); w_(1); w_(0x4D52);
-	vname = at_(); st("Display_Video_Apple_MacRun");
+	vname = at_(); st("Display_Video_Amiga");
 	drv = at_(); n = drv_video_end - drv_video; l_(n + 4); for (i = 0; i < n; i++) *dp++ = drv_video[i];
 	dir = at_(); of(2, drv); end_();
 	base = at_(); l_(fb); len = at_(); l_(bpr * h);
@@ -69,11 +74,11 @@ int rom_prepare(u32 fb, u32 w, u32 h, u32 bpr)
 	declaration(fb, w, h, bpr);
 	/* what the ROM's start has found out when it comes to $FE: the machine's record, its flags, the table of RAM */
 	u = ROM_AT + UNIV;
-	mr_first[0] = L(rom_copy + UNIV + 0x18); mr_first[1] = L(rom_copy + UNIV + 0x1C); mr_first[2] = L(rom_copy + UNIV + 0x10) | 0x10000000;
-	mr_first[8] = u + L(rom_copy + UNIV); mr_first[9] = u;
-	mr_first[14] = ram_base + ram_size - 0x1C;
-	put(mr_first[14], ram_base); put(mr_first[14] + 4, ram_size); put(mr_first[14] + 8, 0xFFFFFFFF); put(mr_first[14] + 12, 0);
-	mr_first[15] = ram_base + 0x10000; mr_first[16] = ROM_AT + 0xFE;
+	mp_first[0] = L(rom_copy + UNIV + 0x18); mp_first[1] = L(rom_copy + UNIV + 0x1C); mp_first[2] = L(rom_copy + UNIV + 0x10) | 0x10000000;
+	mp_first[8] = u + L(rom_copy + UNIV); mp_first[9] = u;
+	mp_first[14] = ram_base + ram_size - 0x1C;
+	put(mp_first[14], ram_base); put(mp_first[14] + 4, ram_size); put(mp_first[14] + 8, 0xFFFFFFFF); put(mp_first[14] + 12, 0);
+	mp_first[15] = ram_base + 0x10000; mp_first[16] = ROM_AT + 0xFE;
 	/* the system heap at the start of the Mac's RAM instead of $2000 */
 	put(rom_copy + 0x50A, ram_base); put(rom_copy + 0x50E, ram_base + 0x1800);
 	return 1;
