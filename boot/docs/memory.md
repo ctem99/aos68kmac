@@ -34,9 +34,60 @@ ColdReboot and on the -kernel bench.
 - Distance of the block from chip RAM: 1 MB above the end of chip RAM and its mirror (2 MB at the least); that 1 MB is fast RAM. exec's chip RAM
   sizing writes at that end (coldstart.asm 862-879). Through a view there the write would reach the cartridge's first long, and the next ColdReboot
   would not find the cartridge.
+- Addresses above 16 MB with nothing behind them: "Addresses with nothing behind them".
 - Zero page: Kickstart's probes of the Gayle, clock and autoconfig addresses read zeros.
 - $BFF000-$BFFFFF is decoded by neither CIA (CIA-A is selected while A12 is low, CIA-B while A13 is low). A supervisor stack that reaches the page
   (Turrican 3 under WHDLoad 18.2, SSP $BFF008) takes exception frames there.
+
+### Addresses with nothing behind them
+
+Above 16 MB: past the last RAM, and what the Mac answers with a bus error from $40000000 on. Below 16 MB: the zero page.
+
+| Access | Result | Code |
+|---|---|---|
+| Data read by a program or the system | 0, no exception | vecs.c nothing_there, chip.c nothing_take |
+| Data write | dropped, no exception | the same |
+| Instruction fetch | exception $02 | exec's handler, crash record |
+| MOVE16 | exception $02 | the same |
+| Any, with a handler of the program's own in vector 2 (WHDLoad, MMU tools) | that handler | cart.S acc_fault |
+| Any, by a task whose trap code has the long $42455252 before it | exception $02 for that trap code: the probes of HWProbe and macether.device | vecs.c TRAP_MARK |
+| By the cartridge's code, or in one of its handlers | exception $02, crash record, restart | vecs.c exc_report |
+| In a system function that the cartridge called (development builds) | exception $02, crash record: a return address into the cartridge in the 96 bytes from the stack pointer on | vecs.c nothing_there |
+
+The first 16 are in the log: `[mmu] nothing at ADDRESS: pc PC ssw SSW task NAME`. A driver of the port on the disk (Mac.card, macether.device) counts as a
+program: its wild access is in the log alone.
+
+What the machines do:
+
+| Machine | An access that nothing answers | Source |
+|---|---|---|
+| A1200 | "The A1200 terminates all cycles normally, except for issuing _BEER on some PCMCIA access cycles". Its address space is 24 bits; a processor board "must hide accesses outside the 24-bit space", and how a board ends those is in no document read | Commodore, A1200 Functional Specification 1.6, Appendix B |
+| Machines with Gayle | DTACK is generated for every address range without a rule of its own | Gayle Specification, 14.0 "DTACK Generation" |
+| A3000, A4000 after RESET | After about 9 microseconds Fat Gary "asserts both DSACKs to terminate the cycle": no bus error. Bit 7 of $DE0000 set: *BERR after about 250 ms | Fat Gary Specification, 6-54 "Bus Timeout" |
+| A3000, A4000 under their own ROM | Bus error. exec clears bit 7 of $DE0000 at its start, expansion.library sets it (`move.b #$80,$DE0000`) at the end of the configuration | 3.1 source exec/coldstart.asm, expansion/config.asm; the instruction is in the ROMs 40.068 and 40.070 (A4000) and 40.055 (A3000), and in no A1200 ROM |
+
+Passages:
+
+| Source | Text |
+|---|---|
+| Fat Gary Specification, 6-54 | "Writing a 0 to this bit enables DSACK timeout, and a 1 enables BERR timeout (after a RESET, DSACK timeout is enabled). DSACK timeout counts for 32 C1 pulses (approximately 9 usecs), and then asserts both DSACKs to terminate the cycle. BERR timeout takes much longer, counting for approximately 250 msecs before asserting the *BERR signal." |
+| the same | "The purpose of the timeout is to keep the system from getting hung up if an address is asserted that selects nothing. [...] This mode [DSACK] was made the default because of compatibility issues. [...] The idea is to get everything running, and then change over to BERR mode." |
+| Gayle Specification, 14.0 | "for any address ranges not covered in other sections (such as expansion space), DTACK works as follows: 1. If -OVR or XRDY are not asserted, DTACK is generated at the beginning of S4" |
+| 3.1 source, expansion/config.asm | "Enable Bus Timeout. Our choices are: 0 - DSACK after 9 uSecs (default), 1 - BERR after 250 mSecs. Some hardware chokes on 9 uSec timeout (too fast)." |
+
+- Reads and writes: the passages speak of the bus cycle and make no difference between them. A cycle ended without *BERR is complete for the processor: a
+  write has gone nowhere, a read takes what is on the data lines.
+- The cartridge follows the A1200, for which its Kickstart is made; a write to $DE0000 has no effect, under an A4000 ROM either.
+- Value of the data read: in none of these documents. 0, as below 16 MB.
+- WinUAE has the registers $DE0000 and $DE0001 the other way round (gayle.cpp mbres_write: $DE0001 enables the bus error).
+- An instruction that reads such an address and writes the frame buffer or a Mac register writes nothing: DTT0 and DTT1 are off for that instruction.
+- Write-backs of a real 68040 after a write (M68040 User's Manual 8.4.6.7, cases 3 and 5): not run on a Mac; qemu restarts the instruction instead.
+
+### exec's $C00000 memory
+
+Its memory header, which exec puts at $C00000, is moved into a piece of the same memory at the start (vecs.c move_ext_header). A header at $C00000 marks the
+internal expansion of an A500, which an ECS Agnus shows as chip RAM at $80000 too; QuadraComposer looks for it and gives Paula addresses below $200000
+for samples there. No machine with a 68040 has that memory.
 
 ### Kickstart pages given to fast RAM
 
