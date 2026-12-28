@@ -125,7 +125,7 @@ volatile u32 frames_c, ticks_c;
 #define HW_MAGIC 0x414F5348          /* 'AOSH' */
 static int have_hw, dual_scc, clut_mode, cons_off;
 static u32 render_div = 1;           /* Display Updates (HWINFO[14]; diag.h D_RENDER_DIV): 2 every second frame, UPD_AUTO by the render time, else 1 */
-static u32 render_cur = 1;           /* a render every render_cur frames: the divisor in effect (diag.h D_RENDER_CUR) */
+static u32 render_cur = 1;           /* the rate in effect (diag.h D_RENDER_CUR): 1 every frame, 2 every second, 3 two of 3, 5 two of 5 */
 static u32 fast_limit = 0xFFFFFFFF;  /* bytes of fast RAM add_fast_ram may add (boot settings) */
 static int rtg_off;                  /* boot settings: P96 Mac.card off (RTGINFO stays without magic) */
 
@@ -632,8 +632,7 @@ static RC_COLD void rnd_check(void)
 static void rnd_alloc(void), sig_alloc(void), mb_alloc(void);
 static void fill_screen(u16 c12);
 static void clut_rgb332(void);
-int clut_own;                       /* AGA build, 8-bit DAFB video: the cartridge loads the CLUT itself */
-static u8 clut_dafb;                /* 8-bit DAFB video: clut_own follows the chip set (vecs_init, chip_live) */
+int clut_own;                       /* 8-bit DAFB video: the cartridge loads the CLUT itself */
 
 /* ---- per-tick service, called from l6_handler at IPL 6 ----
  * Returns the INTREQ bit to dispatch into exec now (5 VERTB, 3 PORTS, 13 EXTER), or -1. */
@@ -687,14 +686,15 @@ static u32 ln_n;                    /* lines the renderer's per-line tables have
 u8 ln_due;                          /* fewer than the beam has: ln_fit takes larger ones */
 static u32 vbl_n;                   /* frames of the beam (VERTB), for render_cur */
 /* Display Updates Automatic (render_div UPD_AUTO, autocfg.h): the mean render time (VIA T2 clocks, as rnd_clk) of
- * each AU_RENDERS renders decides the divisor in effect: above AU_UP every second frame is drawn, below AU_DOWN every
- * frame, between them it stays. A frame of the 50 Hz beam is 15692 VIA clocks; AU_UP is about half of it, AU_DOWN a quarter:
- * a render at every second frame takes at least as long as one at every frame (changes add up over two frames), so a
- * steady load that went to 2 stays there, and one that came back to 1 stays there (docs/bootmenu.md "Display
- * Updates Automatic": the measured values). */
+ * each AU_RENDERS renders decides what is drawn: above AU_TOP 2 frames of 5 (render_cur 5), above AU_UP 2 of 3 at most (3), below AU_DOWN every
+ * frame (1), between them it stays, but for 2 of 5 below AU_UP, which goes to 2 of 3 (frame_end). A frame of the 50 Hz beam is 15692 VIA clocks; AU_TOP is
+ * three quarters of it, AU_UP a half, AU_DOWN a quarter: a render of fewer frames takes at least as long as one of every frame (changes add up),
+ * so a steady load stays where it went (docs/bootmenu.md "Display Updates Automatic": the measured values). */
 #define AU_RENDERS 8
+#define AU_TOP     11770
 #define AU_UP      7800
 #define AU_DOWN    3900
+static u32 rnd_f, rnd_gap;          /* the last render's frame (vbl_n), and how many after the one before */
 static u32 au_clk, au_n;
 /* the lines of a frame the renderer goes through: a variable beam's long field (VARBEAMEN), MAXLN at most; else 312 (PAL
  * and NTSC frames) */
@@ -905,7 +905,6 @@ static volatile u8 rnd_want;                 /* the way out is asked for */
 static u8 rnd_ipl, rnd_lo;                   /* the IPL of the code it stands over; the first INTREQ bit above that */
 static u8 rnd_left;                          /* it was left already */
 static int rnd_y;                            /* the line it is left at */
-static u16 rnd_see;                          /* lines it has waited for a beam poll */
 static u32 rnd_sp;
 static u32 rnd_gen, rnd_rows0;               /* c2p_gen, rnd_rows as it began */
 /* the copper's DMA is off: nothing of the list in ci is carried out, whose memory need not hold one any more. Brian the Lion turns
@@ -1103,6 +1102,8 @@ out:
  * while ERSY is set (TODA_SAFE: timer.device then keeps the system time from it, timer/main.asm SetTOD); it does
  * not, as on WinUAE's A4000 (DisplayFlags $0014), so the system time stays on the E-clock as before. */
 #define BEAM_STOPPED() (CR(0x100) & 2)
+static u16 lof;
+#define LOF_OTHER (lof ^ (CR(0x100) & 4) << 13)       /* in the frame before or after: LACE toggles it, at line 0, before the tick has come */
 void beam_live(void)
 {
 	u32 acc = (u16)(t2_last - t2_now()), n, v, f = vbl_n;
@@ -1110,12 +1111,53 @@ void beam_live(void)
 	if (acc > 65000) acc = 65000;                /* 16.16 */
 	acc = (acc << 16) + t2_acc; n = acc / beam_lq; v = vpos_c + n;
 	while (v >= frame_lines) { v -= frame_lines; f++; }
-	CW(0x004) = (u16)((CR(0x004) & 0xFFF8) | ((v >> 8) & 7));
+	CW(0x004) = (u16)((CR(0x004) & 0x7FF8) | (f != vbl_n ? LOF_OTHER : lof) | ((v >> 8) & 7));
 	CW(0x006) = (u16)((v << 8) | ((acc - n * beam_lq) * beam_hcc / beam_lq));
 	if (f != ci_frame) ci_end(f);                /* a new frame: the list runs again */
 	if (!in_render && ci_lc != COP_LC()) copper_run();
 	ci_apply(v);
 	if (con3_p) con3_see();
+}
+/* A program that waits for a line reads VPOSR or VHPOSR in a loop, each read a trap. A render, a long tick or a handler's blit, which the CPU
+ * does here, hides lines from it, and with renders at one line of each frame always the same ones: WHDLoad 20.1's takeover waits for V8
+ * set, then clear, Lemmings' loader for one line, the AROS ROM's timer.device in Disable() for a line change followed by line 0. So
+ * the beam it reads stands while the program does: beam_lag is that time in VIA clocks, which its reads are behind the beam. It is made up
+ * for by the loop itself: each round of it (a read at the PC of the one before or above it) finds the beam at least a line further, so
+ * it sees every line, late by a part of a render at most; behind by a frame, it goes on in the next one at the same line. Half a millisecond of its own
+ * time and four ticks below level 3 without a read end it (beam_rd: 15 at a read, halved by each such tick: many come in a row behind a long one). Code at level 3 or above reads the beam as it is. */
+u8 beam_rd, rnd_sl;                          /* rnd_sl: the beam or INTREQR was read below level 3 since the last render's begin */
+u32 beam_lag;
+static u32 beam_o, beam_pc;                  /* where the beam stood for the last round's first read; the last read's PC */
+/* VPOSR or VHPOSR read at pc below level 3: the beam as the program sees it (beam_lag). A program's own beam: as it is */
+__attribute__((noinline, optimize("Os"))) void beam_see(u32 pc)
+{
+	const u32 now = clk_now(), q = beam_lq >> 16, c = ci_frame;
+	u32 p, n, f;
+	u16 l;
+	beam_live();
+	l = lof;
+	rnd_sl = 1; beam_rd = 15;
+	if (beam_var || BEAM_STOPPED()) beam_lag = 0;
+	if (pc <= beam_pc) {
+		if ((p = beam_o + q - (now - beam_lag)) <= q) beam_lag = beam_lag > p ? beam_lag - p : 0;
+		beam_o = now - beam_lag;
+	}
+	beam_pc = pc;
+	n = beam_lag;
+	if (ci_frame != c) beam_lag += clk_since(now);   /* the new frame's list was read (beam_live) */
+	if (!n) return;
+	f = (frame_lines * beam_lq) >> 16;
+	if (n > f) { n -= f; beam_lag -= f; beam_o += f; }
+	n <<= 16;
+	p = vpos_c * beam_lq + t2_acc + ((now - clk_c) << 16);
+	if (p < n) {                                 /* the frame before's */
+		n -= p; l = LOF_OTHER;
+		p = (u32)frame_len(l) * beam_lq;
+	}
+	p -= n; n = p / beam_lq; p -= n * beam_lq;
+	if (n >= frame_lines) { n -= frame_lines; l = LOF_OTHER; }
+	CW(0x004) = (u16)((CR(0x004) & 0x7FF8) | l | n >> 8);
+	CW(0x006) = (u16)(n << 8 | p * beam_hcc / beam_lq);
 }
 
 /* Amiga interrupt levels for the dispatched INTREQ bits (Amiga HRM: PORTS 2, VERTB 3, EXTER 6).
@@ -1125,30 +1167,11 @@ volatile u16 disp_sr;
 static void heartbeat(u32 pc, u32 ipl);
 static int fv_seen;
 static volatile u8 render_due, render_late;
-/* A program that has the machine and polls the beam with its interrupts off sees the beam only between renders, which start each
- * frame at the same line (render_ok); a render that runs into the next frame hides from it every line but those from its
- * end to the next render's start, at the same place in every frame. WHDLoad 20.1's takeover waits for V8 to be set
- * (btst #0,$DFF005 until line 256), then clear, then a line byte not 0 ($9EF264-$9EF278 under Zool 2, INTENA 0): with
- * a render of 96 % of each frame (no row drawn: the armed sprites' collisions on every line, sprite.c spr_pixels)
- * from line 41 to line 29 of the next, it saw lines 29-40 only and waited for ever. So a render that ran past the start
- * of the next frame, with the beam read since the render before (beam_rd: a VPOSR/VHPOSR read, chip.c), leaves
- * that frame undrawn: the program sees a whole frame of the beam before the next render.
- * A render within its frame hides lines too, the same ones each time: Lemmings' loader waits until VHPOSR's line byte equals
- * the one at its start and two more ($79218-$79236), and when that was line 57, behind the display's first (44), it waited
- * for ever. So of the frames in which a program below level 3 does nothing to the chips but read the beam, every 17th is left undrawn
- * (beam_n: the renders since it did more; 16 at most). The system's code between Disable() and Enable() (INTENA's master bit off) counts
- * as such a program: a tick comes at each frame's line 0 (EV_BEAM), and with no display the render starts in it. The timer.device of the
- * AROS ROM waits in Disable() for a line change that is followed by line 0; with a render on lines 0 to 12 of every frame it
- * saw lines 17 to 311 only, for ever.
- * One frame in 17 is too few where the program's interrupt handlers blit: the CPU does a blit here, inside the handler, while an
- * Amiga's blitter leaves the CPU to the program's loop. Alien Breed 3D II's fades wait for lines 128-144 once a step; renders of
- * 2.8 frames and three blits of 100 lines from every second vertical blank fell into a pattern that kept the loop off those lines for
- * 50 frames and more a step. So after a render that ran into the next frame, a program still at its beam poll gets up to 3 frames more undrawn
- * (beam_hold), until a tick finds it elsewhere or the ticks have found it at the poll in each sixteenth of the frame (beam_at). */
-u8 beam_rd, beam_n;
-u32 beam_pc;
-static u8 beam_hold;
-static u16 beam_see;                 /* the sixteenths of the frame, a bit each */
+/* A render over a program that waits for a line (beam_lag), or polls INTREQR, is done in parts, with a tick's time and more between them (rnd_go) */
+#define RND_PART 1200u                       /* VIA clocks: 24 lines */
+#define RND_TAIL 48                          /* lines before a frame's end in which no part runs: what the program writes there, a list's address, is for the next frame */
+static u8 rnd_par;                           /* rnd_sl as this render began: it is drawn in parts */
+static u32 rnd_t;                            /* the part's begin */
 static u16 render_wait;
 static u32 render_gap, render_line;  /* render_ok; vecs_render: the last frame's first display line (0: none) */
 /* A level 3 handler was entered (2): the program has a tick's time behind it before a picture is begun or gone on with. That may last
@@ -1182,7 +1205,6 @@ static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 line
  * program could not name the list in time; and when it is the field drawn last again, else a render at every second frame would draw the
  * one field alone. Two frames in a row at most */
 static u8 fld_skip, fld_late;
-static u16 lof;
 #define VERTB_LATE() ((s32)(vpos_c - render_gap) > 21)     /* graphics' server leaves COP2LC then ("too far?", vecs_service1) */
 static __attribute__((noinline, optimize("Os"))) int fld_ok(void)
 {
@@ -1198,9 +1220,8 @@ static const u8 lev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5 };
 static const u8 alev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6 };
 static u16 irq_due(void) { return (u16)(intreq & intena & 0x3fff); }     /* INTREQ's bits that can be dispatched */
 /* The tick at code of level ipl, while a render is left (lines: as render_ok's): it goes on now. Below level 3 and with nothing due, or after 8 lines all the
- * same, so that interrupts without end do not stop it; else after 320 lines. A program that polls the beam below level 3 (beam_rd) sees it go on
- * for up to a frame in each render (rnd_see): left for its interrupts alone it sees the same few lines in every frame, and a wait for another
- * one has no end */
+ * same, so that interrupts without end do not stop it; else after 320 lines. Not over a program that waits for a line and is behind the beam still, for
+ * 40 lines at most, nor in the frame's last lines (RND_TAIL) */
 static __attribute__((noinline, optimize("Os"))) int rnd_go(int ipl, u32 lines, u32 pc)
 {
 	rnd_ipl = (u8)ipl;
@@ -1209,9 +1230,7 @@ static __attribute__((noinline, optimize("Os"))) int rnd_go(int ipl, u32 lines, 
 	icr_out(ipl);
 	render_wait = (u16)(render_wait + lines);
 	if (!(render_wait > 320 || (ipl < 3 && (render_wait > 8 || !(intena & 0x4000) || !(irq_due() >> rnd_lo)))) || !l3_seen(pc)) return 0;
-	if (!beam_rd || !beam_pc || rnd_see > 320) return 1;
-	beam_rd = 0; rnd_see = (u16)(rnd_see + lines);
-	return 0;
+	return ipl > 2 || !(rnd_par | rnd_sl) || (vpos_c + RND_TAIL <= frame_lines && !(beam_rd && beam_lag > 64 && render_wait < 40));
 }
 static void rnd_co(void);
 /* The tick's start, at pc of code at level ipl: a blit whose time is over is finished, unless the program has not run on since its
@@ -1617,6 +1636,7 @@ __attribute__((optimize("Os"))) void vb_poll(u32 frame)
 	if (!(fa & 4)) { if (fd_bytr) fd_bytr(fa); return; }   /* DSKBYTR */
 	if (paula_busy_tick) { s = sr_raise(); paula_poll(ipl >= 0x0600); sr_restore(s); }
 	if (ipl >= 0x0300) return;
+	rnd_sl = 1;
 	beam_live();                                     /* first: a copper move to INTREQ up to now writes the cell */
 	ir_show();
 	if (n == last + 1 && (intena & 0x4000) && (intena & 0x0030)) CW(0x01E) |= 0x0020;
@@ -1658,7 +1678,7 @@ COLD void joy_test(u16 v)
 int vecs_service(int ipl, u32 pc, u32 fv)
 {
 	int r, nest = in_render;
-	u32 t0 = nest | paula_man ? clk_now() : 0;
+	u32 t0 = nest | paula_man | beam_rd ? clk_now() : 0;
 	in_tick++;
 	if (!nest) paula_t0 = t0;
 	r = vecs_service1(ipl, pc, fv);
@@ -1669,20 +1689,20 @@ int vecs_service(int ipl, u32 pc, u32 fv)
 		if (wait_on || (intena & 0x4000 && irq_due() & (r < 0 ? 0x3FFF : ~(1u << r)))) wait_for(ipl, r);
 	}
 	if (nest) rnd_part[RP_NEST] += clk_since(t0);    /* a tick nested in a render (diag.h RP_NEST) */
-	else if (t0) { paula_held += clk_since(t0); paula_t0 = 0; }      /* time the program that feeds Paula by hand did not have */
+	else if (t0) {                                   /* time the program did not have: one that feeds Paula by hand, */
+		t0 = clk_since(t0);
+		paula_held += t0; paula_t0 = 0;
+		if (beam_rd) beam_lag += t0;             /* or waits for the beam */
+	}
 	return r;
 }
-/* A tick in the Amiga's code at pc, below level 3, while frames are held for its beam poll (beam_hold): gone on when it did more to the
- * chips (beam_n) or is neither within 64 bytes of the poll nor in the ROM or the cartridge */
-static __attribute__((noinline, optimize("Os"))) void beam_at(u32 pc)
-{
-	beam_see |= (u16)(1u << (vpos_c * 16 / frame_lines & 15));
-	if (!beam_n || beam_see == 0xFFFF || ((pc >> 20) != 0xF && pc - beam_pc + 64 >= 128)) beam_hold = 0;
-}
-/* The beam's frame has ended: VERTB, and the render of the new one is due */
+/* The beam's frame has ended: VERTB, and the render of the new one is due, or not. Of pictures that change with each frame (two in turn, a sprite in
+ * every second one) an even rhythm shows one alone. So with Display Updates Automatic an even gap between two renders does not come twice in a row, be it by the
+ * rate (render_cur) or by a render's own length: 2 and 3 frames in turn at 2 of 5, 1 and 2 at 2 of 3. Once in 8 renders it is the other way round, for
+ * three pictures in turn. An interlaced picture has a rule of its own (fld_ok) */
 static __attribute__((noinline, optimize("Os"))) void frame_end(void)
 {
-	int render = 0;
+	u32 g;
 	while (vpos_c >= frame_lines) {
 		if (ci_frame == vbl_n) ci_end(vbl_n + 1);  /* the rest of the frame's moves, unless a read did it */
 		vpos_c -= frame_lines;
@@ -1696,14 +1716,13 @@ static __attribute__((noinline, optimize("Os"))) void frame_end(void)
 		vbl_pend = 1;
 		intreq |= 0x0020;                          /* VERTB */
 		if (render_div != UPD_AUTO) { render_cur = render_div == 2 ? 2 : 1; au_n = 0; au_clk = 0; }
-		if (++vbl_n % render_cur == 0 || fld_skip) render = 1;
+		vbl_n++;
 	}
-	if (!render) return;
+	g = vbl_n - rnd_f;
+	if (!fld_skip && (g < render_cur >> (render_cur > 2) || (render_div == UPD_AUTO && !fld_c && g == rnd_gap && (g | render_cur) != 1 && !(g & 1 && render_cur != 3) == !!au_n))) { render_due = 0; return; }
 	if (render_due && !in_render && !rnd_on && render_gap >= render_line) render_late = 1;     /* its window passed undrawn */
-	render_due = beam_n < 16; render_gap = 0;
+	render_due = 1; render_gap = 0;
 	if (!rnd_on) render_wait = 0;
-	if (!render_due) beam_n = 0;                   /* a frame whose every line a beam poll sees */
-	if (beam_hold) { beam_hold--; render_due = 0; }
 }
 /* d VIA clocks and so many lines have gone by (the tick, cus_late) */
 static inline __attribute__((always_inline)) void beam_on(u32 d, u32 lines)
@@ -1754,13 +1773,13 @@ static __attribute__((noinline, optimize("Os"))) void rnd_run(int ipl)
 	 * going; in_render stops a nested tick from rendering. An Amiga interrupt that is due
 	 * has the render left for it (A render beside the program). */
 	static u32 dt, v0;                           /* its time so far, the frame it began in */
-	static u8 polled;
 	u32 t0 = clk_now();
-	in_render = 1;
+	in_render = 1; rnd_t = t0;
 	if (rnd_on) { rnd_want = 0; co_sw(&rnd_sp); }
 	else {
-		dt = 0; rnd_see = 0; v0 = vbl_n; polled = (u8)(beam_rd && (vbr_virt0 || !(intena & 0x4000)));    /* a takeover, or the system in Disable() */
-		render_due = 0; render_late = 0; beam_rd = 0;
+		dt = 0; v0 = vbl_n; rnd_gap = v0 - rnd_f; rnd_f = v0;
+		rnd_par = rnd_sl; rnd_sl = 0;
+		render_due = 0; render_late = 0;
 		rnd_go(ipl, 0, 0); rnd_on = 1; rnd_want = 0;
 		co_new(&rnd_sp, rnd_co, (u32)istack + CO_RND);
 	}
@@ -1768,20 +1787,16 @@ static __attribute__((noinline, optimize("Os"))) void rnd_run(int ipl)
 	dt += clk_since(t0);                         /* a full redraw can take longer than T2 */
 	if (cop_tp || ci_lc != cop_st) cop_read();   /* a frame that began in it: its list, */
 	if (rnd_on) { render_wait = 0; beam_live(); return; }     /* its moves so far */
-	beam_n = (u8)(beam_n + polled);
 	if (vbl_n != v0 && (~intena & 0x4020)) fld_late = 1;     /* else its VERTB was let in: VERTB_LATE tells */
-	if (polled && vbl_n != v0) {                   /* ran into the next frame of a beam poll: that frame undrawn (beam_rd) */
-		render_due = 0;
-		if (beam_pc) { beam_hold = 3; beam_see = 0; }
-	}
 	{
 		rnd_clk += dt; if (dt > rnd_max) rnd_max = dt;
 		if (render_div == UPD_AUTO) {                /* Display Updates Automatic (render_cur, AU_UP) */
 			au_clk += dt;
 			if (++au_n == AU_RENDERS) {
 				u32 m = au_clk / AU_RENDERS;
-				if (m > AU_UP) render_cur = 2;
+				if (m > AU_TOP) render_cur = 5;
 				else if (m < AU_DOWN) render_cur = 1;
+				else if (m < AU_UP ? render_cur > 3 : render_cur < 3) render_cur = 3;
 				au_n = 0; au_clk = 0;
 			}
 		}
@@ -1807,7 +1822,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		if (x >= (s32)T1_PER) { x /= (s32)T1_PER; ticks_lost_c += (u32)x; hk_t += (u32)x * T1_PER; }
 	}
 	if (blt.on & 1 && !in_render) blit_tick(ipl, pc);
-	if (beam_hold && ipl < 3 && !in_render) beam_at(pc);
+	if (beam_rd && ipl < 3 && !in_render && clk_c - beam_lag - beam_o > 400 && !(beam_rd >>= 1)) beam_lag = 0;
 	{
 		u32 vbr;                         /* a MOVEC to VBR that was not rerouted, a level handler in an adopted table (vbr.c) */
 		__asm__ volatile("movec %%vbr, %0" : "=d"(vbr));
@@ -1920,8 +1935,9 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	if (hk && ak_acc && ak->tick()) intreq |= 0x0008;      /* Akiko on INT2 (cd32/akiko.c) */
 	icr_out(in_render && rnd_on ? rnd_ipl : ipl);
 	if (in_render && !rnd_on) return -1;                /* nested in a stretch of the save states' module (IPL 3): after it */
-	if (in_render) {                                    /* in a render: it is left for an interrupt due, and for a new frame's list */
-		if ((intena & 0x4000 && irq_due() >> rnd_lo) || (cl_room() && ci_lc != COP_LC())) { rnd_want = !(rnd_band & 0x40); return -1; }
+	if (in_render) {                                    /* in a render: it is left for an interrupt due, a new frame's list, and a program that waits, by parts */
+		if ((intena & 0x4000 && irq_due() >> rnd_lo) || (cl_room() && ci_lc != COP_LC())
+		    || (rnd_ipl < 3 && rnd_par | rnd_sl && (clk_c - rnd_t > RND_PART || vpos_c + RND_TAIL > frame_lines))) { rnd_want = !(rnd_band & 0x40); return -1; }
 	}
 	if (ev_new || intena & 0x3FFF & ~ev_ie || (s32)(ev_first - clk_c) < 240) { if (!in_render) ev_due(pc, late); else { ev_next(); return -1; } }
 	if (in_render) return -1;
@@ -2629,7 +2645,7 @@ static COLD void relayout(u32 chip, u32 p96)
  * "cmp.l #LOC_MEM_UPPER,a3"); above 2 MB the bound becomes the layout's chip RAM size. Below 2 MB the
  * mirror ends the sizing (memmap.h). The AROS ROM tests chip RAM from 0 to 2 MB in 256 KB steps after
  * it has called the cartridge at $F00000 (arch/m68k-amiga/boot/rom_init.S: "move.l #0x00200000,%a1",
- * "move.l #0x00040000,%d0", "jsr __MemoryTest"; at $F801F8 in boot/rom/aros/aros-rom.bin): the same bound.
+ * "move.l #0x00040000,%d0", "jsr __MemoryTest"; at $F801F8 in the AROS ROM): the same bound.
  * Found again patched at a ColdReboot. */
 static COLD int patch_locmem(u32 lo, u32 chip)
 {
@@ -3370,8 +3386,7 @@ static COLD void boot_settings(void)
 }
 
 /* chip set changed while programs run (vbr.c rec_take: a program record's Chip Set at the takeover, the boot's at the
- * return): what a start derives from the chip set follows (vecs_init): the beam (beam_set), DENISEID, Lisa's BPLCON3/BPLCON4 when AGA comes
- * in, and on 8-bit DAFB video who loads the CLUT (clut_own), with the RGB332 CLUT back for OCS and ECS */
+ * return): what a start derives from the chip set follows (vecs_init): the beam (beam_set), DENISEID, Lisa's BPLCON3/BPLCON4 when AGA comes in */
 COLD void chip_live(int set)
 {
 	int was = chip_aga;
@@ -3387,7 +3402,6 @@ COLD void chip_live(int set)
 	__asm__ volatile("move.w %0,%%sr" :: "d"(sr) : "memory");
 	CW(0x07C) = chip_aga ? 0x00F8 : chip_ecs ? 0xFFFC : 0x0009;
 	if (chip_aga && !was) { CW(0x106) = 0x0C00; CW(0x10C) = 0x0011; }
-	if (clut_dafb) { clut_own = chip_aga; if (!clut_own) clut_rgb332(); }
 }
 
 /* Agnus PAL or NTSC (boot settings HWINFO[17] bit 2, the bench's "agnus=ntsc", a program record's Agnus at the
@@ -3450,10 +3464,8 @@ COLD void vecs_init(void)
 	}
 	logf_("[vecs] resident init: fb \010 \004x\004 depth \002 row \004 scc \010\n", fb, fbw, fbh, fbdepth, fbrow, scc);
 	/* 8-bit built-in video (DAFB: qemu q800, Quadra 700/800/900/950, Centris/Quadra 610/650 by Gestalt
-	 * machine type): the CLUT is set to RGB332 here for every chip set, and with AGA the renderer then
-	 * loads it itself (clut_own, clut_load()). Not only the loader's CLUT: after a ColdReboot (Early
-	 * Startup Control "Use", chip set AGA -> ECS/OCS) the DAFB still held the AGA session's own palette,
-	 * so the ECS/OCS renderer's RGB332 pixels showed the wrong colours (Workbench background black). */
+	 * machine type): the CLUT is set to RGB332 here, for what is drawn before the renderer loads it itself (clut_own,
+	 * clut_load()): after a ColdReboot the DAFB still holds the last session's palette. */
 	if ((fb >> 24) == 0xF9) {
 		u32 m = have_hw ? HWINFO[11] : 35;
 		if (m == 20 || m == 22 || m == 26 || m == 30 || m == 35 || m == 36 || m == 52 || m == 53) {
@@ -3463,7 +3475,7 @@ COLD void vecs_init(void)
 			 * HardwarePrivateEqu.a DAFB_VidBaseHi/Lo). */
 			*(volatile u32 *)0xF9800000 = ((fb - 0xF9000000u) >> 9) & 0xFFF;
 			*(volatile u32 *)0xF9800004 = ((fb - 0xF9000000u) >> 5) & 15;
-			if (fbdepth == 8) { clut_dafb = 1; clut_own = chip_aga; clut_mode = 1; clut_rgb332(); }
+			if (fbdepth == 8) { clut_own = 1; clut_mode = 1; clut_rgb332(); }
 		}
 	}
 	RTGINFO[1] = fb; RTGINFO[2] = fbrow; RTGINFO[3] = fbw; RTGINFO[4] = fbh; RTGINFO[5] = fbdepth;   /* P96 Mac.card */
@@ -3546,14 +3558,18 @@ COLD void vecs_init(void)
 /* Device pixel for a 24-bit colour. Depth 24 (qemu bootinfo) and 32 are 32-bit xRGB; 16 is x1555;
  * 8 uses the RGB332 CLUT (clut_mode 1: set by the loader, or by clut_rgb332() here) else the Mac
  * standard CLUT (6x6x6 cube at 0..214 from white, black at 255); 4/2 use the loader's gray ramp
- * (clut_mode 2, 0 = black) else the Mac default (0 = white); 1 is Mac mono (1 = black). */
+ * (clut_mode 2, 0 = black) else the Mac default (0 = white); 1 is Mac mono (1 = black). clut_inv: the entries of the
+ * chips' module's own palette by colours of 5 bits a gun, while that is in the CLUT (chips/chips.c "colours on 8-bit video"), else 0. */
+static const u8 *clut_inv;
+static __attribute__((noinline, optimize("Os"))) u32 px16(u32 c) { return ((c >> 19 & 31) << 10) | ((c >> 11 & 31) << 5) | (c >> 3 & 31); }
 u32 pix24(u32 c)
 {
 	u32 r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, l;
 	switch (fbdepth) {
 	case 32: case 24: return c & 0x00FFFFFF;
-	case 16: return ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+	case 16: return px16(c);
 	case 8:
+		if (clut_inv) return clut_inv[px16(c)];
 		if (clut_mode == 1) return (r >> 5) << 5 | (g >> 5) << 2 | (b >> 6);
 		{       /* Mac standard 8-bit CLUT: cube 0..214 (no black), ramps 215..254, black 255 */
 			u32 i = (5 - (r * 5 + 127) / 255) * 36 + (5 - (g * 5 + 127) / 255) * 6 + (5 - (b * 5 + 127) / 255);
@@ -3571,7 +3587,7 @@ static u32 pix(u16 c)                                      /* 12-bit Amiga colou
 	return pix24(hi | (hi >> 4));
 }
 
-/* CLUT of the built-in video, AGA build in 8-bit mode (clut_own). DAFB: write 0 to $F9800200 to
+/* CLUT of the built-in video in 8-bit mode (clut_own). DAFB: write 0 to $F9800200 to
  * reset the index, then R,G,B bytes per entry to $F9800213 (Linux drivers/video/fbdev/macfb.c
  * dafb_setpalette; qemu hw/display/macfb.c); the index only restarts from 0, so entries 0..last
  * changed are written. Two states, chosen per frame in vecs_render:
@@ -3583,9 +3599,9 @@ static u32 pix(u16 c)                                      /* 12-bit Amiga colou
  *     colours in its shown indexes: the frame's first palette at its own indexes, each other colour
  *     in an index no line shows (xm_build), a line whose palette differs from the first maps its
  *     pixels through xm->map (only the changed indexes differ from their own) before the copy;
- *   mapped: a fixed RGB332 CLUT and the nearest entry per pixel, for what one CLUT cannot show:
- *     HAM, and frames whose palette changes take more colours than the CLUT has. Lossy (8 levels
- *     red/green, 4 blue), like the OCS build. */
+ *   mapped: 256 colours made from the frame's and the nearest entry per pixel, for what one CLUT cannot show:
+ *     HAM, and frames whose palette changes take more colours than the CLUT has (chips/chips.c "colours on
+ *     8-bit video"). Without the chips' module RGB332: 8 levels red and green, 4 blue. */
 #define DAFB_RESET (*(volatile u32 *)0xF9800200)
 #define DAFB_LUT   (*(volatile u8 *)0xF9800213)
 static u32 *clut_cur;                   /* the CLUT's colours, in rtab; none (0) before rnd_alloc: each load is then a whole one */
@@ -3608,8 +3624,8 @@ static void clut_load(const u32 *rgb)
 	clut_valid = clut_cur != 0;
 }
 /* the Chunky module's colours (chunky/chunky.c), whatever the CLUT holds: rgb the pixels' own, 0 RGB332 */
-COLD void clut_set(const u32 *rgb) { clut_valid = 0; clut_direct = rgb != 0; clut_load(rgb); }
-static void clut_rgb332(void) { if (!clut_valid || !clut_332) clut_load(0); }
+COLD void clut_set(const u32 *rgb) { clut_inv = 0; clut_valid = 0; clut_direct = rgb != 0; clut_load(rgb); }
+static void clut_rgb332(void) { clut_inv = 0; if (!clut_valid || !clut_332) clut_load(0); }
 
 /* The frame CLUT (above): clut its entries, ht a hash from a colour to its entry + 1 (0: none), m0 the index -> entry
  * map at the first display line, map the one of the line being drawn (xm_nd: its indexes that differ from their own;
@@ -3619,7 +3635,8 @@ static void clut_rgb332(void) { if (!clut_valid || !clut_332) clut_load(0); }
  * frame's lines can show (xm_used) */
 static struct xmt *xm;                  /* behind rtab (rnd_alloc) */
 static u8 xum[32];
-static int xm_nd, xm_nd0, xm_ehb, xm_dn, xm_fresh, xm_two;
+static u32 xum_h, xum_p;                 /* of the indexes 32-63: those shown as half colours, those shown as their own (by line) */
+static int xm_nd, xm_nd0, xm_ehb, xm_eh, xm_dn, xm_fresh, xm_two;      /* xm_ehb: the first display line has half colours; xm_eh: the line of map */
 static u32 xm_key;                      /* xm_used: the setup of the line before (~0: none) */
 static __attribute__((noinline, optimize("Os"))) u16 *xm_at(u32 v)
 {
@@ -4243,7 +4260,7 @@ static void out_line(u32 rowa, int X0, int w, int xs, const u8 *idx, const u32 *
  * standard CLUT, 4 bits a pixel and less): there in 24 bits, and converted on output. */
 #define HAM_OS __attribute__((noinline, optimize("Os", "no-auto-inc-dec")))
 static inline int ham_nat(void) { return fbdepth >= 16 || (fbdepth == 8 && clut_mode == 1); }
-static HAM_OS u32 ham_px(u32 c) { return ham_nat() ? pix24(c) : c; }
+static HAM_OS u32 ham_px(u32 c) { return clut_inv ? px16(c) : ham_nat() ? pix24(c) : c; }      /* clut_inv: keys, to entries by hp_ham */
 /* The same for a line of ham_px pixels, at any depth but 8 bits in the RGB332 CLUT (out_line). */
 static HAM_OS void out_rgb(u32 rowa, int X0, int w, int xs, const u32 *c)
 {
@@ -4294,7 +4311,7 @@ static __attribute__((noinline)) int line_px(u8 *buf, int cap, int wd, int xs, c
 	}
 	return n * b;
 }
-/* super-hires shown 2:1: every other pixel of a line, n kept */
+/* super-hires shown 2:1: every other pixel of a line, n kept (8-bit video with the chips' module: mixed in pairs, chips/chips.c mx_dec) */
 static __attribute__((noinline)) void dec8(u8 *L, int n) { const u8 *s = L; for (; n > 0; n--) { *L++ = *s; s += 2; } }
 static __attribute__((noinline)) void dec32(u32 *L, int n) { const u32 *s = L; for (; n > 0; n--) { *L++ = *s; s += 2; } }
 /* n bytes to the framebuffer at dst (row_move, below; vecs.h) */
@@ -4919,9 +4936,9 @@ static int nplanes(u16 c0, u16 fm)
 }
 /* Extra Half-Brite (HRM: 6 planes, not HAM BPLCON0 bit 11, not dual playfield bit 10; ECS KILLEHB =
  * BPLCON2 bit 9): colour 32+n = colour n with each gun halved. */
-static int is_ehb(u16 c0, u16 c2, int planes) { return planes == 6 && !(c0 & 0x0C00) && !(c2 & 0x0200); }
+static __attribute__((noinline, optimize("Os"))) int is_ehb(u16 c0, u16 c2, int planes) { return planes == 6 && !(c0 & 0x0C00) && !(c2 & 0x0200); }
 static int is_ham(u16 c0, int planes) { return (c0 & 0x0C00) == 0x0800 && (planes == 5 || planes == 6 || planes == 8); }
-static u32 half24(u32 c)
+static __attribute__((noinline, optimize("Os"))) u32 half24(u32 c)
 {
 	if (chip_aga) return (c >> 1) & 0x7F7F7F;
 	c = (c >> 5) & 0x070707;                        /* OCS: the 4-bit gun halved */
@@ -5198,22 +5215,29 @@ static __attribute__((noinline, optimize("Os"))) u32 pl_dat(u32 *b, u16 v)
 static __attribute__((noinline, optimize("Os"))) void xm_used(u16 c0, u16 c2, u16 c3, u16 c4, int np)
 {
 	const u8 *t;
-	u32 n = 1u << np, k, v, kx = (u32)c4 << 16 | (c3 & 0x1C00) << 3 | (u32)np << 9 | (c0 & 0x0C00) >> 3 | (c2 & 0x7F);
+	const u32 eh = (u32)is_ehb(c0, c2, np);
+	if (!chip_aga) {
+		c4 = 0x11;
+		if (chip_ecs && (c0 & 0x0040)) for (int i = 8; i < 16; i++) xum[i] = 0xFF;        /* ecs_shres_pal's */
+	}
+	u32 n = 1u << np, k, v, kx = (u32)c4 << 16 | (c3 & 0x1C00) << 3 | ((u32)np | eh << 3) << 9 | (c0 & 0x0C00) >> 3 | (c2 & 0x7F);
 	if (kx == xm_key) return;                      /* the line before's setup */
 	xm_key = kx;
 	t = (c0 & 0x0C00) == 0x0400 ? dpf_map(c2, c3, c4) : 0;
 	for (k = 0; k < n + 32; k++) {
 		v = k >= n ? ((k - n < 16 ? (u32)c4 >> 4 : c4) & 15) * 16 + ((k - n) & 15) : t ? t[k] : k ^ ((u32)c4 >> 8);
 		xum[v >> 3] |= (u8)(1 << (v & 7));
+		if (v - 32 < 32) *(eh ? &xum_h : &xum_p) |= 1u << (v & 31);
 	}
 	xum[0] |= 1;
 }
 /* The frame CLUT of a frame whose palette changes (vecs_render's frame scan): the first palette p (refpal) at its own
  * indexes, then the colours the moves from xm_k0 up to the last shown line (BPLCON2 and BPLCON3 there: xm_c;
  * replayed in f, fpal) give a shown index, each in a free entry: an index no line shows, then one whose colour an
- * index before it has (that index then shows through the other: m0). EHB frames (xm_ehb): index n + 32 shows half of
- * n's colour, so a move to 32-63 shows nowhere. 0 when the colours do not fit. Last the border's colour bg, when an entry
+ * index before it has (that index then shows through the other: m0). On lines with half colours index n + 32 shows half of
+ * n's colour (xum_h), on the others its own (xum_p); clut and m0 are those of the first line (xm_ehb). 0 when the colours do not fit. Last the border's colour bg, when an entry
  * is left for it (bord_px). */
+static __attribute__((noinline, optimize("Os"))) u32 xm_col(const u32 *f, u32 n, int eh) { return eh && n - 32 < 32 ? half24(f[n - 32]) : f[n]; }     /* index n's colour */
 static __attribute__((noinline, optimize("Os"))) int xm_new(u32 *nf, u32 v)     /* an entry for v; nf[0], nf[1]: the free ones */
 {
 	struct xmt *x = xm;
@@ -5221,7 +5245,7 @@ static __attribute__((noinline, optimize("Os"))) int xm_new(u32 *nf, u32 v)     
 	u32 s;
 	if (*h) return 1;
 	if (nf[0]) s = x->fl[--nf[0]];
-	else if (nf[1]) { s = x->fl[256 - nf[1]--]; x->m0[s] = (u8)(*xm_at(rtab->refpal[s]) - 1); }
+	else if (nf[1]) { s = x->fl[256 - nf[1]--]; x->m0[s] = (u8)(*xm_at(x->clut[s]) - 1); }
 	else return 0;
 	x->clut[s] = v; *h = (u16)(s + 1);
 	return 1;
@@ -5232,27 +5256,26 @@ static __attribute__((noinline, optimize("Os"))) int xm_build(const struct cev *
 	const u32 *p = rtab->refpal;
 	u32 *f = rtab->fpal, n, nf[2] = { 0, 0 }, k = xm_k0;
 	u16 c2 = xm_c[0], c3 = xm_c[1];
-	int last = s_c1, ehb = xm_ehb;
+	int last = s_c1;
 	u16 *h;
 	for (n = 0; n < 512; n++) x->ht[n] = 0;
 	/* free entries: from the front of fl the indexes not shown, from its back those of a colour shown before */
 	for (n = 0; n < 256; n++) {
-		x->clut[n] = f[n] = p[n]; x->m0[n] = (u8)n;
+		f[n] = p[n]; x->clut[n] = xm_col(p, n, xm_ehb); x->m0[n] = (u8)n;
 		if (!(xum[n >> 3] >> (n & 7) & 1)) x->fl[nf[0]++] = (u8)n;
-		else if (*(h = xm_at(p[n]))) x->fl[255 - nf[1]++] = (u8)n;
+		else if (*(h = xm_at(x->clut[n]))) x->fl[255 - nf[1]++] = (u8)n;
 		else *h = (u16)(n + 1);
 	}
+	for (n = 0; n < 32; n++) if ((xum_h >> n & 1 && !xm_new(nf, half24(p[n]))) || (xum_p >> n & 1 && !xm_new(nf, p[32 + n]))) return 0;
 	for (; k < nev && (int)(ev[k].line - EV_LATE(ev[k])) <= last; k++) {
 		u32 r = EV_REG(ev[k]), v = ev[k].val;
 		if (r == 0x104) c2 = (u16)v;
 		else if (r == 0x106) c3 = (u16)v;
 		else if (r >= 0x180 && r < 0x1C0 && aga_setcol(f, (r - 0x180) >> 1, (u16)v, c3, c2)) {
 			n = ((r - 0x180) >> 1) + ((u32)(c3 >> 13) & 7) * 32;
-			if (ehb && n - 32 < 32) continue;
-			for (v = f[n];; n += 32, v = half24(v)) {
-				if (xum[n >> 3] >> (n & 7) & 1 && !xm_new(nf, v)) return 0;
-				if (!ehb || n >= 32) break;
-			}
+			if (xum[8] && !chip_aga) return 0;      /* a register of ECS super-hires: two colours for each other one */
+			if ((n - 32 < 32 ? xum_p >> (n - 32) : (u32)xum[n >> 3] >> (n & 7)) & 1 && !xm_new(nf, f[n])) return 0;
+			if (n < 32 && xum_h >> n & 1 && !xm_new(nf, half24(f[n]))) return 0;
 		}
 	}
 	xm_new(nf, bg);
@@ -5273,25 +5296,26 @@ static void xm_set(u32 n, u8 t)
 	xm_nd += (t != n) - (*m != n); *m = t;
 }
 /* before a line is drawn: map made from m0 once a frame, then each noted index to its colour's entry in the line
- * palette f, else (a colour of the lines past the last shown one) to the first palette's; frame 1: a new frame */
-static __attribute__((noinline, optimize("Os"))) void xm_line(const u32 *f, int frame)
+ * palette f, else (a colour of the lines past the last shown one) to the first palette's; ehb: the line has half colours;
+ * frame 1: a new frame */
+static __attribute__((noinline, optimize("Os"))) void xm_line(const u32 *f, int ehb, int frame)
 {
 	struct xmt *x = xm;
-	u32 n, v;
+	u32 n;
 	if (frame || !xm_fresh) {
 		for (n = 0; n < 32; n++) x->db[n] = 0;
 		if (frame) { xm_dn = 0; xm_fresh = 0; return; }
 		for (n = 0; n < 256; n++) x->map[n] = x->m0[n];
-		xm_nd = xm_nd0; xm_fresh = 1; xm_two = 0;
+		xm_nd = xm_nd0; xm_fresh = 1; xm_two = 0; xm_eh = xm_ehb;
 	}
+	if (ehb != xm_eh) { xm_eh = ehb; for (n = 0x180; n < 0x1C0; n += 2) xm_mark(n, 0x2000); }
 	while (xm_dn) {
 		n = x->dl[--xm_dn];
 		x->db[n >> 3] &= (u8)~(1 << (n & 7));
-		if (xm_ehb && n - 32 < 32) continue;
-		for (v = f[n];; n += 32, v = half24(v)) {
-			u16 s = *xm_at(v);
+		for (;; n += 32) {
+			u16 s = *xm_at(xm_col(f, n, ehb));
 			xm_set(n, s ? (u8)(s - 1) : x->m0[n]);
-			if (!xm_ehb || n >= 32) break;
+			if (!ehb || n >= 32) break;
 		}
 	}
 }
@@ -5376,8 +5400,8 @@ static __attribute__((noinline, optimize("Os"))) void ovl_put(u32 ra, u32 bg, u3
 static __attribute__((noinline, optimize("Os"))) void ovl_draw(u32 bg, u32 bg24)
 {
 	u32 i, x, fg;
-	if (clut_direct && clut_cur) {                       /* pixels are CLUT indexes: the entry farthest from entry 0 */
-		u32 b = lum(clut_cur[0]), best = 0;
+	if ((clut_direct || clut_inv) && clut_cur) {         /* pixels are CLUT entries: the one farthest from the background's */
+		u32 b = lum(clut_cur[(u8)bg]), best = 0;
 		for (i = fg = 0; i < 256; i++) { x = lum(clut_cur[i]); x = x > b ? x - b : b - x; if (x > best) { best = x; fg = i; } }
 	} else fg = pix24(lum(bg24) > 383 ? 0 : 0xFFFFFF);
 	ovl_put(fb + rlim * fbrow, bg, fg);
@@ -5740,6 +5764,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		u32 k = 0, bp = dma0, wk = ~0u, wn = 0;       /* the first and the last move of the window */
 		struct diw dv;
 		for (i = 0; i < 32; i++) xum[i] = 0;
+		xum_h = xum_p = 0;
 		xm_key = ~0u;
 		last_esig = esig; scan_ssig = ssig; last_gen = pal_gen;
 		s_firstp = s_lastp = s_c0 = s_c1 = -1; s_early = s_fc0 = 0; s_ham = 0; s_sfm = r[0x1FC >> 1]; s_bg24 = aga_pal[0];
@@ -5808,9 +5833,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		if (chip_ecs && !chip_aga) ecs_shres_pal(T->refpal, T->refpal);                                  /* ECS super-hires */
 		/* the frame's own last colours, which the next one begins with (pal0): a change behind last_gen. One the CPU has written meanwhile stands */
 		if (colev) for (i = 0; i < 256; i++) if (aga_pal[i] != T->fpal[i] && aga_pal[i] == T->pal0[i]) { aga_pal[i] = T->fpal[i]; pal_gen++; }
-		/* a palette that changes down the frame: the frame CLUT when its colours fit (fpal free from here) */
+		/* a palette that changes down the frame: the frame CLUT when its colours fit, half colours on some lines too (fpal free from here) */
 		xm_ehb = ehb0;
-		s_xm = clut_own && xm && s_multi && !s_ham && !ehbm && xm_build(ev, nev, s_bg24);
+		s_xm = clut_own && xm && s_multi && !s_ham && xm_build(ev, nev, s_bg24);
 		clut_chk = 1;
 	}
 	firstp = s_firstp; lastp = s_lastp;
@@ -5825,9 +5850,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	if (!fb || !rgbl) { rec_ok = 0; return; }
 	direct = !clut_own || s_ham ? 0 : !s_multi ? 1 : s_xm ? 2 : 0;          /* 2: the frame CLUT */
 	if (lace_frame) direct = fld_clut(direct);
-	bd = co && clut_chk ? co->bd_runs(ev, nev, r, direct, dma0) : 0;      /* the border's colours, their CLUT entries with them */
-	if (clut_own && (clut_chk || direct != last_direct || !clut_valid)) {
-		if (direct == 2) clut_load(xm->clut); else if (direct) clut_load(T->refpal); else clut_rgb332();
+	clut_inv = co && clut_own && !direct ? co->hp_inv : 0;
+	clut_chk |= direct != last_direct;
+	bd = co && clut_chk ? co->bd_runs(ev, nev, r, direct, dma0) : 0;      /* the frame's own palette; the border's colours, their CLUT entries with them */
+	if (clut_own && (clut_chk || !clut_valid)) {
+		if (direct == 2) clut_load(xm->clut); else if (direct) clut_load(T->refpal); else if (clut_inv) { pal_valid = 0; clut_load(co->hp_clut); } else clut_rgb332();
 	}
 	clut_chk = 0;
 	clut_direct = direct;
@@ -5887,7 +5914,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	/* line palette: one for the frame (refpal), or replayed from the frame's start when it changes */
 	lp = T->refpal;
 	if (s_multi) { for (i = 0; i < 256; i++) T->fpal[i] = T->pal0[i]; lp = T->fpal; pal_valid = 0; }
-	if (direct == 2) xm_line(T->fpal, 1);
+	if (direct == 2) xm_line(T->fpal, 0, 1);
 	palok = !s_multi && pal_valid && pal_key == dsig;
 	lay = 0;
 	rnd_copclk += clk_since(tc);
@@ -5903,7 +5930,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		int row, rowe, draw, dpf, swiv, sm, out, band, sp, st;
 		const u8 *cl;                                    /* the line's pixels from a c2p copy (c2p_at) */
 		const u32 *lpal;
-		int hk, hb;                                      /* hb: a HAM line held in bytes */
+		int hk, hb, mix;                                 /* hb: a HAM line held in bytes; mix: super-hires pixels mixed in pairs */
 		u32 lsig;
 		if (rnd_want && pass) {                          /* an interrupt is due: it is let in between two lines */
 			if (rnd_park((int)y, r, ev + e, ev + nev, cpw != 0)) return;
@@ -6299,10 +6326,10 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				pa = dec ? 2 * (cx + jx) : cx + jx; pb = dec ? 2 * (cx + jx + jn) : cx + jx + jn;
 			}
 			hk = ham ? 2 + (planes == 8) : ehb;                        /* what T->pal holds: pal_ehb */
-			hb = ham && fbdepth == 8 && clut_mode == 1;
+			hb = ham && fbdepth == 8 && clut_mode == 1; mix = dec && co && clut_own;
 			/* colours changed within the line's pixels */
 			int lc = out && s_multi && (nlc || lcl) && co ?
-				co->lc_set(nlc, y, e, dmac, w, (win.hs << res) + cut, res, hk | (hb ? LC_HB : 0) | (eshr ? LC_ES : 0) | (dec ? LC_DEC : 0)) : 0;
+				co->lc_set(nlc, y, e, dmac, w, (win.hs << res) + cut, res, hk | (hb ? LC_HB : 0) | (eshr ? LC_ES : 0) | (dec && !mix ? LC_DEC : 0)) : 0;
 			lpal = clut_direct || hb || lc ? 0 : T->pal;
 			if (out && ham) {
 				if (!palok || pal_ehb != hk) {
@@ -6376,13 +6403,15 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 #define M16_AT(buf) ((fb + (u32)r0 * fbrow + (u32)((ox + jx * xs) * bpp) - (u32)(buf)) & 15)
 				u8 *const L = raw + skip;
 				const u8 *m = 0;                                /* playfields and frame CLUT in one table */
-				if (direct == 2) xm_line(T->fpal, 0);
+				if (direct == 2) xm_line(T->fpal, ehb, 0);
+				if (clut_inv && !ham && !eshr) co->hp_see(L, w, lp, ehb);
 				if (eshr) {
-					ecs_shres_line(L, w, dec);
-					if (!dec) for (k = 0; k < nsp; k++) L[T->spx[k]] = spc[k];
+					ecs_shres_line(L, w, dec && !mix);
+					if (!dec || mix) for (k = 0; k < nsp; k++) L[T->spx[k]] = spc[k];
 					else for (k = 0; k < nsp; k++) if (!(T->spx[k] & 1)) L[T->spx[k] >> 1] = spc[k];
 				} else if (ham) {
-					if (!lc) {
+					if (!lc && clut_inv) co->hp_ham(raw, skip, w, nsp, lp, planes == 8);
+					else if (!lc) {
 						if (!hb) Lh = rgbl + skip;
 						ham_line(raw, skip + w, hb ? 0 : rgbl);
 						for (k = 0; k < nsp; k++) { u32 v = ham_px(lp[spc[k]]); if (hb) L[T->spx[k]] = (u8)v; else Lh[T->spx[k]] = v; }
@@ -6411,7 +6440,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						nb = line_px(raw + o, (int)sizeof T->raw32 - 16, wd, xs, 0, Lh, 0);
 					}
 				} else {
-					if (dec && !eshr) dec8(L, w >> 1);
+					if (mix) { co->mx_dec(L, w >> 1, lpal); lpal = 0; }
+					else if (dec && !eshr) dec8(L, w >> 1);
 					if (dbl) dbl8(L, w);
 					Li = L + cx + jx;
 					if (r1 - r0 >= 2) {                                     /* rgbl: free where the pixels are bytes */
@@ -6492,7 +6522,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	if (recd) lr_cur ^= 1;
 	rec_ok = recd || (!full && rec_ok);
 	lmap[0] = vfirst; lmap[1] = hfirst; lmap[2] = hl; lmap[3] = oy; lmap[4] = ys; lmap[5] = shf;
-	if (co) co->bd_fill(lmap, full);        /* the rows left as well: none is gone below */
+	if (co) co->bd_fill(lmap, full | (sc | flip) << 1);        /* the rows left as well: none is gone below */
 	for (i = 0; i < MAXROWS / 32; i++) {
 		u32 gone = full ? rows_shown[i] & ~rows_now[i] : 0, k;
 		for (k = 0; gone; k++, gone >>= 1) if (gone & 1) fill_rows(i * 32 + k, i * 32 + k + 1, bgpx);
@@ -6518,6 +6548,7 @@ const struct ch_cart ch_cart = {
 	.idl_left = &idl_left,
 
 	/* colours within a line */
+	.clut_inv = &clut_inv,
 	.rgbl = &rgbl, .spc = &spc,
 
 	/* CPU writes at their line */
