@@ -1676,6 +1676,13 @@ __attribute__((optimize("Os"))) void cus_late(void)
 	ir_show();
 	(void)wait_for(7, -1);
 }
+/* the list of a frame that has begun, with the values of its start */
+static __attribute__((noinline, optimize("Os"))) void cop_first(void)
+{
+	if (in_render) return;
+	if (cop_tp && cl_rd == 0xFF) cop_top();
+	if (ci_lc != cop_st && ci_lc != COP_LC()) copper_run();
+}
 static int vecs_service1(int ipl, u32 pc, u32 fv)
 {
 	const u16 ir_in = intreq;            /* INTREQ as this tick found it (for the never-cleared check) */
@@ -1756,8 +1763,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		}
 		beam_on(d, lines);
 		/* a frame begun with another list: its moves from the frame's start, not the last list's */
-		if (cop_tp && !in_render && cl_rd == 0xFF) cop_top();
-		if (ci_lc != cop_st && ci_lc != COP_LC() && !in_render) copper_run();
+		cop_first();
 		ci_apply(vpos_c);
 		if (con3_p) con3_see();
 		if (paula_tick(clk_c)) ev_new |= 1 << EV_AUD;       /* Paula up to now (paula.c) */
@@ -1794,6 +1800,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			cl_rd = 0xFF;
 			__asm__ volatile ("move.w #0x2600,%%sr" ::: "memory", "cc");
 			in_render = 0;
+			cop_first();                                 /* of a frame that began meanwhile, before this tick's interrupts let the program change it */
 			beam_n = (u8)(beam_n + polled);
 			if (vbl_n != v0) fld_late = 1;
 			if (polled && vbl_n != v0) {                   /* ran into the next frame of a beam poll: that frame undrawn (beam_rd) */
