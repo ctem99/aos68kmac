@@ -8,6 +8,7 @@ struct frame { u16 sr; u32 pc; u16 fv; } __attribute__((packed));
 #define SP mp_regs[15]
 u32 trap_n[8];                            /* handled: privileged, gates, reflected, interrupts, RTE */
 volatile u8 mp_go;
+static u8 rom_wr;
 u32 berr_n, trap_last[8], ctl[16], dead[4];
 u32 ha(u32 a)
 {
@@ -178,9 +179,28 @@ void trap_c(u32 vec, struct frame *f)
 	}
 	if (vec != 10 && trap_n[2]++ < 5) mlog("vector %d at %x, word %x, to %x; d0 %x a0 %x sp %x\n", vec, f->pc, W(ha(f->pc)), ML(vec * 4), R[0], R[8], SP);
 	if (vec != 10) { trap_last[0] = vec; trap_last[1] = f->pc; trap_last[2] = op ? op : W(ha(f->pc)); trap_last[3] = f->fv; trap_last[4] = SP; }
+	if (vec == 9 && rom_wr) { rom_wr = 0; rom_lend(0, 0); f->sr &= 0x3FFF; goto out; }     /* the instruction that wrote to the ROM is done */
+	if (vec == 2 && !(W((u32)f + 12) & 0x0100) && L((u32)f + 0x14) - ROM_AT < ROM_SIZE) {
+		/* a write to the ROM: a 68040 has gone on and holds it as a write-back (WB1S-WB3S at 12, 10, E; UM 8.4.6), which is not made;
+		 * an emulator that begins the instruction again gets a spare page for it, traced */
+		static const u8 so[3] = { 0x12, 0x10, 0x0E }, ao[3] = { 0x30, 0x24, 0x18 };
+		u32 i, n = 0;
+		for (i = 0; i < 3; i++) if (W((u32)f + so[i]) & 0x80 && L((u32)f + ao[i]) - ROM_AT < ROM_SIZE) { W((u32)f + so[i]) &= ~0x80; n++; }
+		trap_n[6]++;
+		if (!n) { rom_wr = 1; rom_lend(L((u32)f + 0x14), 1); f->sr |= 0x8000; }
+		return;
+	}
 	if (vec == 2) {                                         /* an access fault: the whole frame of the 68040 for the Mac's handler */
 		u32 i, a = L((u32)f + 0x14);
-		if (berr_n == 0) last_traps();
+		if (berr_n == 0) {                              /* the return addresses on its stack, by the word before each */
+			last_traps();
+			for (i = 0; i < 1000; i += 2) {
+				u32 r = ML(SP + i), w;
+				if (r & 1 || (r - ROM_AT >= ROM_SIZE && r - ram_base >= ram_size)) continue;
+				w = MW(r - 2);
+				if ((w & 0xFFC0) == 0x4E80 || (MW(r - 4) & 0xFFC0) == 0x4E80 || MW(r - 6) == 0x4EB9 || MW(r - 6) == 0x61FF || MW(r - 4) == 0x6100 || (w & 0xFF00) == 0x6100) mlog(" +%x: %x\n", i, r);
+			}
+		}
 		if (berr_n++ < 2) mlog("fault at %x: pc %x ssw %x; d0 %x d1 %x a0 %x a1 %x a2 %x a4 %x sp %x: %x %x %x\n", a, f->pc, W((u32)f + 12), R[0], R[1], R[8], R[9], R[10], R[12], SP, ML(SP), ML(SP + 4), ML(SP + 8));
 		SP -= 52;
 		if (!push(macsr(f), f->pc, 0x7008)) { stop(f); return; }

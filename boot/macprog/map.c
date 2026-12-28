@@ -36,6 +36,23 @@ static void ident(u32 *root, u32 *pt)
 	q[127] = phys((u32)pt) | 3;
 	root[0x5FFFF000u >> 25] = phys((u32)q) | 3;
 }
+/* a write to the ROM changes nothing on a Mac, and programs make some (through the handle at address 0, which points there). The page of
+ * the ROM at a is a spare one for one instruction (on 1), or the ROM's again */
+u32 rom_spare;
+static u32 *rom_pt, lent, lent_d;
+void rom_lend(u32 a, int on)
+{
+	u32 i = (a - ROM_AT) >> 12;
+	if (lent) rom_pt[lent - 1] = lent_d;
+	lent = 0;
+	if (on) {
+		lent = i + 1; lent_d = rom_pt[i];
+		for (i = 0; i < 1024; i++) ((u32 *)rom_spare)[i] = L(rom_copy + ((a - ROM_AT) & ~0xFFFu) + i * 4);
+		rom_pt[lent - 1] = phys(rom_spare) | PAGE_RAM;
+	}
+	cache_push(0);
+	map_load(mp_cur);
+}
 static u32 build(u32 arg)
 {
 	u32 *root = (u32 *)tab_mem, *low = root + 128, *lp = low + 128, *rp = lp + 128, *ip = rp + 128, *pt = ip + 128, i, d;
@@ -51,8 +68,9 @@ static u32 build(u32 arg)
 	for (i = 0; i < LOW_SIZE >> 12; i++) lp[i] = phys(mp_low + (i << 12)) | PAGE_RAM;
 	low[0] = phys((u32)lp) | 3;
 	root[0] = phys((u32)low) | 3;
+	rom_pt = pt;
 	for (d = 0; d < ROM_SIZE >> 18; d++, pt += 64) {
-		for (i = 0; i < 64; i++) pt[i] = phys(rom_copy + (d << 18) + (i << 12)) | PAGE_RAM;
+		for (i = 0; i < 64; i++) pt[i] = phys(rom_copy + (d << 18) + (i << 12)) | PAGE_RAM | 4;      /* read only */
 		rp[(ROM_AT >> 18 & 127) + d] = phys((u32)pt) | 3;
 	}
 	root[ROM_AT >> 25] = phys((u32)rp) | 3;

@@ -83,7 +83,8 @@ int rom_prepare(u32 fb, u32 w, u32 h, u32 bpr)
 	mp_first[8] = u + L(rom_copy + UNIV); mp_first[9] = u;
 	mp_first[14] = ram_base + ram_size - 0x1C;
 	put(mp_first[14], ram_base); put(mp_first[14] + 4, ram_size); put(mp_first[14] + 8, 0xFFFFFFFF); put(mp_first[14] + 12, 0);
-	mp_first[15] = ram_base + 0x10000; mp_first[16] = ROM_AT + 0xFE;
+	mp_first[15] = ram_base + ram_size / 2;                    /* away from the system heap: the ROM takes its memory for cleared */
+	 mp_first[16] = ROM_AT + 0xFE;
 	/* the system heap at the start of the Mac's RAM instead of $2000 */
 	put(rom_copy + 0x50A, ram_base); put(rom_copy + 0x50E, ram_base + 0x1800);
 	return 1;

@@ -116,7 +116,7 @@ int mp_main(const char *arg, u32 len)
 	ram_size = RAM_MB << 20; memsz = ram_size + LOW_SIZE + ROM_SIZE + IO_SIZE / 2 + 0x3000 + 0x40000;
 	if (!(mem = AllocMem(memsz, 0x10001))) { mlog("no memory\n"); lflush(); return 20; }
 	ram_base = (mem + 0x3FFFF) & ~0x3FFFFu; ram_blocks = ram_size >> 18; top = ram_base + ram_size;
-	mp_low = top; rom_copy = mp_low + LOW_SIZE; io_cells = rom_copy + ROM_SIZE; tab_mem = io_cells + IO_SIZE / 2;
+	mp_low = top; rom_copy = mp_low + LOW_SIZE; io_cells = rom_copy + ROM_SIZE; tab_mem = io_cells + IO_SIZE / 2; rom_spare = tab_mem + 0x2000;
 	ram_size -= 0x10000; fb_base = ram_base + ram_size;                          /* the picture behind the Mac's RAM */
 	for (i = 0; i < ROM_SIZE; i += 4) L(rom_copy + i) = L(ROM_AT + i);
 	gate_reset(); mac_time = 0xB0000000;

@@ -35,6 +35,8 @@ extern u16 mp_ri;
 /* map.c */
 extern u32 rom_copy, io_cells, tab_mem;
 int map_make(void);
+extern u32 rom_spare;
+void rom_lend(u32 a, int on);
 
 /* rom.c */
 int rom_prepare(u32 fb, u32 w, u32 h, u32 bpr);
