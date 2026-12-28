@@ -883,7 +883,7 @@ class Kickstart:
         if p.base != 0x1000000 - len(d): why = 'it is linked for $%06X' % p.base
         elif not K.is_head(d): why = 'it begins with no ROM header'
         elif not K.checksum(d): why = 'its checksum is wrong'
-        elif d[0x18:0x20] == b'AROS ROM': why = 'it is the AROS ROM, which the tools take from their own files only'
+        elif d[0x18:0x20] == b'AROS ROM': why = 'it is the AROS ROM, which the tools take from an AROS package only'
         else: why = K.lacks(d * (KB512 // len(d)))
         return ['The port does not start from this image: %s' % why] if why else []
 

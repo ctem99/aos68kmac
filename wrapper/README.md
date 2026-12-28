@@ -20,7 +20,7 @@ Python program, command line `wrapper.py`: hard drives, installer CDs, copies of
 Packed tool ("The packed tool" below): compiled parts and amitools contained; requirement: Python.
 
     make -C boot RELEASE=1 parts
-    python3 wrapper/wrapper.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
+    python3 wrapper/wrapper.py build [--kickstart <rom>|AROS] [--hdf <volume.hdf>|--aros] [--p96 <archive or drawer>]
                                    [--size <MB>] [--workbench <MB>] [--work <MB>] [--hfs-mb <MB>]
                                    [--kickstarts <file>...] [--media <floppy or CD image>... [--replace-media]]
                                    [--mac-rom <rom> [--qemu <program>] [--script]]
@@ -64,7 +64,7 @@ Both files: the same bytes on a BlueSCSI and in qemu. SCSI ID in the file name: 
 
 | Tab | Contents |
 |---|---|
-| Volumes | volume images, one list for both kinds of image; Kickstart started from |
+| Volumes | volume images, one list for both kinds of image; Kickstart started from; AROS |
 | Floppies and CD (not for an installer CD) | floppy and CD images attached unmodified |
 | Partitions (not for an installer CD) | sizes, contents, names; bar |
 | Compatibility | Picasso96, archives, extras per partition; for an installer CD the extras are chosen in the installer |
@@ -82,7 +82,7 @@ Both files: the same bytes on a BlueSCSI and in qemu. SCSI ID in the file name: 
 
   | Image | Fields without a default | Fields that may stay empty |
   |---|---|---|
-  | Preinstalled Hard Drive | none | Kickstart (default: AROS ROM); Picasso96 and the archives (default: without the extras made from them); a volume image for each partition |
+  | Preinstalled Hard Drive | Kickstart (file, or `AROS`; not with Mac volumes only) | Picasso96 and the archives (default: without the extras made from them); a volume image for each partition |
   | Installer CD | Kickstart, Picasso96, archives (boot/docs/install.md "Extras"), at least one volume image | none |
 
 - Volume images: `Files...` adds images, `Up` and `Down` set their order. Shown for each: what is read from it ("What is read from a volume" below),
@@ -239,7 +239,7 @@ Contents: one drawer, aos68kmac:
 | wrapper.py | the tool |
 | aos68kmac.command, aos68kmac.bat | start files of the window |
 | README.txt | start, commands, files written (tools/pack/README.txt) |
-| lib | modules; compiled parts; AROS ROM with its licence files; part of amitools with its licence (COPYING) and origin (ORIGIN.txt) |
+| lib | modules; compiled parts; part of amitools with its licence (COPYING) and origin (ORIGIN.txt) |
 
 | Subject | Data |
 |---|---|
@@ -266,7 +266,8 @@ Python 3.6: amitools does not load. Copies of disks: macOS only.
 - `--kickstart`: Kickstart image, accepted or refused by content, regardless of release, by the rules for a file of Devs/Kickstarts (boot/docs/bootmenu.md "Kickstart
   files": sizes, swapped bytes, encryption with the rom.key in the same drawer, reasons of a refusal). Adaptation: the same for every Kickstart
   (boot/kickstarts.py adapted). Chip register writes that need no trap: found in the code by rules (boot/kssites.py). Shown: version number of the
-  header, size. Default: the AROS ROM of boot/rom/aros (licence: LICENSE and NOTICE.md there).
+  header, size. `AROS`: the AROS ROM ("AROS" below); a file of this name: `./AROS`. Without the option, and without `--aros`: refused.
+- `--aros`: the system of AROS as the volume, started with its ROM.
 - `--hdf`: FFS or OFS volume image (DosType DOS\0 to DOS\7, no Rigid Disk Block) with any contents ("What is read from a volume" below). Read, not written;
   the image holds a copy. Without it no Workbench partition: with `--size` or `--work` the empty partition Work, else no partition; the Kickstart boots
   from a floppy disk (boot/docs/floppy.md "Disks at startup").
@@ -306,6 +307,30 @@ Python 3.6: amitools does not load. Copies of disks: macOS only.
 
   An existing file under one of these names is replaced with `--replace-media`; without it the build is refused.
 
+## AROS
+
+ROM and system from one package of the AROS project. Origin, checks, what the volume holds: boot/docs/aros.md.
+
+    python3 wrapper/wrapper.py aros                      what is kept, and the latest release
+    python3 wrapper/wrapper.py aros --download           latest release
+    python3 wrapper/wrapper.py aros --from <package>     AROS-...-amiga-m68k-boot-iso.zip, or its aros-amiga-m68k.iso
+    python3 wrapper/wrapper.py drive --to <image> --aros [--work ...]
+    python3 wrapper/wrapper.py build --to <image> --aros
+
+| Subject | Data |
+|---|---|
+| Release | found in the list of files of the AROS project at each call; shown before the download: name, date, address, size |
+| Drawer | `AROS` beside wrapper.py: the package, in `Ready` the ROM, the volume and the licence files. $AOSMAC_AROS: another drawer |
+| Newer release | shown by `aros` and in the window; loaded with `--download` only. The package before it is replaced when the new one is complete and its ROM accepted |
+| Failed download | reason; no file left; the package kept before stays |
+| Room | five times the package during the download; afterwards package and volume |
+| `--developer` | volume with the drawer Developer |
+| `--offline` | without the latest release |
+| `--ks AROS`, `--kickstart AROS` | the ROM alone, for another volume or none |
+
+Window: group AROS on the tab Volumes. `Latest Release...`: release with a requester before the download. `Package...`: package that is there. `Use for Image`: volume and ROM
+for the image.
+
 ## What is read from a volume
 
 Source: boot/volumes.py. Refused: a file that cannot be read, a file that is no OFS or FFS volume. Shown: filesystem, name of the volume, size, MB in use,
@@ -314,6 +339,7 @@ version number of Libs/version.library. No rule depends on the name of a release
 | Found | Result |
 |---|---|
 | no S/Startup-Sequence | note: no Workbench is started from it |
+| AROS.boot for m68k | the system of AROS: extras made for it; refused for the boot partition with a Kickstart other than the AROS ROM |
 | version.library 46 or later, and later than the Kickstart | note with both versions: such a volume needs a Kickstart of the same version |
 | no file in S that names DEVS:Monitors, or DEVS:DOSDrivers | note: the Mac display, or the CD-ROM drive and the Mac volumes, are not added at startup |
 | no icon or printer driver that an extra makes another from | taken from another volume image given; else an icon of the port, or for the printer driver a note and the extra omitted |
