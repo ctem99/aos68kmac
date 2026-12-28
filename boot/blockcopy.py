@@ -1,6 +1,6 @@
-"""blockcopy.py: a disk copied block by block, read back and compared: from an image file (compressed ones too: ../aos68kmac/formats.py), a disk attached
+"""blockcopy.py: a disk copied block by block, read back and compared: from an image file (compressed ones too: ../wrapper/formats.py), a disk attached
 to this computer or an image that is mounted, to an attached disk, a mounted image or, from a disk, a new image file. It is
-the command "aosmac.py copy" (../aos68kmac/aosmac.py has its options; ../aos68kmac/README.md "Copy"), which the window runs too; mkdisk.py calls
+the command "wrapper.py copy" (../wrapper/wrapper.py has its options; ../wrapper/README.md "Copy"), which the window runs too; mkdisk.py calls
 copy() for an installation on a disk.
 
 A disk smaller than the source is refused before anything is written; on a larger one the rest stays as it is. An image of this project (a partition map

@@ -103,7 +103,7 @@ instructions (-icount), beside audtest (998.6 Hz through audio.device) and cdtes
 | samples the mixer asked for and did not get | 0 of about 89,000 for each tone |
 | 8 channels instead of 2 | 1700 Hz at a quarter of the level |
 
-No software interrupt comes while the cartridge draws a picture of the chip set again. A redraw longer than the ring leaves a gap, such as that of a
-whole hires interlaced picture (cartridge.md: about 93 ms in qemu).
+A software interrupt that falls due while the cartridge draws a picture of the chip set is let in between two lines of it (cartridge.md "Interrupts while a frame is
+drawn").
 
 Not shown by qemu: the chip's noise; the time on a real processor; whether 32.4 ms are enough while a real disk is read.
