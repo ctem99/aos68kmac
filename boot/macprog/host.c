@@ -189,7 +189,7 @@ static void blit(struct BitMap *b, struct RastPort *rp, u32 y, u32 h)
 }
 static void tick(void) { tr->tr_node.io_Command = TR_ADDREQUEST; tr->tr_time.tv_secs = 0; tr->tr_time.tv_micro = 16667; exec(-462, 0, 0, 0, (u32)tr); }
 #ifdef SHARE
-/* make CDEF=-DSHARE: a counting task of the Mac task's priority; what it reaches in two seconds alone and beside it is the Mac's share */
+/* make CDEF=-DSHARE: a counting task below the Mac task's priority: what it reaches in two seconds beside it, against alone, is what the Mac leaves over */
 static volatile u32 cnt; static u8 ct[92] __attribute__((aligned(4))); static u32 cstk[512];
 static void count(void) { for (;;) cnt++; }
 #endif
@@ -246,7 +246,7 @@ int mp_main(const char *arg, u32 len)
 #ifdef SHARE
 	{
 		u32 c0;
-		ct[8] = 1; ct[9] = -2; L((u32)ct + 10) = (u32)"count"; L((u32)ct + 54) = L((u32)ct + 62) = (u32)(cstk + 512); L((u32)ct + 58) = (u32)cstk;
+		ct[8] = 1; ct[9] = -3; L((u32)ct + 10) = (u32)"count"; L((u32)ct + 54) = L((u32)ct + 62) = (u32)(cstk + 512); L((u32)ct + 58) = (u32)cstk;
 		lc(SysBase, -282, 0, 0, 0, 0, 0, (u32)ct, (u32)count, 0);
 		lc(DOSBase, -198, 0, 10, 0, 0, 0, 0, 0, 0); c0 = cnt; lc(DOSBase, -198, 0, 100, 0, 0, 0, 0, 0, 0);
 		mlog("share: alone %d in 2 s\n", cnt - c0); cnt = 0;
@@ -301,7 +301,7 @@ int mp_main(const char *arg, u32 len)
 				     mp_nsw, L(mp_low + 0x16A), mp_srh, trap_n[0], trap_n[1], trap_n[2], trap_n[3], trap_n[4], trap_last[0], trap_last[1], trap_last[2], gate_n[61], gate_n[60], layer_n, trap_n[7]);
 			}
 			lflush();
-			if (secs && n / 60 >= secs) { mlog("time over\n"); break; }
+			if (secs && n / 60 >= secs) { extern void last_traps(void); last_traps(); mlog("time over\n"); break; }
 		}
 	}
 	mlog("vars: low %x regs %x ring %x fb %x\n", mp_low, (u32)mp_regs, (u32)mp_ring, fb_base);

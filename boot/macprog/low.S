@@ -121,7 +121,64 @@ cache_push:			/* u32 cache_push(u32): supervisor mode */
 	.globl	mp_trap
 mp_trap:
 	cmp.l	#10, (%sp)
+	beq.w	9f
+/* the three instructions that the Mac's code uses most of all that a user may not: MOVE SR,-(SP), MOVE (SP)+,SR, ORI #,SR; the rest in trap_c */
+	cmp.l	#8, (%sp)
 	bne.w	3f
+	movem.l	%d0-%d1/%a0-%a1, -(%sp)		/* the frame: 20(sp) SR, 22(sp) PC */
+	move.l	22(%sp), %a0
+	move.l	%a0, %d1
+	sub.l	#0x40800000, %d1
+	bcs.s	1f
+	cmp.l	#0x100000, %d1
+	bcc.w	8f
+	move.l	rom_copy, %a0
+	add.l	%d1, %a0
+1:	move.l	%usp, %a1
+	cmp.l	ram_base, %a1
+	bcs.w	8f
+	cmp.l	fb_base, %a1
+	bhi.w	8f
+	move.w	(%a0), %d0
+	cmp.w	#0x40E7, %d0
+	beq.s	4f
+	cmp.w	#0x46DF, %d0
+	beq.s	5f
+	cmp.w	#0x007C, %d0
+	bne.s	8f
+	move.w	2(%a0), %d0
+	or.b	%d0, 21(%sp)
+	lsr.w	#8, %d0
+	and.b	#0x27, %d0
+	or.b	%d0, mp_srh
+	addq.l	#4, 22(%sp)
+	bra.s	7f
+4:	move.b	21(%sp), -(%a1)
+	move.b	mp_srh, -(%a1)
+	bra.s	6f
+5:	move.b	(%a1)+, %d0
+	move.b	(%a1)+, 21(%sp)
+	and.b	#0x27, %d0
+	or.b	#0x20, %d0
+	move.b	%d0, mp_srh
+	tst.b	mp_pend
+	beq.s	6f
+	and.b	#7, %d0
+	bne.s	6f
+	move.l	%a1, %usp			/* an interrupt waits and is let in: trap_c takes it */
+	addq.l	#2, 22(%sp)
+	movem.l	(%sp)+, %d0-%d1/%a0-%a1
+	move.l	#255, (%sp)
+	bra.w	3f
+6:	move.l	%a1, %usp
+	addq.l	#2, 22(%sp)
+7:	addq.l	#1, trap_n
+	movem.l	(%sp)+, %d0-%d1/%a0-%a1
+	addq.l	#4, %sp
+	rte
+8:	movem.l	(%sp)+, %d0-%d1/%a0-%a1
+	bra.w	3f
+9:
 	addq.l	#4, %sp
 	movem.l	%d0/%a0-%a1, -(%sp)		/* the frame: 12(sp) SR, 14(sp) PC, 18(sp) format and offset */
 	move.l	14(%sp), %a0
@@ -132,6 +189,9 @@ mp_trap:
 	lea	mp_ring, %a1
 	move.l	%a0, 0(%a1, %d0.w)
 	addq.l	#1, mp_nal
+#ifdef NOIDLE				/* for the measurement (host.c SHARE) */
+	bra.s	5f
+#endif
 	cmp.l	#0x40800000, %a0		/* a program asks for events: once too often within a tick, it waits for the next */
 	bcc.s	5f
 	move.w	(%a0), %d0
@@ -146,7 +206,7 @@ mp_trap:
 	cmp.w	#0xA973, %d0			/* StillDown */
 	bne.s	5f
 4:	addq.b	#1, mp_polls
-	cmp.b	#6, mp_polls
+	cmp.b	#1, mp_polls
 	bhi.s	2f
 5:	move.l	%usp, %a1
 	cmp.l	ram_base, %a1			/* a stack in low memory or beyond the Mac's: trap_c */
