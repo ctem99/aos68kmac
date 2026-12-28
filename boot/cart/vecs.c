@@ -3117,7 +3117,8 @@ static COLD void add_fast_ram(void)
 	res_n = 0;
 	for (n = *(volatile u32 *)(eb + 322); n && *(volatile u32 *)n; n = *(volatile u32 *)n) {   /* MemList */
 		u32 lo = *(volatile u32 *)(n + 20), hi = *(volatile u32 *)(n + 24);                /* mh_Lower, mh_Upper */
-		res_add(n < lo ? n : lo, hi);
+		res_add(lo - n <= 0x1000 ? n : lo, hi);      /* its header in front of it. The AROS ROM lists its two ROM areas too, their headers in
+		                                              * chip RAM without $C00000 memory: from there on no fast RAM would be left */
 	}
 	if (fd_reserve) fd_reserve(ram_mapped, res_add);      /* floppy images kept across a ColdReboot */
 	for (k = 0; k < fr_n; k++) {
