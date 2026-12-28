@@ -60,8 +60,9 @@ extern int chip_set, chip_aga, chip_ecs;   /* chip set presented: 0 OCS, 1 ECS, 
  * (chip.c custom_write) and by the copper (vecs.c vecs_render) alike. OCS has no such register: its cell stays 0 */
 #define DIWH_ON 0x8000u
 #define DIWH(v) ((u16)(chip_ecs ? (v) | DIWH_ON : 0))
-/* BPLCON3 after a frame whose list left v in it, c the CPU's: the bits of the display are the list's; the colours' bank (bits 15-13)
- * and LOCT (bit 9) stay the CPU's, whose colour writes go by them at their own time */
+/* BPLCON3 with the colours' bank (bits 15-13) and LOCT (bit 9) of c and the display's bits of v. A picture is drawn before its list has
+ * run: the display's bits of the list go into the cell with it, the bank, by which the CPU's colour writes go at their own time,
+ * when the beam has passed the list's last move to it (vecs.c con3_see) */
 #define CON3_KEPT(c, v) ((u16)(((c) & 0xE200u) | ((v) & 0x1DFFu)))
 extern struct sg_ops *sg, *sg_p;           /* chip.c: the Chunky module, and only while its chip set is presented */
 u32 pix24(u32 c);                          /* vecs.c: the Mac screen's pixel for a 24-bit colour */
@@ -170,8 +171,8 @@ extern u8 paula_busy_tick, paula_man;
 extern u32 paula_held, paula_t0, paula_spent;   /* VIA clocks: in ticks while paula_man, the tick at work; in paula_tick (audio.c) */
 void paula_render(s16 *l, s16 *r, int n);        /* the next n samples at 22254.5 Hz, filtered as on the Amiga */
 extern u8 paula_mixer, paula_level;          /* paula_level: autocfg.h PAULA_* */
-/* the last blit's finish (chip.c blit_start); on: 1 under way, 2 waits for its DMA, 3 its rows are being moved; hw: lines << 16 | words; try:
- * vecs.c ev_next; n: its time; fr: the frame of the program that waits for its rows; mk: the rows between two gaps, less 1;
+/* the last blit's finish (chip.c blit_start); on: 1 under way, 2 waits for its DMA, 3 its rows are being moved; hw: lines << 16 | words, 0: only
+ * its time is left; ipl: its program's, 8: the copper's; try: vecs.c ev_next; n: its time; hw to n are part of a save state (sav.c); fr: the frame of the program that waits for its rows; mk: the rows between two gaps, less 1;
  * go: vecs.c blit_gaps; -1 while a gap is open */
 extern struct blt { u32 end, irq, pc, hw; u8 on, hold, try, ipl; u32 n, fr; u8 mk; signed char go; } blt;
 _Static_assert(__builtin_offsetof(struct blt, go) == 29, "cart.S FIRSTINSN");

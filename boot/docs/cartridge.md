@@ -329,8 +329,7 @@ table", at address 0 as on a 68000.
     $18), not at DDFSTRT: a start off the grid shows the pixels at the next place of the scroll value (Banshee's 256
     pixels from DDFSTRT $48). Test ham phase 6.
   - The display registers keep what the list wrote last until the CPU writes them, so a list that sets its display up
-    below the picture has it at the top of the next frame (Slam Tilt's intro); of BPLCON3 the bits of the display, not
-    BANK and LOCT, which go with the CPU's next colour (cart/vecs.c CON3_KEPT); not BPLCON0's ERSY and LACE,
+    below the picture has it at the top of the next frame (Slam Tilt's intro); CLXCON and CLXCON2 as well; not BPLCON0's ERSY and LACE,
     and nothing from a list read with the copper's DMA off, which need not be one (Agony, Zool 2).
     The renderer keeps them at its end. For a list that no render has kept, vecs.c cop_keep does it from the moves read, the
     colours with them: at the end of the list's frame (ci_end), and when the copper's DMA goes off (cop_stop), up to
@@ -400,8 +399,19 @@ table", at address 0 as on a 68000.
     to 140.
 - WAIT and SKIP compare the bits their second word enables (cart/vecs.c cop_meet; V7 always, [HRM] hard_2 "Copper"). With the
   "blitter finished disable" bit clear the copper waits for the blitter as well: what the list shows after such a WAIT comes at
-  the end of the list's own last blit (cop_be, by the cycles below, as the list is read), and the moves that act wait for
-  whatever blit is under way (ci_apply). A colour behind the WAIT does not wait for a blit of the CPU's. Pinball Illusions' dot matrix is a loop of one block of moves: WAITs for the lowest
+  the end of the list's own last blit (cop_be, by the cycles below, as the list is read; behind the frame's last line none is made), and the
+  moves that act wait for whatever blit is under way (ci_apply). For a blit of the CPU's, or one that goes on from the frame before, the chips'
+  module puts the display's moves behind the WAIT at the blit's end (chips/chips.c bf_hold; the WAIT stands among the moves as one to NO-OP, $1FE):
+
+  | Blit | Held |
+  |---|---|
+  | waits for its DMA | at once, all moves behind the WAIT |
+  | under way for more than a frame | at once |
+  | any other | the lines of the last blit, once two came within 8 lines of each other; kept for 8 frames without another; within 3 lines the place stays |
+
+  The frame is drawn before most of its blits begin, so a blit is expected at its lines of the frames before. Of several blits in a frame the last one
+  begun counts. Without the module the display's moves do not wait. Measured: a blit of lines 23 to 136, WAIT for line 88: COLOR00 from line 136 on (before 88), the frames
+  after it idle. Pinball Illusions' dot matrix is a loop of one block of moves: WAITs for the lowest
   line bits only, and a SKIP over its COPJMP2 that ends it. Test windows, "copper loop".
 - The words fetched a line (cart/vecs.c ddf_n, for the renderer and for the copper's free cycles alike): one unit more than those begun from
   DDFSTRT to DDFSTOP, so a stop off the grid counts as the next place on it (hires $3C to $D6: 42 words a plane). Bits 7-1 of the registers
@@ -422,9 +432,16 @@ table", at address 0 as on a 68000.
 - Shadow of the Beast's energy display is not cut by the port: its sprites start in line $2C (the heart) and $2D (the 12 and
   the flasks), the first lines of the display (chip RAM dump in play, 2026-12-21). WinUAE shows no sprite on a line before
   BPL1DAT is written there (drawing.cpp hstart_new, bpl1dat_enable_sprites), so lines above $2C would not show.
+- BPLCON3's BANK and LOCT are the last writer's, by the beam (cart/vecs.c con3_see). The picture is drawn before its list has run, so only the
+  bits of the display go into the cell with it; the list's last move to BPLCON3 is one of the moves that act (below) and sets BANK
+  and LOCT at its line. While a row of the CPU's writes is under way it waits: until 2 ms after the CPU's last write to BPLCON3, renders not
+  counted, since 256 colours take about 60 lines here and 8 on an Amiga; a CPU write 0.5 ms or more after the one before is no part
+  of the row and stands until the next frame's move. Before, the CPU's BANK and LOCT stayed for ever: WHDLoad reads the colours at a
+  program's end and leaves bank 7 with LOCT, and from the second start in one boot on the colours of a program that does not write BPLCON3
+  went into the low bits of 224-255 (Turrican II, Lotus 2, Chuck Rock 2, Quiksilver Pinball).
 - The copper's moves that act (cart/vecs.c ci_apply): the display model reads the list once a frame (copper_run) and
-  keeps the moves to INTREQ, INTENA, DMACON, the blitter ($040-$07E) and Paula's audio channels ($0A0-$0DA), up to 4,092
-  a frame (508 without fast RAM: rnd_alloc), each with the address of its move in the list. They are carried out as CPU writes (custom_write) when the
+  keeps the moves to INTREQ, INTENA, DMACON, ADKCON, the blitter ($040-$07E) and Paula's audio channels ($0A0-$0DA), up to 4,091
+  a frame (507 without fast RAM: rnd_alloc), each with the address of its move in the list. They are carried out as CPU writes (custom_write) when the
   beam reaches their line, in the tick or at a read of the custom page, with the list's words of that moment (where
   another instruction stands meanwhile, the list is read again, once, and gone on with behind the moves made: ci_again); so a BLTSIZE or BLTSIZH there starts the blit at that line, whose end
   counts from the line's start (ci_clk),
@@ -839,7 +856,10 @@ table", at address 0 as on a 68000.
   DMACONR or INTREQR, at any level, compares with the clock (blit_rd), so a wait is no longer than the chip's, or than the move of
   the data where that takes more. The interrupt has an event of its own (above). The end is a state apart from the request:
   INTREQ $0040 written while a blit runs clears an older request, not the blit's own. A blit written with BLTEN or DMAEN off shows BBUSY
-  and starts, with the registers of that moment, when DMACON has both on. Measured (qemu -icount, a throwaway program): BBUSY of
+  and starts, with the registers of that moment, in the write of DMACON that has both on (blit_dma). One of them cleared amid a blit stops it:
+  BBUSY stays, no BLIT comes, and the time left runs from the write that sets both again, the CPU's or the copper's. The data are there at the
+  stop already, the rows of a long blit moved then. BBUSY of a stopped blit is inferred from "Blitter DMA enable" ([HRM] A, DMACON) and "This flag is set when a blit is in
+  progress" ([HRM] hard_6 "Blitter Done Flag"). Measured: 100 x 64 words, 62 lines, stopped for 50: 118 lines with BLTEN, 121 with DMAEN (before 96, not stopped). Measured (qemu -icount, a throwaway program): BBUSY of
   1024 x 64 words from D alone 131,324 colour clocks (chip 131,072; before: never seen); the interrupt after A to D of 20 x 64 words
   2,778 on average (chip 2,560), after 20 x 1 words 363 (chip 40): the trap and the tick; a queue of 300 blits of 4 x 4 by interrupts
   1.6 to 2.1 frames (before 4.0).
@@ -856,7 +876,6 @@ table", at address 0 as on a 68000.
   intro waits for BBUSY and sets up its next blit; BLIT came amid that, its handler's own blit left its control words
   behind, and the program's BLTSIZH filled downwards over the copper list and the vectors. So too for a BLIT left pending by a
   program's level 3 handler that serves VERTB, whose RTE the cartridge does not see.
-  Not as on the chip: BLTEN cleared amid a blit does not stop it, its data are there already or its rows go on.
 - The rows of a long blit (cart/chip.c blit_long, blit_step, blit_park; cart/vecs.c blit_gaps; cart/cart.S co_new, co_sw, blt_al). On the
   chip the processor goes on beside the blitter; here the rows are the CPU's work, and a blit of more than 32 rows and 512 words, or
   of more than 2,048 words, lets interrupts in between them. The loop that moves them runs as a coroutine on a stack of its own and gives
@@ -1245,7 +1264,8 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
 - Without it (a boot disk that has none, a start of the cartridge without its disk, no fast RAM: "[bootmenu] Not loaded: chips module
   (<why>)"; one of another build: "[chips] of another build: not used") the cartridge's pointer co is 0, and each part is as the
   comment at its call says: the border has one colour a frame, a CPU write in the picture holds for the whole frame, a line stands
-  in the middle by its own width, and CLXDAT holds the whole frame's collisions at any line, which no read clears.
+  in the middle by its own width, CLXDAT holds the whole frame's collisions at any line, which no read clears, and the display's moves behind a WAIT
+  with BFD 0 do not wait for a blit of the CPU's.
 - The cartridge calls it through struct ch_ops, which its entry ch_main returns; it reaches the cartridge's functions and
   variables through struct ch_cart (its values in cart/vecs.c), the one entry of the call table that is its own (bm_calls.h,
   version 12), and through that table's other entries. Both structures have a heading for each subject, and so have their values
@@ -1694,14 +1714,14 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $11, $12 | CIA-A and CIA-B registers 0-15, as their cells hold them | 16 each |
 | $20-$26 | cart/sav.c sv_chip: INTENA, INTREQ, DMACON, ADKCON as the port keeps them; the AGA palette (256 colours, 24-bit, every bank: the colour cells hold the last bank written); the chip set presented; the sprites armed by CPU writes | |
 | $27-$2B | cart/sav.c sv_chip: the disk hardware (cart/floppy/fd.h struct fdhw: lines, rotation, disk DMA), 30 bytes; for each drive motor, cylinder, head and /CHNG, 4 bytes. The disks in the drives are in no state | |
+| $2C | cart/sav.c sv_chip: the blit that waits for its DMA (cart/vecs.h struct blt): lines and words to be moved, the state, the time left | 12 |
 | $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
 | $48-$5D | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, the list the copper runs, $5A: the line a strobe started it on, $5B: COP1LC as it began, $5C: COP2LC before the list's own move to it, $5D: a start that waits for the copper's DMA; the moves are parsed again from the list) | |
 | $43, $44 | cart/m68k.c sv_m68k: the stubs of rewritten interrupt handlers ("68000 compatibility" below), 288 bytes, and their number: a program that has jumps to them, loaded after a restart, finds them | |
 | $60-$62 | cart/paula.c sv_paula: the four channels (DMA place and fraction, the buffer latched for after it, period, volume, the word in hand, the output sample each has come to), the ring of output samples, the output clock with its servo and the filters | |
 
-The blitter has no part: one whose rows are not all moved or whose time is not over
-is finished before a state is saved or loaded (cart/sav.c sav_take, chip.c blit_all), and its registers are cells. A blit that waits for its
-DMA is not in the state.
+A blit whose rows are not all moved or whose time is not over is finished in the tick that saves or loads (savestate/savestate.c sv_take, cart/chip.c blit_all). One that waits
+for its DMA, begun or not, is part $2C and waits again after the load; its registers are cells.
 
 ## 68000 compatibility
 

@@ -761,10 +761,11 @@ static u32 cw_top[512], cw_rt[512];             /* the frame's top; the last one
 static u32 cw_ps[256], cw_pe[256];              /* the palette as it came; as the copper leaves it */
 static u16 cw_cl[512], cw_cv[256];              /* the copper's last move: line (CW_NONE: none), value */
 static u8 cw_arm, cw_rarm;
-static struct { u32 n; struct cev e[CW_EV + 5 * CW_N]; } cw_l;     /* a colour: twice with BPLCON3, and that back at its line's end */
+static struct { u32 n; struct cev e[CW_EV + 5 * CW_N + 1]; } cw_l;     /* a colour: twice with BPLCON3, and that back at its line's end; one for BF_L's n */
 static const struct cev *cw_ev;                 /* the frame's moves as they are drawn: the copper's, or cw_l; */
 static u32 cw_en;                               /* how many */
 static struct cslot *cw_slot;                   /* the copper's list: its signatures are not the merged one's */
+static const struct cev *bf_ev;                 /* bf_hold: the copper's moves that it has held, 0: none */
 static u32 cw_now(u32 k)                        /* key k's value: a colour, or a cell, with a sprite's arming in bit 16 */
 {
 	if (k >= CW_C) return cc->aga_pal[k - CW_C];
@@ -947,6 +948,7 @@ static __attribute__((noinline)) void cw_copper(const struct cev *ev, u32 nev, c
 		} else {
 			if (k == 0x104) c2 = j; else if (k == 0x106) c3 = j; else if (k == 0x1E4) j = *cc->chip_ecs ? j | DIWH_ON : 0;      /* DIWH (vecs.h) */
 			else if (k == 0x08E || k == 0x090) cw_cv[0xF2] &= (u16)~DIWH_ON;
+			else if (k == 0x098 && *cc->chip_aga) { cw_cv[0x87] = 0; cw_cl[0x87] = ev->line; }
 			k >>= 1;
 			cw_cv[k] = (u16)j;
 		}
@@ -1029,7 +1031,7 @@ static const struct evl *cw_merge(const struct cev *ev, u32 nev, u16 *r)
 		if (k - CW_SPR < 32) { j = 1u << ((k - CW_SPR) >> 2); *cc->spr_arm = (u8)((*cc->spr_arm & ~j) | (arm & j)); }
 	}
 	++*cc->pal_gen;
-	if ((cw_slot = *cc->cl_s) != 0) { if (cw_slot->ev != ev) cw_slot++; cw_slot->sok = 0; }
+	if ((cw_slot = *cc->cl_s) != 0) { if (cw_slot->ev != (bf_ev ? bf_ev : ev)) cw_slot++; cw_slot->sok = 0; }
 	/* among the copper's moves, behind those that count for the whole of the same line; the values this frame's, if made */
 	c3 = c2 = r[0x106 >> 1];                        /* BPLCON3 as it is there; as the list has it */
 	for (i = j = n = 0, t = ~0u; i < cw_s->n; i = m) {
@@ -1066,7 +1068,7 @@ static int cw_cop(u32 k) { return cw_cl[k] != CW_NONE && CW_AGE(*cc->ci_frame, c
 static void cw_back(void)
 {
 	const int ci_off = *cc->ci_off;
-	static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0x18, 0x1A, 0xE4, 0xFC, 0x00 };    /* as at vecs_render's end */
+	static const u8 kept[] = { 0x8E, 0x90, 0x92, 0x94, 0x02, 0x04, 0x08, 0x0A, 0x0C, 0x18, 0x1A, 0xE4, 0xFC, 0x98, 0x0E, 0x00 };    /* as at vecs_render's end */
 	u32 i, k;
 	for (k = 0; k < 256; k++) cc->aga_pal[k] = cw_cop(CW_C + k) ? cw_pe[k] : cw_ps[k];
 	*cc->spr_arm = cw_arm;
@@ -1080,6 +1082,82 @@ static void cw_back(void)
 		if (k < 0x92) CW(0x1E4) &= (u16)~DIWH_ON;
 	}
 	if (!ci_off && cw_cop(0x106 >> 1)) CW(0x106) = CON3_KEPT(CR(0x106), cw_cv[0x106 >> 1]);
+}
+
+/* ---- moves behind a WAIT for the blitter ----
+ * BFD 0: "The Copper will WAIT until the beam counter comparison is true and the blitter has finished" (HRM 2, Using the Copper with the
+ * Blitter). A blit of the list's own is in the moves' places (cart/vecs.c cop_be); one of the CPU's, or one that goes on from a frame before, is not known to the
+ * list: such a WAIT stands among the moves (BFD_R), and when its place lies in the blit's time, those that follow are made from
+ * the blit's end on, one each two cycles, until one's own place is later.
+ * The frame is drawn before most of its blits begin. So the last blit's time in its own frame is expected again in this one, once two
+ * came at about the same lines, and one off by a line or so stays where it was, as with the CPU's writes. Certain
+ * at once are a blit that waits for its DMA, behind which nothing is made, and one that has gone on for more than a frame. */
+/* the held list: in cw_l's upper part, where cw_merge reads it, the CPU's writes put before a move taking 5 * CW_N places at most */
+#define BF_L ((struct evl *)(void *)((u8 *)&cw_l.e[5 * CW_N + 1] - __builtin_offsetof(struct evl, e)))
+#define BF_AT(l, s) ((s32)(l) * 256 + (s32)(s))  /* a line, a copper's cycle on it (EV_AT) */
+#define BF_FAR 0x7FFFFF
+#define BF_KEEP 8                               /* frames a blit is expected without another one like it: a redraw can keep the program from its line */
+static s32 bf_at(u32 t)                         /* where the beam is at VIA clock t, counted from this frame's top */
+{
+	const u32 lq = *cc->beam_lq;
+	u32 c, a;
+	s32 d, v, q;
+	do { c = *cc->clk_c; __asm__ volatile("" ::: "memory"); v = *cc->vpos_c; a = *cc->t2_acc; __asm__ volatile("" ::: "memory"); } while (c != *cc->clk_c);
+	d = (s32)(t - c);
+	if (d > 32000 || d < -32000) return d < 0 ? -BF_FAR : BF_FAR;
+	d = (s32)((u32)d << 16) + (s32)a;
+	q = d / (s32)lq; d -= q * (s32)lq;
+	if (d < 0) { d += (s32)lq; q--; }
+	return BF_AT(v + q, (u32)d * *cc->beam_hcc / lq >> 1);
+}
+static const struct evl *bf_hold(const struct cev *ev, u32 nev)
+{
+	static s32 k0, k1;                              /* the blit expected: its lines, */
+	static u32 ke, kf;                              /* the end and the frame of the last one seen, */
+	static u8 sure;                                 /* two came so */
+	const struct blt *const b = cc->blt;
+	struct cslot *const s = *cc->cl_s;
+	struct evl *const l = BF_L;
+	const int on = b->on, own = on != 2 && b->ipl == 8;     /* own: the copper's */
+	const s32 fl = BF_AT(*cc->rnd_nl, 0), nr = BF_AT(CW_NEAR, 0), fr = BF_AT(CW_FAR, 0);
+	const u32 f = *cc->ci_frame;
+	u32 i;
+	s32 b0, b1, up = BF_FAR, at, to = 0;
+	if (bf_ev && s) s[0].sok = s[1].sok = 0;        /* signatures of a held list */
+	bf_ev = 0;
+	if (nev > CW_EV || (s && !s[s->ev != ev].bw)) return 0;
+	b0 = bf_at(on == 2 ? b->end : b->end - b->n); b1 = on == 2 ? BF_FAR : bf_at(b->end);
+	if (on != 2 && !(on && b0 < -fl)) {
+		if (b0 >= 0 && own) return 0;
+		if (b0 < 0) { b0 += fl; b1 += fl; }     /* begun in the frame before */
+		if (f - kf > BF_KEEP) sure = 0;
+		if (b->end != ke && b0 >= 0 && b1 < 2 * fl) {
+			sure = f - kf <= BF_KEEP && cw_dist((u32)b0, (u32)k0) <= (u32)nr && cw_dist((u32)b1, (u32)k1) <= (u32)nr;
+			if (!sure || cw_dist((u32)b0, (u32)k0) > (u32)fr) k0 = b0;
+			if (!sure || cw_dist((u32)b1, (u32)k1) > (u32)fr) k1 = b1;
+			ke = b->end; kf = f;
+		}
+		if (!sure || (own && !on)) return 0;
+		b0 = own ? BF_FAR : k0; b1 = k1; up = fl;       /* up: its end in this frame, when it goes on from the one before */
+	}
+	for (i = 0; i < nev; i++) {
+		at = BF_AT(ev[i].line, EV_AT(ev[i]));
+		l->e[i] = ev[i];
+		if (EV_REG(ev[i]) == BFD_R && ev[i].val == BFD_V) {
+			if (at >= b0 && at < b1) { to = b1 + 2; bf_ev = ev; }
+			else if (at + up < b1) { to = b1 - up + 2; bf_ev = ev; }
+		}
+		if (at < to) {
+			if ((to & 255) >= *cc->beam_hcc >> 1) to = (to | 255) + 1;
+			at = to; to += 2;
+			l->e[i].line = (u16)(at >> 8); l->e[i].reg = (u16)(EV_REG(ev[i]) | (u32)(at & 127) << 9);
+		}
+		if (at >= fl) break;
+	}
+	l->n = i;
+	if (!bf_ev) return 0;
+	if (s) s[0].sok = s[1].sok = 0;
+	return l;
 }
 
 /* ---- sprites ----
@@ -1757,7 +1835,7 @@ static const struct ch_ops ops = {
 	.lcol = lc_c, .lc_set = lc_set, .lc_draw = lc_draw, .lc_top = lc_top,
 
 	/* CPU writes at their line */
-	.cw_write = cw_write, .cw_irq = cw_irq, .cw_merge = cw_merge, .cw_line = cw_line, .cw_back = cw_back,
+	.cw_write = cw_write, .cw_irq = cw_irq, .cw_merge = cw_merge, .cw_line = cw_line, .cw_back = cw_back, .bf_hold = bf_hold,
 
 	/* sprites */
 	.sp_line = sp_line, .sp_fill = sp_fill,
