@@ -643,7 +643,9 @@ table", at address 0 as on a 68000.
   the start, cleared where it equals the stop, the start first at one place, and left as it is at a line's end (Minimig rtl/denise.v
   307-318, WinUAE drawing.cpp do_hstrt_aga, do_hstop_aga). A stop at or below the start, or past 455, is not met after the start: the
   window runs to the line's end and on the next line from 2 up to the stop (past 455: the whole line), the vertical window's first line
-  included. A start of 0, 1 or past 455 opens nothing. DIWSTRT, DIWSTOP and DIWHIGH count from their move's place on the line (`ev_clk`).
+  included. A start of 0, 1 or past 455 opens nothing, but on OCS: Denise's counter is not set back on the first lines of a frame there and meets
+  each value, so that DIWSTRT $2801 with DIWSTOP $30FF is open from line to line (Minimig rtl/agnus.v 512; vAmigaTS Agnus/DIW/OLDDIW diw10).
+  DIWSTRT, DIWSTOP and DIWHIGH count from their move's place on the line (`ev_clk`).
   dw_scan follows the flip-flop through the lines of a scanned frame and notes each window that differs from that of the line before
   (dw_run, 640 at most); vecs_render lays a line out by it. A line has one closed part, the widest; it is colour 0 without sprites. Cost: 0.08 ms
   a scanned frame of 300 moves. Without the module a line has its own registers' window, open to its end. A screen wider than its display
@@ -1285,6 +1287,10 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   Mac column, the pixels cropped at the left and those shown; dw_end, when the frame is drawn, works out the picture's move for the next one.
   Cost (HWProbe SPEED as below, two runs before, two after): a frame that goes through its lines about 0.1 ms more, some nine instructions
   a line (lores 32 colours unchanged with the rolling band 3.07 -> 3.16 ms, a scrolled frame 8.50 -> 8.61); an idle frame the same (220 us a render).
+- The window's flip-flop (dw_scan, the pixels behind the fetch): an unchanged frame 0-2 us, a scrolled one 0.12-0.18 ms of 16.2 to 22.7
+  (lores 32 colours 16.31 -> 16.46, hires 16 16.20 -> 16.32, HAM8 22.68 -> 22.92; lores 256 colours 20.60 -> 21.07), a full redraw at most 1.3 %
+  (lores 256 colours 59.41 -> 60.18; HWProbe SPEED as below, two runs before, two after, alike). The rows a scroll keeps are as many as before (46 of 48 frames reused). A frame scanned again
+  0.08 ms for a list of 300 moves.
 - The border's cost (HWProbe SPEED in qemu, 32 ns an instruction, 640x480 at 8 bits; three runs before, two after): an unchanged frame
   0-2 us, one step of the timer (219 us a render before and after on lores 32 colours, 280 on hires 16); a scrolled frame, whose
   copper list is new, 0.05 ms of 8.5; a full redraw 0.1-0.2 ms (lores 32 colours 34.09 -> 34.21 ms, HAM8 74.96 -> 75.12); with
