@@ -132,7 +132,7 @@ tracks. A raw track lies there without its first word, the sync.
 
 ### A system's installer from its floppy or CD images
 
-Floppy and CD images are taken unmodified by the image tools (`aosmac.py build --media`, `aosmac.py drive --media`, tab Floppies and CD of the
+Floppy and CD images are taken unmodified by the image tools (`wrapper.py build --media`, `wrapper.py drive --media`, tab Floppies and CD of the
 window; boot/media.py). An image is identified by its contents; no release is known by name. The hard drive receives the empty partitions
 Workbench and Work for the installer, and at its end the small partition Floppies. Beside the image file of the hard drive:
 

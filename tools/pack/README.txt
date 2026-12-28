@@ -27,8 +27,8 @@ Start in Terminal, for a downloaded aos68kmac.command that macOS does not open:
 Command line
 ------------
 
-    python3 aosmac.py                   the commands
-    python3 aosmac.py COMMAND --help    the options of one command
+    python3 wrapper.py                   the commands
+    python3 wrapper.py COMMAND --help    the options of one command
 
     build     an image with one volume
     drive     a hard drive with any number of partitions, in an image file or on an attached disk
@@ -44,7 +44,7 @@ Files written
 -------------
 
 Destination       the files named by the user
-Settings          the drawer aos68kmac-settings beside aosmac.py, made when the window first saves its settings
+Settings          the drawer aos68kmac-settings beside wrapper.py, made when the window first saves its settings
 Temporary files   removed at the end
 Removal           deletion of this drawer
 
@@ -52,9 +52,9 @@ Removal           deletion of this drawer
 The drawer lib
 --------------
 
-Needed by aosmac.py; no file in it is started separately.
+Needed by wrapper.py; no file in it is started separately.
 
-    lib/aos68kmac, lib/boot    the modules of the tool and the compiled parts for the Mac
+    lib/wrapper, lib/boot    the modules of the tool and the compiled parts for the Mac
     lib/boot/rom/aros          the AROS ROM, used without a Kickstart, with its licence (LICENSE, NOTICE.md, ACKNOWLEDGEMENTS)
     lib/amitools               part of amitools, with its licence (COPYING) and origin (ORIGIN.txt)
 

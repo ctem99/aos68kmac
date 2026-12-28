@@ -5,7 +5,7 @@ AmigaOS port for 68k Macintosh computers. Prerelease of version 0.1, state of de
 | Subject | Data |
 |---|---|
 | Machine | Quadra 800 |
-| Contents | image tool `aosmac.py` with its window; the port's compiled parts; AROS ROM |
+| Contents | image tool `wrapper.py` with its window; the port's compiled parts; AROS ROM |
 | Output | preinstalled hard drives, installer CDs, block copies of disks, Kickstart files |
 | Input | files supplied by the user |
 | Not contained | Kickstart, Workbench, Picasso96 and Mac ROM files |
@@ -37,7 +37,7 @@ Extent of each function: README.md "Functions".
 |---|---|
 | aos68kmac.command | start of the window: double click on macOS, `sh aos68kmac.command` on Linux |
 | aos68kmac.bat | start of the window on Windows |
-| aosmac.py | the tool; list of the commands: `python3 aosmac.py` |
+| wrapper.py | the tool; list of the commands: `python3 wrapper.py` |
 | README.txt | start, commands, files written |
 | lib | modules, the port's compiled parts, AROS ROM, amitools 0.10 |
 
@@ -45,20 +45,20 @@ Extent of each function: README.md "Functions".
 |---|---|
 | Requirements | Python 3.7 or later; window: tkinter with Tk 8.6 or later |
 | Installation | none |
-| Settings of the window | drawer aos68kmac-settings beside aosmac.py |
+| Settings of the window | drawer aos68kmac-settings beside wrapper.py |
 
 ## Commands
 
 | Command | Output | Document |
 |---|---|---|
-| `window` | the window for the commands below | aos68kmac/README.md "aos68kmac, the window" |
-| `build` | hard drive image with one volume | aos68kmac/README.md "Use", "Inputs" |
+| `window` | the window for the commands below | wrapper/README.md "aos68kmac, the window" |
+| `build` | hard drive image with one volume | wrapper/README.md "Use", "Inputs" |
 | `drive` | hard drive with several partitions, as an image file or on an attached drive | boot/docs/install.md "Installation on the host" |
 | `cd` | installer CD | boot/docs/install.md "Install CD" |
-| `copy` | block copy of a disk or an image | aos68kmac/README.md "Copy" |
-| `qemu` | qemu command for an image or an installer CD | aos68kmac/README.md "qemu" |
-| `list`, `export` | Kickstarts of a file, their modules; one Kickstart as a file | aos68kmac/README.md "Kickstart export" |
-| `edit` | changed Kickstart | aos68kmac/README.md "Kickstart editor" |
+| `copy` | block copy of a disk or an image | wrapper/README.md "Copy" |
+| `qemu` | qemu command for an image or an installer CD | wrapper/README.md "qemu" |
+| `list`, `export` | Kickstarts of a file, their modules; one Kickstart as a file | wrapper/README.md "Kickstart export" |
+| `edit` | changed Kickstart | wrapper/README.md "Kickstart editor" |
 
 | File supplied | Condition | Without the file |
 |---|---|---|
@@ -72,7 +72,7 @@ Extent of each function: README.md "Functions".
 | Host of the image | Conditions |
 |---|---|
 | BlueSCSI in the Quadra 800 | file name HDx0_512.hda on the SD card, x: SCSI ID 0 to 6; no other image at the same SCSI ID |
-| qemu | version 11.1.2 with patches; build, patches and command line: aos68kmac/README.md "qemu" |
+| qemu | version 11.1.2 with patches; build, patches and command line: wrapper/README.md "qemu" |
 
 At least 8 MB of RAM; no disk in the Mac's floppy drive at startup. Order of the startup disks: boot/docs/loader.md "SCSI ID of the startup disk".
 
