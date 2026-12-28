@@ -1,4 +1,28 @@
-/* this program: shared declarations. How the parts work together: trap.c, map.c, rom.c, host.c. */
+/* this program: what its files give each other.
+ *
+ * Two tasks. The host process (main.c) does what needs AmigaOS: memory, devices, screen, files, the 60 Hz tick. The Mac task runs the Mac's code
+ * in user mode (trap.c, map.c, low.S). A word $71gn in the ROM's copy or in a driver of ours is a gate: function n of group g, carried out in
+ * the Mac task on this program's stack with the system's address map; AmigaOS is called there through host_call alone.
+ *
+ * | File       | What it is                                                         | Called by                              | Gates |
+ * | main.c     | start, memory, the two tasks, the tick, the end, the log           |                                        |       |
+ * | find.c     | which ROM and which volumes: rom_from, vols[].unit                 | main.c, the first part to open         |       |
+ * | disk.c     | the volumes, the layer over them, the Mac's disk driver            | main.c; the Mac's Device Manager       | $1x   |
+ * | screen.c   | the Amiga's screen and window, the picture drawn on it             | main.c                                 |       |
+ * | video.c    | the display as the Mac has it: declaration ROM, driver             | rom.c; the Mac's Device Manager        | $2x   |
+ * | clock.c    | date and time, parameter RAM, Time Manager, the sound driver       | main.c; the ROM's copy                 | $0x   |
+ * | input.c    | keys and mouse out of the window into inq                          | main.c                                 |       |
+ * | adb.c      | keys and mouse out of inq into the Mac                             | the ROM's copy                         | $6x   |
+ * | scsi.c     | the SCSI Manager: a bus with nothing on it                         | the ROM's copy                         | $5x   |
+ * | shell.c    | which programs to open, the last one's end                         | main.c; the program in the Finder's place (opener/) | $8x |
+ * | image.c    | the started Mac OS as a file                                       | main.c                                 |       |
+ * | gate.c     | the table of the gates, calls of the Mac's routines                | trap.c                                 | $4x   |
+ * | rom.c      | the ROM's copy and its changed places                              | main.c                                 |       |
+ * | map.c      | the Mac task's address map                                         | main.c, trap.c                         |       |
+ * | trap.c, low.S | exceptions, interrupts, tc_Launch and tc_Switch                 | exec                                   | $Fx   |
+ * | drivers.S  | what of the drivers and of ADBOp the Mac's code enters             | the Mac's code                         |       |
+ *
+ * Free groups of gates: 3, 7, 9 to E. */
 #ifndef MACPROG_H
 #define MACPROG_H
 typedef unsigned char u8;
@@ -16,6 +40,28 @@ typedef int s32;
 #define IO_AT    0x50F00000u              /* the chips' addresses: cells of RAM for the Mac's code */
 #define IO_SIZE  0x40000u
 #define LOW_SIZE 0x2000u                  /* the Mac's low memory: pages 0 and 1 */
+
+/* AmigaOS; host process only, but for Signal and Wait */
+extern void *SysBase, *DOSBase, *IntuitionBase, *GfxBase;
+#define exec(o, d0, d1, a0, a1)  lc(SysBase, o, d0, d1, 0, 0, a0, a1, 0, 0)
+#define dos(o, d1, d2, d3)       lc(DOSBase, o, 0, d1, d2, d3, 0, 0, 0, 0)
+#define AllocMem(s, f)  exec(-198, s, f, 0, 0)
+#define FreeMem(p, s)   exec(-210, s, 0, 0, (u32)(p))
+
+/* the command: UNIT [SECONDS [UNIT2 [KEEP]]] for tests (units of macscsi.device, the run's length, when the image is kept), or the names of files */
+struct args { u32 unit, secs, unit2, keep; const char *files; };
+
+/* A part: what main.c calls of a file, in the host process.
+ * open:  AmigaOS's side; the Mac's memory is not there yet
+ * start: the Mac's memory, the ROM's copy and the map are there, the Mac's code has not begun
+ * tick:  60 times a second, n counts them; the Mac task stands meanwhile
+ * close: in the reverse order, the Mac task is gone; also of a part that did not open, so it gives back what it has and no more
+ * open and start give 0, or in words why there is no going on. 0 in the table: nothing to do */
+struct part {
+	const char *(*open)(const struct args *a), *(*start)(void);
+	void (*tick)(u32 n), (*close)(void);
+};
+extern const struct part find_part, disk_part, clock_part, screen_part, input_part, shell_part, image_part;
 
 struct map { u32 urp, itt0, itt1, dtt0, dtt1; };
 /* low.S */
@@ -39,27 +85,48 @@ extern u32 rom_spare;
 void rom_lend(u32 a, int on);
 
 /* rom.c */
-int rom_prepare(u32 fb, u32 w, u32 h, u32 bpr);
+int rom_prepare(void);
 
-/* host.c */
-extern u32 ram_base, ram_size, ram_blocks, fb_base, fb_w, fb_h, fb_bpr;
-void mlog(const char *f, ...);
-int host_disk(u32 vol, u32 wr, u32 off, u32 len, u32 to);
-extern struct vol { u32 off, blocks; } vols[2];
-void mac_stop(const char *why);
-void host_idle(void);
-extern struct inp { u8 key, code; } inq[64];           /* the host's input: key 1 a key (bit 7: up), 2 the button (bit 7: up) */
-extern volatile u8 in_h, in_t; extern volatile u16 in_x, in_y; extern volatile u8 in_move;
+/* main.c */
+extern u32 ram_base, ram_size, ram_blocks;               /* the Mac's RAM: start, bytes (without the picture), blocks of 256 KB with the picture */
+extern u8 mac_task[];
+void mlog(const char *f, ...);                           /* %s %d %x; from both tasks */
+s32 host_call(s32 (*fn)(u32 *a), u32 *a);                /* a gate: fn(a) in the host process, the Mac task waits for its answer */
+void host_idle(void);                                    /* a gate: nothing to do until the next tick or input */
+void mac_stop(const char *why);                          /* a gate: the end of the Mac OS; does not come back */
+
+/* find.c */
+extern u32 rom_from;                                     /* the ROM's address */
+/* disk.c. A volume: its unit (find.c; NO_UNIT: none), its first byte and its blocks (disk.c; 0: none); its drive number on the Mac is DRIVE + its place */
+#define VOLS    2
+#define DRIVE   5
+#define NO_UNIT 0xFFFFFFFFu
+extern struct vol { u32 unit, off, blocks; } vols[VOLS];
+extern u32 layer_n, disk_n, disk_bytes;                  /* for the log: blocks in the layer, requests, bytes */
+/* screen.c. fb_w to fb_bpr are set by its open; main.c takes fb_bpr * fb_h bytes for the picture and sets fb_base before start */
+extern u32 fb_base, fb_w, fb_h, fb_bpr;
+extern struct Window *mac_window;                        /* 0: none */
+/* video.c */
+void video_declaration(void);                            /* into the end of the ROM's copy; by rom.c */
+/* input.c, adb.c: key 1 a key (bit 7: up), 2 the button (bit 7: up); the pointer's place, in_move when it is new */
+extern struct inp { u8 key, code; } inq[64];
+extern volatile u8 in_h, in_t, in_move; extern volatile u16 in_x, in_y;
+/* image.c */
+int image_load(void);                                    /* the Mac's memory out of the file: 1; image_resume then sets the task, after AddTask */
+void image_resume(void);
 
 /* trap.c: where supervisor mode and the gates find an address of the Mac's: low memory, the ROM and the chips lie elsewhere for them */
 u32 ha(u32 a);
+void last_traps(void);                                   /* into the log: the last A-line words */
 #define MB(a) B(ha(a))
 #define MW(a) W(ha(a))
 #define ML(a) L(ha(a))
 /* a gate's registers: d0-d7, a0-a7 of the Mac's code, its flags, the gate word, the place it goes on at. gate_c may change them */
 struct gate { u32 r[16]; u16 sr, op; u32 pc; };
 
-/* gate.c */
+/* gate.c. A group's function gets its gate whole; its number is op & 15 */
 void gate_c(struct gate *g);
-void gate_reset(void);
+void clock_gate(struct gate *g), disk_gate(struct gate *g), video_gate(struct gate *g), scsi_gate(struct gate *g), adb_gate(struct gate *g), shell_gate(struct gate *g);
+extern u32 mac_sp, trap_a0;                              /* the Mac's stack at the running gate; a0 after mac_trap */
+u32 mac_trap(const u16 *t, u32 a0, u32 d0);              /* t: an Operating System trap's word and an RTS. d0 back */
 #endif

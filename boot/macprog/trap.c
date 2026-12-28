@@ -48,7 +48,6 @@ static u32 ea(u32 mode, u32 reg, u32 size, u32 *pc)
 	}
 }
 static void gate_dead(void);
-void last_traps(void);
 static void stop(struct frame *f) { mp_host = 1; SP = mp_hsp; f->pc = (u32)gate_dead; map_load(&mp_sys); }
 static void interrupt(struct frame *f)
 {
@@ -58,7 +57,7 @@ static void interrupt(struct frame *f)
 	mp_srh = 0x21; f->pc = L(mp_low + 0x64);
 	if (trap_n[3] < 4) mlog("interrupt at %x: to %x; 192.. %x %x %x, VBL queue %x %x, a7 %x\n", L(ha(SP + 2)), f->pc, ML(0x192), ML(0x196), ML(0x19A), ML(0x160), ML(0x164), SP);
 }
-/* tc_Launch, supervisor mode: a tick waits (host.c sets mp_pend and has made exec switch tasks by its own waking). The Mac's interrupt
+/* tc_Launch, supervisor mode: a tick waits (main.c sets mp_pend and has made exec switch tasks by its own waking). The Mac's interrupt
  * is put between the task's kept registers (exec Switch: below the user stack pointer d0-a6, SR, PC and the FPU's state down to tc_SPReg)
  * and its stack, as if the CPU had taken it there. While the Mac masks it or a gate runs it waits for trap_c. exec's own
  * exceptions (tc_ExceptCode) are no way: they come back through ExecBase at address 4, which is the Mac's */
@@ -150,7 +149,7 @@ void trap_c(u32 vec, struct frame *f)
 	f->sr &= 0x3FFF;
 	if (vec == 255 || (vec == 8 && privileged(f))) goto out;
 	if (vec == 10 && !mp_host && mp_polls > 3) {           /* low.S: a program that only asks for events: a gate that waits for the tick, then the word again */
-		op = 0x7172; f->pc -= 2; gate(f, op); mp_polls = 0; trap_n[7]++;
+		op = 0x7144; f->pc -= 2; gate(f, op); mp_polls = 0; trap_n[7]++;
 		return;
 	}
 	if (vec == 4) {
