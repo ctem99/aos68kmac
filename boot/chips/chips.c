@@ -36,11 +36,12 @@ static const struct ch_cart *cc;
  * the count of the two halves. A leaf's keys all get its entry, the mean of its colours or the one that most of its pixels have; it takes the
  * number that its colour had in the palette before, when that is free, so that the old picture stands in like colours until it is drawn over.
  * The first palette is RGB332.
- * Super-hires shown 2:1 (mx_dec): two pixels give the entry nearest to the mean of their colours. In a frame that has its colours in the CLUT the mixed
- * ones take entries that no line shows, as the border's do (mx_make), and hp_inv leads from the sum of the two pixels' keys (4 bits a gun each) to
- * the entry; other colours there have the frame drawn whole. */
+ * Super-hires shown 2:1 (mx_dec): a table of two pixels gives the entry of the mean of their colours. In a frame that has its colours in the CLUT the
+ * means take entries that no line shows, as the border's colours do (mx_make); one that finds none free gets the nearest entry, by a tree of
+ * those there are. The table stands while the palette's changes leave each mean its entry; else the frame is drawn whole. */
 #define HP_PTS 4096
 #define HP_STEP 8
+#define MX_MAX 64                               /* more colours than these: no entries for their means */
 static u8 hp_inv[32768], hp_h[32768];           /* key -> entry; key -> pixels counted (255: or more) */
 static u16 hp_l[HP_PTS];                        /* the keys counted */
 static u32 hp_n, hp_clut[256];
@@ -184,12 +185,15 @@ static void hp_ham(u8 *p, int skip, int w, int nsp, const u32 *lp, int ham8)
 	const u32 *const set = T->pal, *const keep = T->t4;
 	const u8 *const inv = hp_inv, *const s = *cc->spc;
 	u8 *const L = p + skip;
-	u32 c = set[0], v;
+	u32 c = set[0], v = 0;
 	int i, n = skip + 1 + (int)(hp_ph = (hp_ph + 3) & (HP_STEP - 1));
 	hp_h8 |= ham8 != 0;
 	for (w += skip; ; n = w < HP_STEP ? w : HP_STEP) {
 		if (n > w) n = w;
-		for (w -= n; n > 0; n--) { v = *p; c = (c & keep[v]) | set[v]; *p++ = inv[c]; }
+		w -= n;
+#define HP_1 "move.b (%0),%2; and.l (%3,%2.l*4),%1; or.l (%4,%2.l*4),%1; move.b (%5,%1.l),(%0)+; "
+		if (n == HP_STEP) __asm__ volatile(HP_1 HP_1 HP_1 HP_1 HP_1 HP_1 HP_1 HP_1 : "+a"(p), "+d"(c), "+d"(v) : "a"(keep), "a"(set), "a"(inv) : "cc", "memory");
+		else for (; n > 0; n--) __asm__ volatile(HP_1 : "+a"(p), "+d"(c), "+d"(v) : "a"(keep), "a"(set), "a"(inv) : "cc", "memory");
 		if (w <= 0) break;
 		hp_at(c);
 	}
@@ -204,50 +208,66 @@ static void hp_see(const u8 *p, int n, const u32 *lp, int ehb)
 		hp_at(hp_key(ehb && v - 32 < 32 ? *cc->chip_aga ? c >> 1 & 0x7F7F7F : (c >> 5 & 0x070707) * 17 : c));
 	}
 }
-static u16 mx_k[256];                           /* the CLUT's colours, 4 bits a gun of 5 */
-static u8 mx_ok;
+static u8 mx_t[65536];                          /* two pixels -> the entry of their mean */
+static u8 mx_ok;                                /* mx_t is that of the palette in the CLUT */
 static u32 mx_key(u32 c) { return (c >> 10 & 0x3C00) | (c >> 7 & 0x01E0) | (c >> 4 & 15); }
 static u16 *xm_at(struct xmt *x, u32 v);
 static u32 bd_new(u32 v, int direct);
 static void bd_first(int direct);
+static int mx_set(u32 a, u32 b, u32 e)          /* 1: it was another */
+{
+	u8 *const p = &mx_t[a << 8 | b], *const q = &mx_t[b << 8 | a];
+	const int r = *p != e || *q != e;
+	*p = *q = (u8)e;
+	return r;
+}
 static void mx_make(int direct)
 {
-	static u32 was[256];
 	struct xmt *const x = *cc->xm;
-	u32 *const c = direct == 1 ? (*cc->rtab)->refpal : x->clut, i, j, n = 0, k, e, chg = hp_use != 2;
-	const u32 from = *cc->chip_ecs && !*cc->chip_aga ? 64 : 0;             /* ECS super-hires: the indexes 64-127 are shown */
-	u32 in[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+	u32 *const c = direct == 1 ? (*cc->rtab)->refpal : x->clut, i, j, n = 0, e, left = 0, chg = 0;
+	const u32 from = *cc->chip_ecs && !*cc->chip_aga ? 64 : 0;             /* ECS super-hires: the indexes 64-127 are shown, and none below */
+	u16 k[256];
 	u8 u[256];
 	bd_first(direct);
-	hp_clear(); hp_use = 2;
-	for (i = 0; i < 256; i++) {
-		j = (i + from) & 255;
-		if (!(cc->xum[j >> 3] >> (j & 7) & 1) || (from && j - 1 < 63)) continue;
-		e = *xm_at(x, c[j]) - 1u;                       /* the first with this colour */
-		if (e < 256 && !(in[e >> 5] >> (e & 31) & 1)) { in[e >> 5] |= 1u << (e & 31); u[n++] = (u8)e; }
+	for (i = from; i < 256; i++) if (cc->xum[i >> 3] >> (i & 7) & 1 || (direct == 2 && *xm_at(x, c[i]) == i + 1)) { k[n] = (u16)mx_key(c[i]); u[n++] = (u8)i; }
+	for (j = 0; j < n; j++) {
+		chg |= (u32)mx_set(u[j], u[j], u[j]);
+		for (i = 0; i < j; i++) {
+			const u32 a = c[u[i]], b = c[u[j]];
+			e = n > MX_MAX ? ~0u : a == b ? u[i] : bd_new((a & b) + ((a ^ b) >> 1 & 0x7F7F7F), direct);
+			if (e < 256) chg |= (u32)mx_set(u[i], u[j], e); else left = 1;
+		}
 	}
-	/* the colours with their entries, then the mixed ones of the first 32, as long as there are entries */
-	for (j = 0; j < n; j++) { k = mx_key(c[u[j]]) * 2; if (!hp_h[k]) { hp_at(k); hp_inv[k] = u[j]; } }
-	for (j = 1; j < n && j < 32; j++) for (i = 0; i < j; i++) {
-		const u32 a = c[u[i]], b = c[u[j]];
-		k = mx_key(a) + mx_key(b);
-		e = bd_new((a & b) + ((a ^ b) >> 1 & 0x7F7F7F), direct);
-		if (e < 256) { if (!hp_h[k]) hp_at(k); hp_inv[k] = (u8)e; }
+	if (left) {                                     /* without an entry of its own: the nearest one */
+		hp_clear(); hp_use = 2;
+		for (i = 0; i < 256; i++) if (*xm_at(x, c[i]) == i + 1 && !hp_h[e = mx_key(c[i]) * 2]) { hp_at(e); hp_inv[e] = (u8)i; }
+		hp_tree(1); hp_clear();
+		for (j = 1; j < n; j++) for (i = 0; i < j; i++) {
+			const u32 a = c[u[i]], b = c[u[j]];
+			if (a == b) e = u[i];
+			else if (n > MX_MAX || !(e = *xm_at(x, (a & b) + ((a ^ b) >> 1 & 0x7F7F7F)))) e = hp_inv[k[i] + k[j]];
+			else e--;
+			chg |= (u32)mx_set(u[i], u[j], e);
+		}
 	}
-	for (i = 0; i < 256; i++) if (was[i] != c[i]) { was[i] = c[i]; chg = 1; }
-	hp_tree(1); hp_clear();
+	mx_ok = 1;
 	if (chg) *cc->last_sig = 0;
 }
 /* 2 n pixels to n: through lp (0: they are entries) */
 static void mx_dec(u8 *p, int n, const u32 *lp)
 {
-	const u8 *s = p, *const inv = hp_inv;
-	const u16 *const m = mx_k;
-	u32 a, b;
-	if (!mx_ok) { mx_ok = 1; for (a = 0; a < 256; a++) mx_k[a] = (u16)mx_key((*cc->rtab)->clut[a]); }
-	if (!hp_use) { for (; n > 0; n--, s += 2) *p++ = lp ? (u8)lp[*s] : *s; return; }
-	if (lp) for (; n > 0; n--) { a = lp[*s++] & 255; b = lp[*s++] & 255; if (a != b) a = inv[m[a] + m[b]]; *p++ = (u8)a; }
-	else for (; n > 0; n--) { a = *s++; b = *s++; if (a != b) a = inv[m[a] + m[b]]; *p++ = (u8)a; }
+	const u8 *s = p, *const t = mx_t;
+	u32 a, i, v = 0;
+	if (!mx_ok) {                                   /* a palette of our own (hp_make): all entries */
+		u16 k[256];
+		for (a = 0; a < 256; a++) { k[a] = (u16)mx_key(hp_clut[a]); mx_set(a, a, a); }
+		for (a = 1; a < 256; a++) for (i = 0; i < a; i++) mx_set(a, i, hp_use == 1 ? hp_inv[k[a] + k[i]] : a);
+		mx_ok = 1;
+	}
+	if (lp) for (i = 0; i < 2 * (u32)n; i++) p[i] = (u8)lp[p[i]];
+#define MX_1 "move.w (%1)+,%2; move.b (%3,%2.l),(%0)+; "
+	for (; n >= 8; n -= 8) __asm__ volatile(MX_1 MX_1 MX_1 MX_1 MX_1 MX_1 MX_1 MX_1 : "+a"(p), "+a"(s), "+d"(v) : "a"(t) : "cc", "memory");
+	for (; n > 0; n--) __asm__ volatile(MX_1 : "+a"(p), "+a"(s), "+d"(v) : "a"(t) : "cc", "memory");
 }
 
 /* ---- the border ----
