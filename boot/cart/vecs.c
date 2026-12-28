@@ -1087,7 +1087,10 @@ static volatile u8 render_due, render_late;
  * A render within its frame hides lines too, the same ones each time: Lemmings' loader waits until VHPOSR's line byte equals
  * the one at its start and two more ($79218-$79236), and when that was line 57, behind the display's first (44), it waited
  * for ever. So of the frames in which a program below level 3 does nothing to the chips but read the beam, every 17th is left undrawn
- * (beam_n: the renders since it did more; 16 at most).
+ * (beam_n: the renders since it did more; 16 at most). The system's code between Disable() and Enable() (INTENA's master bit off) counts
+ * as such a program: a tick comes at each frame's line 0 (EV_BEAM), and with no display the render starts in it. The timer.device of the
+ * AROS ROM waits in Disable() for a line change that is followed by line 0; with a render on lines 0 to 12 of every frame it
+ * saw lines 17 to 311 only, for ever.
  * One frame in 17 is too few where the program's interrupt handlers blit: the CPU does a blit here, inside the handler, while an
  * Amiga's blitter leaves the CPU to the program's loop. Alien Breed 3D II's fades wait for lines 128-144 once a step; renders of
  * 2.8 frames and three blits of 100 lines from every second vertical blank fell into a pattern that kept the loop off those lines for
@@ -1765,7 +1768,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 			 * going; in_render stops a nested tick from rendering. No Amiga interrupt is dispatched
 			 * meanwhile (vecs_service1 and serial.device's interrupt check in_render). */
 			u32 t0 = clk_now(), v0 = vbl_n;
-			u8 polled = (u8)(vbr_virt0 && beam_rd);
+			u8 polled = (u8)(beam_rd && (vbr_virt0 || !(intena & 0x4000)));    /* a takeover, or the system in Disable() */
 			render_due = 0; render_late = 0; beam_rd = 0;
 			in_render = 1;
 			__asm__ volatile ("move.w #0x2300,%%sr" ::: "memory", "cc");
@@ -2207,7 +2210,11 @@ static COLD u32 patch_goaway(u32 lo, u32 hi)
  * $F09A from each block's end: at every ColdReboot it left $7FFF at $DBF09A, inside the modules a program had put on
  * KickMemPtr there (OS 3.9's "AmigaOS ROM Update", filesystem 45.9; SetPatch 44.38 sums them: Alert $01000003). The
  * limit counts that memory first (add_fast_ram). Same length, so the patch is found again at a ColdReboot; checksum
- * refit by ks_checksum. The call is a BSR.S (Kickstart) or a BSR.W (exec.library 45.20). 1 = done. */
+ * refit by ks_checksum. The call is a BSR.S (Kickstart) or a BSR.W (exec.library 45.20). 1 = done.
+ * The AROS ROM ([AROS] arch/m68k-amiga/boot/rom_init.S; $F801C2 in the build of 2026-12-10) tests from $C00000 to a bound in A1,
+ * $D80000 or $DC0000, and stops at the first block that keeps nothing or is the first one's mirror. Where the layout has no RAM there (8 MB)
+ * the boot tables have the zero page, writable, which keeps what is written: 256 KB were found, ExecBase went into them, double fault.
+ * Both bounds become the end; at $C00000 itself nothing is tested or written. */
 #define EXT_LO    0x00C00000
 #define EXT_HI    0x00DC0000
 #define EXT_BLOCK 0x00040000
@@ -2216,10 +2223,17 @@ static COLD int patch_extmem(u32 lo, u32 limit)
 	/* lea $C00000,a0; lea $DC0000,a1; bsr sizeExtMem; move.l a4,MaxExtMem(a6). Patched: lea the end,a4; nop, or
 	 * suba.l a4,a4 for the call */
 	static const u16 pat[4] = { 0x41F9, 0x00C0, 0x0000, 0x43F9 }, rep[4] = { 0x41F9, 0x00C0, 0x0000, 0x49F9 };
+	/* movea.l #$C00000,a0; movea.l #$D80000,a1; btst #16,d6; bne.s over movea.l #$DC0000,a1 */
+	static const u16 ar[4] = { 0x207C, 0x00C0, 0x0000, 0x227C };
 	u32 blocks = limit / EXT_BLOCK;
 	volatile u16 *p = (volatile u16 *)ks_find(lo, lo + 0x800, pat, 4, rep, 4, 0);
-	if (!p || (p[7] != 0x2D4C && p[8] != 0x2D4C)) return 0;
 	if (blocks > (EXT_HI - EXT_LO) / EXT_BLOCK) blocks = (EXT_HI - EXT_LO) / EXT_BLOCK;
+	if (!p && (p = (volatile u16 *)ks_find(lo, lo + 0x800, ar, 4, ar, 0, 0)) != 0 && p[8] == 0x6606 && p[9] == 0x227C) {
+		p[10] = (u16)((EXT_LO + blocks * EXT_BLOCK) >> 16);
+		p[4] = p[10] < 0x00D8 ? p[10] : 0x00D8;
+		return 1;
+	}
+	if (!p || (p[7] != 0x2D4C && p[8] != 0x2D4C)) return 0;
 	if (blocks) { p[3] = 0x49F9; p[4] = (u16)((EXT_LO + blocks * EXT_BLOCK) >> 16); }
 	p[6] = blocks ? 0x4E71 : 0x99CC;
 	if (p[7] != 0x2D4C) p[7] = 0x4E71;
@@ -3147,7 +3161,8 @@ static COLD void add_fast_ram(void)
 	res_n = 0;
 	for (n = *(volatile u32 *)(eb + 322); n && *(volatile u32 *)n; n = *(volatile u32 *)n) {   /* MemList */
 		u32 lo = *(volatile u32 *)(n + 20), hi = *(volatile u32 *)(n + 24);                /* mh_Lower, mh_Upper */
-		res_add(n < lo ? n : lo, hi);
+		res_add(lo - n <= 0x1000 ? n : lo, hi);      /* its header in front of it. The AROS ROM lists its two ROM areas too, their headers in
+		                                              * chip RAM without $C00000 memory: from there on no fast RAM would be left */
 		if (n == EXT_LO) move_ext_header(n);
 	}
 	if (fd_reserve) fd_reserve(ram_mapped, res_add);      /* floppy images kept across a ColdReboot */
