@@ -32,13 +32,13 @@ Added page Hardware Options:
 |---|---|
 | Chip Set | OCS, ECS, AGA, CD32, Chunky (cartridge.md "Chip set CD32", "Chip set Chunky") |
 | Agnus | PAL, NTSC ("NTSC chip set" below) |
-| CD Audio | a disc's music by Mac Sound or by the CD-ROM Drive (cartridge.md "Chip set CD32") |
+| CD Audio | a disc's music by Macintosh Sound or by the CD-ROM Drive (cartridge.md "Chip set CD32") |
 | Memory | the setting in effect; Memory Options... |
 | Floppy Options..., Hard Disk Options... | pages |
 | Picasso96 | Enabled, Disabled |
 | Paula | "Paula levels" below |
 | Display Updates | Automatic (By Render Time), Every Frame, Every Second Frame: how often the Amiga display is drawn onto the Mac screen; HWINFO[14], the cartridge's render divisor ("Display Updates Automatic" below). The program's frames, interrupts and beam position stay at 50 Hz |
-| Display Mode | Mac Default, or one of the Mac video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM |
+| Display Mode | Macintosh Mode, or one of the Mac video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM |
 | Chip Set Display | on a Mac with a further display ("Chip Set Display" below) |
 | Line above the buttons | shown when Chip Set CD32 is chosen and the startup disk has no file for its saved games (cartridge.md "Chip set CD32", NVRAM) |
 
@@ -64,6 +64,13 @@ Display Mode:
   Mac restarts once into it.
 - A mode that the driver does not offer, or a restart that did not select it, leaves the Mac's mode as it is.
 - Mac.card offers the mode the Mac runs in to Picasso96: 8 bits CLUT, 16 bits R5G5B5 or 32 bits A8R8G8B8.
+- The chip set's display takes the depth set here and changes none by itself:
+
+  | Bits | Colours of the chip set's display | Video RAM at 640 x 480 |
+  |---|---|---|
+  | 8 | 256 of a frame exact, more than that by a palette made for the frame (cartridge.md "Colours on 8-bit video") | 307,200 bytes |
+  | 16 | every one, HAM too, at 5 bits a gun | 614,400 bytes |
+  | 32 | every one exact | 1,228,800 bytes |
 
 Module, stub and call table. The menu is a module on the startup disk, not part of the cartridge:
 
@@ -112,7 +119,7 @@ An entry is only added at the end, and BMC_VERSION counts up with it. A module r
 
 Capability table (caps.h): what the machine has, for ghosting and the Automatic settings.
 
-- Filled by stage 2 under the Mac ROM at every Mac startup (s2prof.c caps_fill, the Gestalt and Slot Manager code of the Mac profile): machine, CPU,
+- Filled by stage 2 under the Mac ROM at every Mac startup (s2prof.c caps_fill, the Gestalt and Slot Manager code of the Macintosh profile): machine, CPU,
   FPU, MMU, RAM, video RAM, sound chip (version register) and its output bits, video chip (DrHW of the enabled video sResource), depths
   and largest mode, network sResources, serial ports, floppy drives (.Sony drive queue entries), the monitor (the video sResource that the
   ROM chose from the sense lines).
@@ -158,17 +165,17 @@ drives record (drives.md "Drives record"). The resolution is one header for stag
 |---|---|
 | Chip Set | the cartridge build's chip set (AGA; OCS for `make ocs`) |
 | Agnus | PAL |
-| CD Audio | Mac Sound |
+| CD Audio | Macintosh Sound |
 | Memory | Maximum |
 | Picasso96 | Enabled with a video chip and more than 512 KB of video RAM (the video sResource's MinorLength: 960 KB at 640x480 with 1 MB), else Disabled |
-| Display Mode | Mac Default: the mode the ROM chose from the monitor sense lines |
+| Display Mode | Macintosh Mode: the mode the ROM chose from the monitor sense lines |
 | Floppy drives | as many as disks are given, at least 2 |
 | Joystick Layer, Layout | Disabled, CD32 |
 | Debug Console, Baud Rate | Enabled (Disabled with a MIDI interface on the printer port), 9600 |
 | MIDI Clock | per port the clock stage 2 measured on the TRxC pin (0.5, 1 or 2 MHz), else None |
 | Paula Serial | the printer port when only it has a MIDI interface, else the modem port |
 | Paula | the highest level within the CPU budget ("Paula levels" below) |
-| Display Updates | By Render Time: every frame, every second frame while the renders take long ("Display Updates Automatic") |
+| Display Updates | By Render Time: every frame, 2 of 3 or 2 of 5 while the renders take long ("Display Updates Automatic") |
 
 Default of the box Ports: Game Pad Port 2, Second Keys None.
 
@@ -200,7 +207,7 @@ Settings block, version 11 (bootcfg.h). Fields by version:
 | 9 | [14] bit 17, Agnus NTSC |
 | 10 | [14] bit 18, Chip Set CD32 |
 | 11 | [14] bit 19, Chip Set Chunky |
-| none | [14] bit 20, CD Audio by the CD-ROM Drive; bit 21, Chip Set Display Second; bits 22-23 (HWINFO[17] bits 10-11), the game pad's place; bits 24-25 (HWINFO[17] bits 14-15; CFG_STICKS), the second keys' place. 0 in blocks written before: Mac Sound, Main, port 2, none |
+| none | [14] bit 20, CD Audio by the CD-ROM Drive; bit 21, Chip Set Display Second; bits 22-23 (HWINFO[17] bits 10-11), the game pad's place; bits 24-25 (HWINFO[17] bits 14-15; CFG_STICKS), the second keys' place. 0 in blocks written before: Macintosh Sound, Main, port 2, none |
 
 - Versions 1-10 stay valid. The settings of versions 1-3 are manual choices, from version 4 on the mask says which are. The settings added after a
   block's version are Automatic.
@@ -318,30 +325,42 @@ Hardware Options ▸ Display Updates:
 
 Set by stage 2 (bootcfg.c cfg_hwinfo and auto_apply) and the menu's AutoResolve.
 
-- The cartridge (cart/vecs.c render_cur; diag.h D_RENDER_DIV holds 3, D_RENDER_CUR the divisor in effect) takes the mean render time of
+- The cartridge (cart/vecs.c render_cur; diag.h D_RENDER_DIV holds 3, D_RENDER_CUR the rate in effect: 1 every frame, 2 every second, 3 two of 3, 5 two of 5) takes the mean render time of
   every 8 renders (rnd_clk, VIA clocks):
 
   | Mean render time | Drawn |
   |---|---|
-  | above 7800 VIA clocks (about half a frame of 15692 VIA clocks, 9.96 ms) | every second frame |
+  | above 11770 VIA clocks (three quarters of a frame of 15692 VIA clocks, 15.0 ms) | 2 of 5 |
+  | above 7800 (about half, 9.96 ms) | 2 of 3, or 2 of 5 as before |
   | below 3900 (a quarter, 4.98 ms) | every frame |
-  | between the two | as before |
+  | between the last two | as before, 2 of 3 in place of 2 of 5 |
 
   It starts at every frame. The program's frames, VERTB and the beam stay at 50 Hz, as with Every Second Frame.
+- The gaps between two renders are 1 and 2 frames in turn (2 of 3) or 2 and 3 (2 of 5): an even gap does not come twice in a row, also when a render's own length makes it (frame_end).
+  In an even rhythm one of two pictures that change with each frame is never drawn. Once in 8 renders the order turns, for three pictures in turn.
+  Every Frame and Every Second Frame are kept to as they are named. Pictures drawn of 130 renders (qemu, started from the Mac ROM):
+
+  | Pictures in turn | Render | Before | Now |
+  |---|---|---|---|
+  | two, COLOR01 and a sprite, hires | 25.0 ms | 96, 34 | 63, 67 |
+  | the same, 84 lines | 10.6 ms | | 69, 61 |
+  | three, hires | 25.0 ms | 21, 37, 72 | 47, 44, 39 |
+
 - Measured (qemu -icount; HWProbe SPEED, tests/ref/40.063/speed.txt; test dispauto, 2026-12-17). An unchanged frame takes 208-361 us per render in
   every SPEED mode (1-2 % of a frame), so a still screen stays at every frame. A full frame takes 26.4 ms (hires 16 colours) to 137.6 ms
-  (hires HAM8), every one longer than a frame, so a screen that changes whole each frame goes to every second frame within 8 renders.
-- Hires HAM8 (dispauto):
+  (hires HAM8), every one longer than a frame, so a screen that changes whole each frame goes to 2 of 5 within 8 renders.
+- Hires HAM8 (dispauto, 2026-12-28):
 
   | Load | Drawn | Render | Renderer's share of the time | Program's frames in beam frames |
   |---|---|---|---|---|
-  | unchanged | | 362 us | | |
-  | 6 rows filled each frame | every frame | 19.2 ms | 941 per mille | 50 in 51 |
-  | the same, Automatic | every second frame | 22.4 ms | 578 per mille | 50 in 50 |
-  | moved each frame | either | 143 ms (longer than two frames) | 1000 per mille | |
+  | unchanged | every frame | 0.4 ms | 20 per mille | 50 in 50 |
+  | 6 rows filled each frame | every frame | 14.1 ms | 714 per mille | 50 in 50 |
+  | the same, Automatic | 2 of 3 | 14.1 ms | 482 per mille | 50 in 50 |
+  | moved each frame | every frame | 65 ms (longer than three frames) | 748 per mille | 50 in 101 |
+  | the same, Automatic | 2 of 5 | 86 ms | 733 per mille | 50 in 100 |
 
-- The gap between the two values is the hysteresis: a render at every second frame takes at least as long as one at every frame (it draws two
-  frames' changes), so a steady load that went to every second frame stays there, and one that came back stays at every frame. In dispauto no phase
+- The gap between 3900 and 7800 is the hysteresis: a render of fewer frames takes at least as long as one of every frame (it draws the
+  changes of all of them), so a steady load stays at the rate it went to, and one that came back stays at every frame. In dispauto no phase
   switched in its 50 frames.
 - A program record's Display Updates (Every Frame, Every Second Frame; "Program records" below) holds while the program runs; Automatic comes back
   after it. HWProbe SPEED sets the cell to 1 and 2 for its share values.

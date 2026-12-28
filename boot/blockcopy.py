@@ -163,7 +163,7 @@ def grow(kind, old, new, mb):
         with open(old, 'rb') as f: f.seek(2 * B); m = f.read(B)
         # Inside Macintosh: Files, "Master Directory Blocks": drSigWord, drCrDate +2, drVN +36, drFilCnt +84, drDirCnt +88
         if m[:2] != b'BD': return 'no HFS volume'
-        if any(struct.unpack_from('>II', m, 84)): return 'a Mac volume with files'
+        if any(struct.unpack_from('>II', m, 84)): return 'a Macintosh volume with files'
         layout.mac_volume(new, m[37:37 + m[36]].decode('mac_roman'), mb, struct.unpack_from('>I', m, 2)[0])
         return None
     import amivol

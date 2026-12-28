@@ -152,8 +152,8 @@ enum dx_id {
 	/* chip.c: trapped CIA writes since the start (ciafaults_c); by register and site (struct dx_ciatraps; development
 	 * builds) */
 	D_CIAFAULTS, D_CIA_TRAPS,
-	/* vecs.c: the render divisor in effect (1 or 2; with D_RENDER_DIV 3, Display Updates Automatic, chosen by the
-	 * render time: cart/vecs.c render_cur) */
+	/* vecs.c: the rate in effect: 1 every frame, 2 every second; with D_RENDER_DIV 3, Display Updates Automatic, by the
+	 * render time 1, 3 (two frames of 3) or 5 (two of 5) (cart/vecs.c render_cur) */
 	D_RENDER_CUR,
 	/* chip.c: Agnus, 0 PAL, 1 NTSC (vecs.c agnus_live; a program record's "Agnus") */
 	D_NTSC,

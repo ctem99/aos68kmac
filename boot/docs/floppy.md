@@ -221,14 +221,14 @@ with a data disk the start goes on from DH0:. Not used: a reserved area on the s
 
 ## The Mac's floppy drive
 
-Built-in drive of a Mac with a SWIM2 floppy controller, for PC and Mac disks. Installation: the extra Mac Floppy Drive (install.md "Extras"); on a
+Built-in drive of a Mac with a SWIM2 floppy controller, for PC and Mac disks. Installation: the extra Macintosh Floppy Drive (install.md "Extras"); on a
 volume image macfloppy/install.py after `make macfloppy`.
 
 | File | Function |
 |---|---|
 | DEVS:macfloppy.device (macfloppy/macfloppy.c) | unit 0, with the commands of trackdisk.device |
 | DEVS:DOSDrivers/PCFD | PC disks as PCFD:, by the L:CrossDOSFileSystem of the Workbench partition |
-| DEVS:DOSDrivers/MACFD | Mac disks as MACFD:, by L:MacFileSystem of the extra CD-ROM and Mac Volumes (cd-hfs.md) |
+| DEVS:DOSDrivers/MACFD | Mac disks as MACFD:, by L:MacFileSystem of the extra CD and Macintosh Volumes (cd-hfs.md) |
 | C:EjectFloppy and SYS:Tools/EjectFloppy | one program: the drive has no eject button |
 
 | Disk | Recording | Read, write | Format |

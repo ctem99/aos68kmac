@@ -102,7 +102,7 @@ struct mdd { u32 magic; const char *name, *idstring; u16 version, revision;
              void *init, *expunge, *openport, *closeport; u8 nports, flags; };
 extern char mdd_init[], mdd_expunge[], mdd_open[], mdd_close[], xmit_thunks[];
 static const char drv_name[] = "macmidi";
-static const char drv_id[] = "Mac serial ports: MIDI interfaces and MIDI Timepiece";
+static const char drv_id[] = "Macintosh serial ports: MIDI interfaces and MIDI Timepiece";
 __asm__("	.section .text.head, \"ax\"\n"
 	"	moveq	#0, %d0\n"
 	"	rts\n");

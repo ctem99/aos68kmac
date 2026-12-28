@@ -742,6 +742,7 @@ static __attribute__((noinline, optimize("Os"))) void blit_fin(void)
 	b->irq = clk_now() + (b->n < 39 ? b->n : 39);
 	if ((s32)(b->irq - b->end) < 0) b->irq = b->end;
 	b->on = 1;
+	if (beam_rd && (u32)(b->ipl - 3) < 5) beam_lag += clk_now() - (b->end - b->n);     /* a handler's, over a program that waits for a line (vecs.c) */
 	if (intena & 0x0040) ev_blit();
 }
 /* the rows to the next gap; IPL 6 or 7 */
@@ -1473,14 +1474,10 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 			/* a read of the custom page: the beam position as it is now, the page readable for the
 			 * restarted instruction (traced; trace_c makes it invalid again) */
 			rdfaults_c++;
-			/* VPOSR, VHPOSR: a beam poll (vecs.c beam_rd); another read: the program does more (beam_n). The level is
-			 * asked first: the other order costs every trap 16 instructions, the compiler short of registers */
-			if ((F16(0) & 0x0700) < 0x0300) {
-				if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = F32(2); } else beam_n = 0;
-			} else if (((fa - 4) & 0xFFF) < 4) { beam_rd = 1; beam_pc = 0; }
 			if (__builtin_expect(((fa - 0x018) & 0xFFF) < 8, 0)) vb_poll(frame);   /* INTREQR, DSKBYTR (vecs.c) */
 			if ((F16(0) & 0x0700) >= 0x0600) cus_late();   /* no tick at IPL 6-7: CIA timers, INTREQ, the frame's end (vecs.c) */
-			beam_live();
+			if (((fa - 4) & 0xFFF) < 4 && (F16(0) & 0x0700) < 0x0300) beam_see(F32(2));   /* VPOSR, VHPOSR (vecs.c beam_lag) */
+			else beam_live();
 			/* DMACONR, INTREQR; the range asked as for vb_poll, so once: otherwise every read costs 4 to 8 instructions more */
 			if (!(fa & 0xFFC) || (((fa - 0x018) & 0xFFF) < 8 && (fa & 4))) blit_rd(F16(0) >> 8 & 7, fa & 0xFFC);
 			if ((fa & 0xFFC) == 0x088) cop_go(fa & 0xFFE);     /* COPJMP1, COPJMP2: a read strobes them too (HRM hard_2 "Starting the Copper After Reset") */
@@ -1560,7 +1557,6 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 	}
 	if (pg != 0x00DFF000) return 0;
 	wfaults_c++;
-	if ((F16(0) & 0x0700) < 0x0300) beam_n = 0;        /* the program goes on (vecs.c beam_n) */
 	acc_range(fa, ssw, pg, &lo, &hi, &ehi);
 	if (wbs_done(frame, ssw)) { TRAP_NOTE(1); return 1; }
 	/* No write-back completed the write: RTE restarts the instruction (qemu's 68040 restarts it instead of
@@ -1909,6 +1905,7 @@ u32 mmu_cacr_and = 0xFFFFFFFF, mmu_cacr_or = 0x80008000;
  * not mirror. RAM above 16 MB is not given to exec then (vecs.c add_fast_ram). Returns the user root
  * table, 0 when the room ran out. */
 int mmu_a24;
+static volatile u32 *vid_pt;             /* the video RAM's page tables of user mode, one behind the other */
 
 /* cart.S aline_hook (vector 10): a Line-A site's write that is not to a plain register of
  * the custom page, completed as the write trap completes a write-back (do_wb, at IPL 7): custom_write for a register
@@ -1945,6 +1942,7 @@ static u32 mmu_user_tables(void)
 			volatile u32 *d;
 			if (!pt) return 0;
 			d = MM_TW(&mt, pt);
+			if (a == 0xF9000000u) vid_pt = d;
 			for (i = 0; i < 64; i++) d[i] = (a + i * 0x1000) | MM_NCS;
 			ptr[(a >> 18) & 127] = pt | 2;
 		}
@@ -1954,6 +1952,8 @@ static u32 mmu_user_tables(void)
 
 /* page descriptor slot of logical a in the full tables (tables taken as needed); 0: no room */
 static volatile u32 *mmu_pte(u32 a) { return mm_slot(&mt, a, 1); }
+/* the same for Mac.card (p96/front.h RF_PTE), in supervisor mode; with 24-bit addressing a page of the video RAM: that of user mode */
+volatile u32 *rtg_pte(u32 a) { return mmu_a24 && a - 0xF9000000u < 0x200000u ? vid_pt + ((a - 0xF9000000u) >> 12) : mmu_pte(a); }
 
 /* A program that has the machine and translates with tables of its own (mmu_v: TC with E set, the root in URP) runs on the
  * cartridge's, but a page of chip RAM that its tables make noncachable is so here too: it may write code there and run it with
@@ -2022,6 +2022,7 @@ static COLD void mbit_check(void)
  * (writable alias $DFE000), page 0 and the cartridge's vector table likewise, the CIA pages invalid, and
  * switch to them. Returns 0, or 1 when the table room ran out (RAM above 16 MB cut short:
  * mmu_mapped). */
+#define RTG_TABS (512 + 17 * 256)        /* the tables of 4 MB from any page on */
 SMALL int mmu_enable(void)
 {
 	const struct mm_rec *r = MREC;
@@ -2054,7 +2055,9 @@ SMALL int mmu_enable(void)
 	 *   TypeOfCPU clears CACR and runs CINVA, no push), so it must be in RAM whatever reset path is
 	 *   taken. */
 	mm_tab_init(&mt, MM_FULL_TAB, MM_BPHYS(r, MM_FULL_TAB), MM_TAB_END - MM_FULL_TAB);
+	mt.size -= RTG_TABS;                             /* kept from the RAM for the window of Mac.card's board memory (p96/front.h) */
 	res = mm_full(&mt, r, mmu_mapped, pg_ram);
+	mt.size += RTG_TABS;
 	zero_phys = MM_BPHYS(r, MM_ZERO_PAGE);
 	pte_custom = mmu_pte(0x00DFF000);
 	*pte_custom = PTE_CUS_INV;                       /* custom page: reads and writes trap */

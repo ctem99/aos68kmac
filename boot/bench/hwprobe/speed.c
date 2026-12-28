@@ -626,7 +626,7 @@ static void rnd_nocache(u32 scr, int nm)
 	int on;
 	c0 = cache_off(&on);
 	if (on) { cache_on(c0); notdone(S_NOT_MEASURED, S_FMT_S, T(S_SP_R_CACHEON), T(S_SPK_STILL_NC)); return; }
-	for (i = 0; i < 2; i++) GFX(-270);
+	for (i = 0; i < 12; i++) GFX(-270);                 /* the whole frames after the scrolled screen's end are drawn */
 	for (g = 0; g < 3; g++) {
 		rc_get(&a);
 		for (i = 0; i < 4; i++) GFX(-270);

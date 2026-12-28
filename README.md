@@ -131,7 +131,7 @@ DF0: to DF3: hold disk images in RAM. Access: trackdisk.device, emulated floppy 
 | ADF, 901,120 bytes | read and written |
 | extended ADF (`UAE-1ADF`), tracks of any format and length | read and written |
 
-The Mac's built-in floppy drive, with the extra Mac Floppy Drive (SWIM2 controller):
+The Mac's built-in floppy drive, with the extra Macintosh Floppy Drive (SWIM2 controller):
 
 | Disk | Read | Write | Format |
 |---|---|---|---|
@@ -217,14 +217,14 @@ Installation: installer CD, image tool, `InstallExtras`. Document: boot/docs/ins
 
 | Extra | Group | Selection |
 |---|---|---|
-| Mac Tools | Essentials | essential |
-| CD-ROM and Mac Volumes | Essentials | essential |
-| Mac Monitor Sizes | Essentials | essential |
-| Mac Graphics (Picasso96) | Workbench | recommended |
+| Macintosh Tools | Essentials | essential |
+| CD and Macintosh Volumes | Essentials | essential |
+| Macintosh Monitor Sizes | Essentials | essential |
+| Macintosh Graphics | Workbench | recommended |
 | Disk Image Files | Workbench | recommended |
 | Disk Image Window | Workbench | optional |
 | Hardware Check | Workbench | recommended |
-| Mac Floppy Drive | Workbench | recommended |
+| Macintosh Floppy Drive | Workbench | recommended |
 | Writing on HFS+ Volumes | Workbench | optional |
 | CD32 Disc Support | Software | optional |
 | AHI Sound | Software | recommended |
@@ -235,7 +235,7 @@ Installation: installer CD, image tool, `InstallExtras`. Document: boot/docs/ins
 | Internet by Modem | Connections | optional |
 | Serial Ports | Connections | optional |
 | Kermit File Transfer | Connections | optional |
-| Mac MIDI Ports | Connections | optional |
+| Macintosh MIDI Ports | Connections | optional |
 | ImageWriter II | Connections | optional |
 | Kickstart Files | Software | recommended; only on a CD built with `--kickstarts` |
 
@@ -245,7 +245,7 @@ Document: boot/docs/diagnostics.md.
 
 | Function | Output |
 |---|---|
-| Mac profile | description of the Mac, written before the start of AmigaOS; P held at startup |
+| Macintosh profile | description of the Mac, written before the start of AmigaOS; P held at startup |
 | Crash records | registers and stack at the exception, written to the startup disk |
 | Hardware Diagnostic | checks before the start of DOS |
 | HWProbe | hardware, memory, disk, sound, display and speed measurements under AmigaOS |
@@ -284,7 +284,7 @@ Requirements: Python 3.7 or later; window: tkinter with Tk 8.6 or later. Packed 
 | Subject | Extent |
 |---|---|
 | Image formats | .hda, .img, .img.gz, .img.zip, .img.xz |
-| Startup image | Mac part: partition map, disk driver, HFS volume with loader and cartridge; copy of the volume with the port's extras |
+| Startup image | Macintosh part: partition map, disk driver, HFS volume with loader and cartridge; copy of the volume with the port's extras |
 | Installer CD | bootable; one read-only partition per AmigaDOS volume |
 | Installer | partitioning of hard drives of at least 32 MB; volumes of the CD to Workbench partitions, extras per partition; extras on an existing Workbench partition; drives not marked: no write access |
 | BlueSCSI | image name `HDx0_512.hda`, x: SCSI ID (bluescsi.com/docs/Usage) |

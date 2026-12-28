@@ -2,7 +2,7 @@
 """sysfolder_install.py <hdf>: the SystemFolder command on an AmigaOS volume image.
   C/SystemFolder          the command (../out/SystemFolder: make sysfolder)
   S/Startup-Sequence      "C:SystemFolder" as its first line (left as it is when it has it)
-With a system folder of this partition, or of the Mac's HFS partition on the boot disk, chosen in the Early
+With a system folder of this partition, or of the Macintosh's HFS partition on the boot disk, chosen in the Early
 Startup Control (Hard Disk Options, System Folder) and no folder filesystem on the boot disk, the command assigns
 SYS:, C:, S:, L:, LIBS:, DEVS:, FONTS:, LOCALE:, HELP: and ENVARC: to the folder and goes on in the folder's
 S:Startup-Sequence; without a folder to start it returns and the partition's own Startup-Sequence goes on.
