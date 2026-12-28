@@ -517,6 +517,8 @@ exec's $C00000 memory:
 
 - The limit counts it first. exec does not size it (cart/vecs.c patch_extmem): the call of sizeExtMem becomes `lea` of its end, the layout's or the limit
   in whole 256 KB blocks, and with Chip Only "none".
+- AROS ROM: its test of $C00000 (arch/m68k-amiga/boot/rom_init.S) ends at the same address, by its bound. Without RAM there (8 MB) nothing is tested: the
+  boot tables have the zero page at $C00000, writable, and the test took it for 256 KB of memory.
 - Reason: sizeExtMem looks for a mirror of the custom chips with INTENA writes at $F09A in each block, also at every ColdReboot. It left $7FFF at $DBF09A
   inside the ROM update modules of OS 3.9 that SetPatch had put on KickMemPtr, and SetPatch 44.38, which sums them, raised Alert $01000003.
 

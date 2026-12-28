@@ -6,21 +6,21 @@ Subjects: mkcd.py, CD layout, extras and InstallExtras, installer Install, insta
 
 | Subject | Data |
 |---|---|
-| Command | `aosmac.py cd` (../aos68kmac; mkcd.py); in the window without a command line (../aos68kmac/README.md "aos68kmac, the window") |
+| Command | `wrapper.py cd` (../wrapper; mkcd.py); in the window without a command line (../wrapper/README.md "aos68kmac, the window") |
 | Output | image with an Apple partition map, started by a 68040 Mac like a Mac OS CD; one read-only AmigaOS partition per volume image, each sized to its files |
 | Needs | amitools (the venv python), a build of the boot pieces |
 
     make RELEASE=1 cd CD_ARGS='--hdf <volume image> ["<name>"] [--hdf <volume image> ["<name>"] ...]'
-    # = python3 -I ../aos68kmac/aosmac.py cd --build out/release --out out/release/Install.iso --replace --hdf ... --scan
+    # = python3 -I ../wrapper/wrapper.py cd --build out/release --out out/release/Install.iso --replace --hdf ... --scan
 
-`make RELEASE=1 cdparts`: the compiled parts alone; run first by `aosmac.py cd --make-parts`.
+`make RELEASE=1 cdparts`: the compiled parts alone; run first by `wrapper.py cd --make-parts`.
 
 | Option | Function |
 |---|---|
 | `--out` | the image, or a drawer for "CD3 AmigaOS Install.iso" (on a BlueSCSI card CD and the SCSI ID begin the name of a CD image, 64 characters at most: bluescsi.com/docs/Usage, 2026-12-21). The CD starts at every SCSI ID from 0 to 6 (loader.md "SCSI ID of the startup disk") |
 | `--replace` | an image that exists is replaced; without it the build is refused |
-| `--ks` | the Kickstart that the CD boots (../aos68kmac/README.md "Inputs", `--kickstart`); default cart/ks.rom |
-| `--hdf <volume image> [<name>]` | an AmigaOS partition of the CD, any number of times, in this order; name in the installer, by default the volume's own. The contents are read from the volume, and none is refused for its release (volumes.py; ../aos68kmac/README.md "What is read from a volume") |
+| `--ks` | the Kickstart that the CD boots (../wrapper/README.md "Inputs", `--kickstart`); default cart/ks.rom |
+| `--hdf <volume image> [<name>]` | an AmigaOS partition of the CD, any number of times, in this order; name in the installer, by default the volume's own. The contents are read from the volume, and none is refused for its release (volumes.py; ../wrapper/README.md "What is read from a volume") |
 | `--p96`, `--archives` | Picasso96 2.0, and the drawer of the archives that extras are made from, where they are not at their usual places |
 | `--kickstarts <file>...` | Kickstart files, which make the extra Kickstart Files ("Extras" below) |
 | `--autorun <args>` | the install system runs `Install <args>` from S:User-Startup with its output on SER: (tests) |
@@ -385,10 +385,10 @@ Block transfers of macscsi.device and their rates: devices.md "SCSI block transf
 
 ### Installation on the host
 
-`aosmac.py drive` (mkdisk.py): the hard drive that the installer makes, without its run on the Mac, as an image file or on a hard drive attached to the
-host (../aos68kmac/README.md "Hard drives").
+`wrapper.py drive` (mkdisk.py): the hard drive that the installer makes, without its run on the Mac, as an image file or on a hard drive attached to the
+host (../wrapper/README.md "Hard drives").
 
-    python3 -I ../aos68kmac/aosmac.py drive --to <image or drawer> --size 2048 --ks <rom> --p96 <drawer> \
+    python3 -I ../wrapper/wrapper.py drive --to <image or drawer> --size 2048 --ks <rom> --p96 <drawer> \
         --volume <volume image> --volume <volume image> --work --mac \
         --sizes 300,400,,100 --names=Workbench/Second --extras RECOMMENDED/ALL --start 2
 
@@ -403,11 +403,11 @@ host (../aos68kmac/README.md "Hard drives").
 | `--extras` | names of extras.py, ALL, RECOMMENDED or NONE; one list for all volumes that have a startup or one for each, divided by "/". The essential ones are always installed, and one that needs another brings it |
 | `--start` | the boot partition, a volume image, which lies first on the drive; default: the first volume with a startup |
 | `--replace` | an image file that exists is replaced; without it the build is refused |
-| `--disk <disk> --identifier <identifier>` | in place of `--to` and `--size`: the attached hard drive; `aosmac.py copy --list` shows both |
+| `--disk <disk> --identifier <identifier>` | in place of `--to` and `--size`: the attached hard drive; `wrapper.py copy --list` shows both |
 
 - Partitions: any number, in the order of their numbers. Without `--volume`, `--work`, `--mac`, `--unformatted` and `--none`: Work alone.
 - Read from a volume image: name, blocks in use, version.library, whether it has a startup (S/Startup-Sequence). None is refused for its
-  release; what keeps one from starting with the Kickstart given is said in a line (../aos68kmac/README.md "What is read from a volume").
+  release; what keeps one from starting with the Kickstart given is said in a line (../wrapper/README.md "What is read from a volume").
 - Looked up in a volume's files: the extras on it (the extra's Mark), what its S:User-Startup starts (Unless), what an extra needs of it. A file that
   an extra makes another from (Take) and that the volume lacks is taken from another of the volumes given, else it is an icon of the port.
 - The extras are put on by their host scripts (extras.py rows), the volumes copied file by file into partitions of their size (amivol.py repack), Work

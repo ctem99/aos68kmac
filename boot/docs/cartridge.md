@@ -195,6 +195,9 @@ table", at address 0 as on a 68000.
   20.1's takeover waits for V8 set, then clear: it saw lines 29-40 only and waited for ever, test whdload_wbs).
   A render that ends within its frame hides the same lines each time too. So a program below level 3 that only polls the beam
   gets every 17th frame undrawn (cart/vecs.c beam_n): Lemmings waits for one line so.
+  Counted as such a program: one that took the machine over, and the system's code while INTENA's master bit is off (exec's Disable()).
+  timer.device of the AROS ROM waits in Disable() for line 0. A tick comes at each frame's line 0, and with no display the render starts
+  in it: with lines 0 to 12 hidden in every frame it saw lines 17 to 311 only and waited for ever.
   One frame in 17 is too few for a program whose interrupt handlers blit, for the CPU does the blits here, inside the handler: Alien
   Breed 3D II's fades wait for lines 128-144 once a step, and renders of 2.8 frames with a chain of three blits of some 100 lines
   each kept them off those lines for up to 34 s. After a render that ran into the next frame, a program below level 3 that still
