@@ -367,13 +367,24 @@ table", at address 0 as on a 68000.
     reused by scrolling. Not modelled: on a programmed beam the lines without bitplanes.
   - The place of a sprite does not depend on the playfield's resolution (AA specification p. 17, BPLCON3 SPRES): where a lores
     pixel is two of the Mac's, a line whose sprites are hires or super-hires, or start between two lores pixels (AGA, SPRxCTL
-    bits 4 and 3), is drawn at twice the playfield's pixels (vecs_render, fs). Sprites finer than a Mac pixel show every other
-    one of theirs. On an ECS Denise SPRxCTL bit 4 counts in super-hires alone ([HRM] C, "only available in SuperHires mode").
+    bits 4 and 3), is drawn at twice the playfield's pixels (vecs_render, fs). Of two sprite pixels on one of the Mac's the first that shows
+    counts, of an attached pair's the first with a bit of either sprite (spr_pixels). On an ECS Denise SPRxCTL bit 4 counts in super-hires alone ([HRM] C, "only available in SuperHires mode").
   - SPRxDATA and SPRxDATB written by the CPU or the copper with a wide FMODE (AGA) fill the sprite's 32 or 64 pixels with the
     word (sprite.c spr_put; WinUAE custom.cpp, the Commodore papers say nothing). What bit 3 of FMODE adds there is not
     modelled.
   - Only the list's last MOVE to COP1LC and to COP2LC is kept (Brian the Lion moves COP1LC on every line).
+  - A sprite moved away behind its pixels on a line keeps the attach bit its pair had there (sprite.c spr_piece; Super Stardust clears SPR4CTL and
+    SPR5CTL behind them). Not modelled: the bit changed while the pair shows.
+  - BPLCON4 moved within a line: a sprite the beam has met by then keeps its colour banks (sprite.c spr_bank; Shaq Fu's portraits at the left
+    and the right have a bank each). Not modelled: the part behind the move of a sprite that shows then; BPLAM.
+  - A MOVE whose second word takes the line's last copper cycle belongs to that line (copper_run). Counted on the next one, Beast III's move of a
+    sprite's VSTOP came behind the comparison with the old value, and the sprite was a line late.
+  - A WAIT for a place past $E2, which no line has, is met as the next line begins (cop_meet). Taken as met behind the line's end, Turrican 2's
+    moves for its panel, WAIT $EB,$F0, came 12 colour clocks late.
 - Which list the copper runs, and from where (cart/vecs.c cop_st, cop_sl, ci_end, cop_go):
+  - A list that goes on from frame to frame: the moves before its first WAIT, on lines 0 and 1, have the values the memory held as the frame began (cop_top; behind a
+    render that the frame began in). The picture is drawn later in the frame, and a program that has changed them by then meant the next one:
+    Shadow of the Beast's BPLCON1. The moves of the lines from there to the drawing have the values of the drawing.
   - COP1LC is taken at line 0 ([HRM] hard_2 "About Copper restart": "At the start of each vertical blanking interval, COP1LC is
     automatically used to start the program counter") and at no other time. Written later, by the CPU or by the list, it is the next
     frame's. Before, a write of the CPU's counted at once: the old list's moves to come were lost and the picture came a frame
