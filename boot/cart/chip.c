@@ -681,7 +681,9 @@ u32 trap_fr;                                           /* the frame of the write
  * cartridge then (blt_al, a slot of park for each program that waits so), which goes on with the rows when the handler returns.
  * Whoever comes to the blitter meanwhile (BLTSIZE, DMACONR: blit_rest) has the rows left moved first, as BBUSY would have it wait; for a
  * handler that never does, nor returns, the ticks move them from the blit's end on (vecs.c blit_tick).
- * blt.on 3: rows are left; 4: none, the finish is to be noted. */
+ * blt.on 3: rows are left; 4: none, the finish is to be noted.
+ * BLTEN or DMAEN cleared stops the blitter, "Blitter DMA enable" ([HRM] A, DMACON), and BBUSY stays: blt.on 2, .end since when, .hw what is
+ * to be moved, 0 when only .n clocks of its time are left (blit_dma, at every write of DMACON, the copper's too). */
 extern void co_new(void), co_sw(void);                 /* cart.S */
 extern u16 blt_al[];
 #define PARK_N 8
@@ -728,6 +730,7 @@ __attribute__((noinline, optimize("Os"))) int blit_look(void)
 }
 static __attribute__((noinline)) void blit_go(u16 con0, u16 con1, u32 hw)
 {
+	blits_c++;
 	if (con1 & 1) blit_line(con0, con1, (int)(hw >> 16));
 	else blit_copy(con0, con1, (int)(hw >> 16), (int)(hw & 0xFFFF));
 }
@@ -736,7 +739,6 @@ void blit_co(void) { blit_go(CR(0x040), CR(0x042), blt.hw); blt.on = 4; }      /
 static __attribute__((noinline, optimize("Os"))) void blit_fin(void)
 {
 	struct blt *b = BLT;
-	blits_c++;
 	b->irq = clk_now() + (b->n < 39 ? b->n : 39);
 	if ((s32)(b->irq - b->end) < 0) b->irq = b->end;
 	b->on = 1;
@@ -768,12 +770,12 @@ __attribute__((optimize("Os"))) void blit_back(u32 frame, u32 n)
 	F32(2) = park[n].pc; park[n].pc = 0;
 	blt.fr = frame; blt.go = 2;
 }
-/* A save state holds no blit under way, and no PC of a slot (sav.c): the rows moved, the programs' own PCs back in their frames */
+/* A save state holds no blit that runs, and no PC of a slot (savestate.c sv_take): the rows moved, the programs' own PCs back in their frames */
 COLD void blit_all(void)
 {
 	u32 i;
 	blit_rest();
-	if (blt.on == 1) blit_done();
+	if (blt.on == 1) { blit_done(); blt.end = clk_now(); }
 	for (i = 0; i < PARK_N; i++) {
 		volatile u32 *q = (volatile u32 *)(park[i].fr + 2);
 		if (park[i].pc && *q == (u32)(blt_al + i)) { *q = park[i].pc; park[i].pc = 0; }
@@ -797,6 +799,7 @@ static __attribute__((noinline, optimize("Os"))) int blit_long(u32 con0, u32 con
 	return 1;
 }
 #endif
+/* hw 0: one that was stopped goes on */
 static __attribute__((noinline, optimize("Os"))) void blit_start(u32 hw)
 {
 	struct blt *b = BLT;
@@ -805,22 +808,32 @@ static __attribute__((noinline, optimize("Os"))) void blit_start(u32 hw)
 		blit_rest();
 		if (b->on == 1) blit_done();
 	}
-	b->hold = 0; b->hw = hw; b->on = 2; b->mk = 31;
-	if ((dmacon & 0x0240) != 0x0240) return;       /* no DMA, no blit yet: it waits for BLTEN and DMAEN, BBUSY set (custom_write, DMACON) */
+	b->hold = 0; b->hw = hw; b->on = 2; b->mk = 31; b->ipl = 8; b->pc = 0;
 	b->end = ci_clk(1);
+	if ((dmacon & 0x0240) != 0x0240) return;       /* no DMA, no blit yet: it waits for BLTEN and DMAEN, BBUSY set (blit_dma) */
 	/* the modulos have no bit 0 (Minimig rtl/agnus_blitter_adrgen.v bltmod [15:1]; WinUAE custom.cpp 3860-3891: & 0xFFFE) */
 	__asm__("andl %2,%0\n\tandl %2,%1" : "+m"(CRL(0x060)), "+m"(CRL(0x064)) : "d"(0xFFFEFFFEu) : "cc");
-	b->n = (u32)((unsigned long long)blit_cc(con0, con1, hw) * (chip_ntsc ? 14342u : 14474u) >> 16);
+	if (hw) b->n = (u32)((unsigned long long)blit_cc(con0, con1, hw) * (chip_ntsc ? 14342u : 14474u) >> 16);
 	b->end += b->n;
-	b->pc = 0;
 	if (!ci_in) {                                                          /* the CPU's */
 		b->pc = F32(2); b->ipl = F16(0) >> 8 & 7; b->fr = frame;
 #ifndef BLITCHECK
 		if ((u32)(u16)(hw >> 16) * (u16)hw > 512 && blit_long(con0, con1, hw)) return;
 #endif
 	}
-	blit_go((u16)con0, (u16)con1, hw);
+	if (hw) blit_go((u16)con0, (u16)con1, hw);
 	blit_fin();
+}
+/* DMACON is written */
+static __attribute__((noinline, optimize("Os"))) void blit_dma(void)
+{
+	struct blt *b = BLT;
+	u32 n;
+	if ((dmacon & 0x0240) == 0x0240) { if (b->on == 2) blit_start(b->hw); return; }
+	if (!(b->on & 1)) return;
+	blit_rest();
+	n = b->end - ci_clk(0);
+	if ((s32)n > 0) { b->end -= n; b->n = n; b->hw = 0; b->on = 2; }
 }
 
 
@@ -854,6 +867,7 @@ u16 irq_soft;                                        /* INTREQ bits that a write
                                                       * handler's end (cart.S .Lexit). Not a bit set again while it shows: a handler that
                                                       * never clears its own is not entered again at its end, or nothing else would run */
 signed char irq_new;                                 /* negative: such a write came */
+void con3_cpu(void);                                 /* vecs.c: BPLCON3 is written */
 void custom_write(u32 off, u16 v)
 {
 	u16 s;
@@ -868,7 +882,7 @@ void custom_write(u32 off, u16 v)
 		{ u16 old = dmacon; dmacon = (u16)((setclr(dmacon, v) & 0x07ff) | (dmacon & 0x2000)); paula_dmacon(old, dmacon); }
 		if (cop_idle) cop_go(0);
 		CW(0x096) = v; sr_restore(s);
-		if (blt.on == 2) blit_start(blt.hw);
+		blit_dma();
 		break;
 	case 0x09A:
 		s = sr_raise(); intena = (u16)(setclr(intena, v) & 0x7fff); CW(0x01C) = intena; CW(0x09A) = v;
@@ -938,7 +952,7 @@ void custom_write(u32 off, u16 v)
 		/* SPRxCTL disarms sprite x, SPRxDATA arms it (HRM "Sprite Hardware"; sprite.c) */
 		if (off >= 0x140 && off < 0x180 && (off & 6) == 2) spr_arm &= (u8)~(1 << ((off - 0x140) >> 3));
 		if (off >= 0x140 && off < 0x180 && (off & 6) == 4) spr_arm |= (u8)(1 << ((off - 0x140) >> 3));
-		if (off < 0x200) CW(off) = v;
+		if (off < 0x200) { CW(off) = v; if (off == 0x106) con3_cpu(); }
 		else if (sg_p) sg_p->wr(off, v);
 	}
 }
