@@ -170,7 +170,7 @@ REPORTS = [  # (kind, name, bytes, slots, text head or None for a binary file)
     (2, 'Mac profile.bin', 32768, 1, None),
     (3, 'Crash report.txt', 8 * 8192, 8, ''),
     (4, 'Crash report.bin', 8 * 8192, 8, None),
-    (5, 'Diagnostics.txt', 32768, 1, 'Diagnostics (level 2: cartridge, before DOS)\n\n'
+    (5, 'Diagnostics.txt', 32768, 1, 'Diagnostics (level 2: Kickstart extension, before DOS)\n\n'
         'Not run: diagnostics (Early Startup Control, Hardware Diagnostic...)\n'),
     (6, 'Diagnostics.bin', 65536, 1, None),
     (7, 'Snapshot.txt', 524288, 1, 'Snapshot (level 3: HWProbe under AmigaOS)\n\nNot taken: snapshot (HWProbe SNAPSHOT)\n'),

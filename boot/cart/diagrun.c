@@ -20,7 +20,7 @@
 #include "bootmenu/bm_cart.h"         /* the extension's cells and entries: the call table */
 
 /* report strings: the diagnostics' string table */
-#define G_TITLE   "Diagnostics (level 2: cartridge, before DOS)"
+#define G_TITLE   "Diagnostics (level 2: Kickstart extension, before DOS)"
 #define G_SUB     "Written from the Early Startup Control; raw records in Diagnostics.bin."
 #define G_H_HAND  "== Hand-off =="
 #define G_H_CPU   "== CPU and MMU =="

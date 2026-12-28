@@ -26,7 +26,7 @@
 #include "../report.h"
 
 /* report strings: the crash report's string table */
-#define C_TITLE    "Crash report 000000 (level 2: cartridge, independent of AmigaOS DOS)"
+#define C_TITLE    "Crash report 000000 (level 2: Kickstart extension, independent of AmigaOS DOS)"
 #define C_H_EVENT  "== Event =="
 #define C_H_TASK   "== Task =="
 #define C_H_REGS   "== Registers =="
@@ -43,8 +43,8 @@
 #define C_ACCESS   "Access: address "
 #define C_SSW      ", SSW "
 #define C_LOOP     "Fault loop: the same access fault "
-#define C_LOOP2    " times in a row without its instruction completing; given up by the cartridge"
-#define C_ISTK     "Interrupt stack overflow: the canary at the bottom of the cartridge's interrupt stack ("
+#define C_LOOP2    " times in a row without its instruction completing; given up by the Kickstart extension"
+#define C_ISTK     "Interrupt stack overflow: the canary at the bottom of the Kickstart extension's interrupt stack ("
 #define C_ISTK2    ", 64 bytes) overwritten"
 #define C_ISTK3    "Found by the VIA1 tick at PC "
 #define C_ISTK4    "; deepest use "
@@ -81,7 +81,7 @@
 #define C_ROMMOD   "PC in Kickstart module \""
 #define C_ROMAT    "\" at RomTag "
 #define C_PLUS     " + "
-#define C_EXT      "PC in the cartridge at + "
+#define C_EXT      "PC in the Kickstart extension at + "
 #define C_NEARLIB  "PC not in a loaded segment; nearest library base below: \""
 #define C_NOSEG    "Not found: segment holding the PC (not in a program, the Kickstart ROM or a library)"
 #define C_NOMEM    "Not read: bytes at "

@@ -468,7 +468,7 @@ static VOID  Places(VOID);
 #define MSG_MEM_FAST           "Fast RAM"
 #define MSG_MEM_NOTUSED        "Not Used"
 #define MSG_MEM_RESERVED       "Reserved"
-#define MSG_MEM_CARTRIDGE      "Cartridge"
+#define MSG_MEM_EXTENSION      "Extension"
 #define MSG_MEM_MMU            "MMU Tables"
 #define MSG_MEM_HANDOFF        "Handoff Block"
 #define MSG_MEM_KICKSTART      "Kickstart"
@@ -2032,7 +2032,7 @@ struct mem_info *m = MEMINFO;
 ULONG  plo[MEM_LINES], phi[MEM_LINES], t, total = 0, i, j, k, n = 0;
 STRPTR pname[MEM_LINES], tn;
 char   a[24], s[16], name[16];
-static STRPTR memName[] = { MSG_MEM_RESERVED, MSG_MEM_CHIP, MSG_MEM_FAST, MSG_MEM_NOTUSED, MSG_MEM_CARTRIDGE,
+static STRPTR memName[] = { MSG_MEM_RESERVED, MSG_MEM_CHIP, MSG_MEM_FAST, MSG_MEM_NOTUSED, MSG_MEM_EXTENSION,
                             MSG_MEM_MMU, MSG_MEM_HANDOFF, MSG_MEM_KICKSTART, MSG_MEM_FB, MSG_MEM_NOTMAPPED, MSG_MEM_P96 };
 
 #define PART(l, h, nm) do { if ((h) > (l) && n < MEM_LINES) { plo[n] = (l); phi[n] = (h); pname[n] = (nm); n++; } } while (0)

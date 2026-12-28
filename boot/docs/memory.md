@@ -502,7 +502,7 @@ List of the installed RAM, from the cartridge's own accounting (cart/vecs.c add_
 
 - every RAM range the Mac reported (HWINFO[24..40]);
 - the totals: chip RAM, fast RAM in use, fast RAM not used under the limit, reserved;
-- every part of that RAM by physical address: chip RAM, the block (Cartridge, MMU Tables, Handoff Block, Kickstart), fast RAM and fast RAM not used, a
+- every part of that RAM by physical address: chip RAM, the block (Extension, MMU Tables, Handoff Block, Kickstart), fast RAM and fast RAM not used, a
   frame buffer in RAM, RAM the MMU does not map.
 
 | Choice | Fast RAM limit (HWINFO[18]) |

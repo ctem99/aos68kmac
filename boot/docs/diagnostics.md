@@ -4,8 +4,8 @@ Index: ../README.md.
 
 ## Hardware probe
 
-HWProbe (bench/hwprobe/): AmigaDOS command; reads, tests and measures the Mac hardware, the cartridge and AmigaOS from the Shell.
-Build and install:
+HWProbe (bench/hwprobe/): AmigaDOS command; reads, tests and measures the Mac hardware, the cartridge and AmigaOS from the Shell. The program's
+own texts call the cartridge "Kickstart extension". Build and install:
 
     make hwprobe                                   # out/hwp/HWProbe
     python3 -I bench/hwprobe/install.py <hdf>      # C:HWProbe on a Workbench volume image
