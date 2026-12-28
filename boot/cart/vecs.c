@@ -125,7 +125,7 @@ volatile u32 frames_c, ticks_c;
 #define HW_MAGIC 0x414F5348          /* 'AOSH' */
 static int have_hw, dual_scc, clut_mode, cons_off;
 static u32 render_div = 1;           /* Display Updates (HWINFO[14]; diag.h D_RENDER_DIV): 2 every second frame, UPD_AUTO by the render time, else 1 */
-static u32 render_cur = 1;           /* a render every render_cur frames: the divisor in effect (diag.h D_RENDER_CUR) */
+static u32 render_cur = 1;           /* the rate in effect (diag.h D_RENDER_CUR): 1 every frame, 2 every second, 3 two of 3, 5 two of 5 */
 static u32 fast_limit = 0xFFFFFFFF;  /* bytes of fast RAM add_fast_ram may add (boot settings) */
 static int rtg_off;                  /* boot settings: P96 Mac.card off (RTGINFO stays without magic) */
 
@@ -686,14 +686,15 @@ static u32 ln_n;                    /* lines the renderer's per-line tables have
 u8 ln_due;                          /* fewer than the beam has: ln_fit takes larger ones */
 static u32 vbl_n;                   /* frames of the beam (VERTB), for render_cur */
 /* Display Updates Automatic (render_div UPD_AUTO, autocfg.h): the mean render time (VIA T2 clocks, as rnd_clk) of
- * each AU_RENDERS renders decides the divisor in effect: above AU_UP every second frame is drawn, below AU_DOWN every
- * frame, between them it stays. A frame of the 50 Hz beam is 15692 VIA clocks; AU_UP is about half of it, AU_DOWN a quarter:
- * a render at every second frame takes at least as long as one at every frame (changes add up over two frames), so a
- * steady load that went to 2 stays there, and one that came back to 1 stays there (docs/bootmenu.md "Display
- * Updates Automatic": the measured values). */
+ * each AU_RENDERS renders decides what is drawn: above AU_TOP 2 frames of 5 (render_cur 5), above AU_UP 2 of 3 at most (3), below AU_DOWN every
+ * frame (1), between them it stays, but for 2 of 5 below AU_UP, which goes to 2 of 3 (frame_end). A frame of the 50 Hz beam is 15692 VIA clocks; AU_TOP is
+ * three quarters of it, AU_UP a half, AU_DOWN a quarter: a render of fewer frames takes at least as long as one of every frame (changes add up),
+ * so a steady load stays where it went (docs/bootmenu.md "Display Updates Automatic": the measured values). */
 #define AU_RENDERS 8
+#define AU_TOP     11770
 #define AU_UP      7800
 #define AU_DOWN    3900
+static u32 rnd_f, rnd_gap;          /* the last render's frame (vbl_n), and how many after the one before */
 static u32 au_clk, au_n;
 /* the lines of a frame the renderer goes through: a variable beam's long field (VARBEAMEN), MAXLN at most; else 312 (PAL
  * and NTSC frames) */
@@ -904,7 +905,6 @@ static volatile u8 rnd_want;                 /* the way out is asked for */
 static u8 rnd_ipl, rnd_lo;                   /* the IPL of the code it stands over; the first INTREQ bit above that */
 static u8 rnd_left;                          /* it was left already */
 static int rnd_y;                            /* the line it is left at */
-static u16 rnd_see;                          /* lines it has waited for a beam poll */
 static u32 rnd_sp;
 static u32 rnd_gen, rnd_rows0;               /* c2p_gen, rnd_rows as it began */
 /* the copper's DMA is off: nothing of the list in ci is carried out, whose memory need not hold one any more. Brian the Lion turns
@@ -1102,6 +1102,8 @@ out:
  * while ERSY is set (TODA_SAFE: timer.device then keeps the system time from it, timer/main.asm SetTOD); it does
  * not, as on WinUAE's A4000 (DisplayFlags $0014), so the system time stays on the E-clock as before. */
 #define BEAM_STOPPED() (CR(0x100) & 2)
+static u16 lof;
+#define LOF_OTHER (lof ^ (CR(0x100) & 4) << 13)       /* in the frame before or after: LACE toggles it, at line 0, before the tick has come */
 void beam_live(void)
 {
 	u32 acc = (u16)(t2_last - t2_now()), n, v, f = vbl_n;
@@ -1109,12 +1111,53 @@ void beam_live(void)
 	if (acc > 65000) acc = 65000;                /* 16.16 */
 	acc = (acc << 16) + t2_acc; n = acc / beam_lq; v = vpos_c + n;
 	while (v >= frame_lines) { v -= frame_lines; f++; }
-	CW(0x004) = (u16)((CR(0x004) & 0xFFF8) | ((v >> 8) & 7));
+	CW(0x004) = (u16)((CR(0x004) & 0x7FF8) | (f != vbl_n ? LOF_OTHER : lof) | ((v >> 8) & 7));
 	CW(0x006) = (u16)((v << 8) | ((acc - n * beam_lq) * beam_hcc / beam_lq));
 	if (f != ci_frame) ci_end(f);                /* a new frame: the list runs again */
 	if (!in_render && ci_lc != COP_LC()) copper_run();
 	ci_apply(v);
 	if (con3_p) con3_see();
+}
+/* A program that waits for a line reads VPOSR or VHPOSR in a loop, each read a trap. A render, a long tick or a handler's blit, which the CPU
+ * does here, hides lines from it, and with renders at one line of each frame always the same ones: WHDLoad 20.1's takeover waits for V8
+ * set, then clear, Lemmings' loader for one line, the AROS ROM's timer.device in Disable() for a line change followed by line 0. So
+ * the beam it reads stands while the program does: beam_lag is that time in VIA clocks, which its reads are behind the beam. It is made up
+ * for by the loop itself: each round of it (a read at the PC of the one before or above it) finds the beam at least a line further, so
+ * it sees every line, late by a part of a render at most; behind by a frame, it goes on in the next one at the same line. Half a millisecond of its own
+ * time and four ticks below level 3 without a read end it (beam_rd: 15 at a read, halved by each such tick: many come in a row behind a long one). Code at level 3 or above reads the beam as it is. */
+u8 beam_rd, rnd_sl;                          /* rnd_sl: the beam or INTREQR was read below level 3 since the last render's begin */
+u32 beam_lag;
+static u32 beam_o, beam_pc;                  /* where the beam stood for the last round's first read; the last read's PC */
+/* VPOSR or VHPOSR read at pc below level 3: the beam as the program sees it (beam_lag). A program's own beam: as it is */
+__attribute__((noinline, optimize("Os"))) void beam_see(u32 pc)
+{
+	const u32 now = clk_now(), q = beam_lq >> 16, c = ci_frame;
+	u32 p, n, f;
+	u16 l;
+	beam_live();
+	l = lof;
+	rnd_sl = 1; beam_rd = 15;
+	if (beam_var || BEAM_STOPPED()) beam_lag = 0;
+	if (pc <= beam_pc) {
+		if ((p = beam_o + q - (now - beam_lag)) <= q) beam_lag = beam_lag > p ? beam_lag - p : 0;
+		beam_o = now - beam_lag;
+	}
+	beam_pc = pc;
+	n = beam_lag;
+	if (ci_frame != c) beam_lag += clk_since(now);   /* the new frame's list was read (beam_live) */
+	if (!n) return;
+	f = (frame_lines * beam_lq) >> 16;
+	if (n > f) { n -= f; beam_lag -= f; beam_o += f; }
+	n <<= 16;
+	p = vpos_c * beam_lq + t2_acc + ((now - clk_c) << 16);
+	if (p < n) {                                 /* the frame before's */
+		n -= p; l = LOF_OTHER;
+		p = (u32)frame_len(l) * beam_lq;
+	}
+	p -= n; n = p / beam_lq; p -= n * beam_lq;
+	if (n >= frame_lines) { n -= frame_lines; l = LOF_OTHER; }
+	CW(0x004) = (u16)((CR(0x004) & 0x7FF8) | l | n >> 8);
+	CW(0x006) = (u16)(n << 8 | p * beam_hcc / beam_lq);
 }
 
 /* Amiga interrupt levels for the dispatched INTREQ bits (Amiga HRM: PORTS 2, VERTB 3, EXTER 6).
@@ -1124,30 +1167,11 @@ volatile u16 disp_sr;
 static void heartbeat(u32 pc, u32 ipl);
 static int fv_seen;
 static volatile u8 render_due, render_late;
-/* A program that has the machine and polls the beam with its interrupts off sees the beam only between renders, which start each
- * frame at the same line (render_ok); a render that runs into the next frame hides from it every line but those from its
- * end to the next render's start, at the same place in every frame. WHDLoad 20.1's takeover waits for V8 to be set
- * (btst #0,$DFF005 until line 256), then clear, then a line byte not 0 ($9EF264-$9EF278 under Zool 2, INTENA 0): with
- * a render of 96 % of each frame (no row drawn: the armed sprites' collisions on every line, sprite.c spr_pixels)
- * from line 41 to line 29 of the next, it saw lines 29-40 only and waited for ever. So a render that ran past the start
- * of the next frame, with the beam read since the render before (beam_rd: a VPOSR/VHPOSR read, chip.c), leaves
- * that frame undrawn: the program sees a whole frame of the beam before the next render.
- * A render within its frame hides lines too, the same ones each time: Lemmings' loader waits until VHPOSR's line byte equals
- * the one at its start and two more ($79218-$79236), and when that was line 57, behind the display's first (44), it waited
- * for ever. So of the frames in which a program below level 3 does nothing to the chips but read the beam, every 17th is left undrawn
- * (beam_n: the renders since it did more; 16 at most). The system's code between Disable() and Enable() (INTENA's master bit off) counts
- * as such a program: a tick comes at each frame's line 0 (EV_BEAM), and with no display the render starts in it. The timer.device of the
- * AROS ROM waits in Disable() for a line change that is followed by line 0; with a render on lines 0 to 12 of every frame it
- * saw lines 17 to 311 only, for ever.
- * One frame in 17 is too few where the program's interrupt handlers blit: the CPU does a blit here, inside the handler, while an
- * Amiga's blitter leaves the CPU to the program's loop. Alien Breed 3D II's fades wait for lines 128-144 once a step; renders of
- * 2.8 frames and three blits of 100 lines from every second vertical blank fell into a pattern that kept the loop off those lines for
- * 50 frames and more a step. So after a render that ran into the next frame, a program still at its beam poll gets up to 3 frames more undrawn
- * (beam_hold), until a tick finds it elsewhere or the ticks have found it at the poll in each sixteenth of the frame (beam_at). */
-u8 beam_rd, beam_n;
-u32 beam_pc;
-static u8 beam_hold;
-static u16 beam_see;                 /* the sixteenths of the frame, a bit each */
+/* A render over a program that waits for a line (beam_lag), or polls INTREQR, is done in parts, with a tick's time and more between them (rnd_go) */
+#define RND_PART 1200u                       /* VIA clocks: 24 lines */
+#define RND_TAIL 48                          /* lines before a frame's end in which no part runs: what the program writes there, a list's address, is for the next frame */
+static u8 rnd_par;                           /* rnd_sl as this render began: it is drawn in parts */
+static u32 rnd_t;                            /* the part's begin */
 static u16 render_wait;
 static u32 render_gap, render_line;  /* render_ok; vecs_render: the last frame's first display line (0: none) */
 /* A level 3 handler was entered (2): the program has a tick's time behind it before a picture is begun or gone on with. That may last
@@ -1181,7 +1205,6 @@ static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 line
  * program could not name the list in time; and when it is the field drawn last again, else a render at every second frame would draw the
  * one field alone. Two frames in a row at most */
 static u8 fld_skip, fld_late;
-static u16 lof;
 #define VERTB_LATE() ((s32)(vpos_c - render_gap) > 21)     /* graphics' server leaves COP2LC then ("too far?", vecs_service1) */
 static __attribute__((noinline, optimize("Os"))) int fld_ok(void)
 {
@@ -1197,9 +1220,8 @@ static const u8 lev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5 };
 static const u8 alev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6 };
 static u16 irq_due(void) { return (u16)(intreq & intena & 0x3fff); }     /* INTREQ's bits that can be dispatched */
 /* The tick at code of level ipl, while a render is left (lines: as render_ok's): it goes on now. Below level 3 and with nothing due, or after 8 lines all the
- * same, so that interrupts without end do not stop it; else after 320 lines. A program that polls the beam below level 3 (beam_rd) sees it go on
- * for up to a frame in each render (rnd_see): left for its interrupts alone it sees the same few lines in every frame, and a wait for another
- * one has no end */
+ * same, so that interrupts without end do not stop it; else after 320 lines. Not over a program that waits for a line and is behind the beam still, for
+ * 40 lines at most, nor in the frame's last lines (RND_TAIL) */
 static __attribute__((noinline, optimize("Os"))) int rnd_go(int ipl, u32 lines, u32 pc)
 {
 	rnd_ipl = (u8)ipl;
@@ -1208,9 +1230,7 @@ static __attribute__((noinline, optimize("Os"))) int rnd_go(int ipl, u32 lines, 
 	icr_out(ipl);
 	render_wait = (u16)(render_wait + lines);
 	if (!(render_wait > 320 || (ipl < 3 && (render_wait > 8 || !(intena & 0x4000) || !(irq_due() >> rnd_lo)))) || !l3_seen(pc)) return 0;
-	if (!beam_rd || !beam_pc || rnd_see > 320) return 1;
-	beam_rd = 0; rnd_see = (u16)(rnd_see + lines);
-	return 0;
+	return ipl > 2 || !(rnd_par | rnd_sl) || (vpos_c + RND_TAIL <= frame_lines && !(beam_rd && beam_lag > 64 && render_wait < 40));
 }
 static void rnd_co(void);
 /* The tick's start, at pc of code at level ipl: a blit whose time is over is finished, unless the program has not run on since its
@@ -1616,6 +1636,7 @@ __attribute__((optimize("Os"))) void vb_poll(u32 frame)
 	if (!(fa & 4)) { if (fd_bytr) fd_bytr(fa); return; }   /* DSKBYTR */
 	if (paula_busy_tick) { s = sr_raise(); paula_poll(ipl >= 0x0600); sr_restore(s); }
 	if (ipl >= 0x0300) return;
+	rnd_sl = 1;
 	beam_live();                                     /* first: a copper move to INTREQ up to now writes the cell */
 	ir_show();
 	if (n == last + 1 && (intena & 0x4000) && (intena & 0x0030)) CW(0x01E) |= 0x0020;
@@ -1657,7 +1678,7 @@ COLD void joy_test(u16 v)
 int vecs_service(int ipl, u32 pc, u32 fv)
 {
 	int r, nest = in_render;
-	u32 t0 = nest | paula_man ? clk_now() : 0;
+	u32 t0 = nest | paula_man | beam_rd ? clk_now() : 0;
 	in_tick++;
 	if (!nest) paula_t0 = t0;
 	r = vecs_service1(ipl, pc, fv);
@@ -1668,20 +1689,20 @@ int vecs_service(int ipl, u32 pc, u32 fv)
 		if (wait_on || (intena & 0x4000 && irq_due() & (r < 0 ? 0x3FFF : ~(1u << r)))) wait_for(ipl, r);
 	}
 	if (nest) rnd_part[RP_NEST] += clk_since(t0);    /* a tick nested in a render (diag.h RP_NEST) */
-	else if (t0) { paula_held += clk_since(t0); paula_t0 = 0; }      /* time the program that feeds Paula by hand did not have */
+	else if (t0) {                                   /* time the program did not have: one that feeds Paula by hand, */
+		t0 = clk_since(t0);
+		paula_held += t0; paula_t0 = 0;
+		if (beam_rd) beam_lag += t0;             /* or waits for the beam */
+	}
 	return r;
 }
-/* A tick in the Amiga's code at pc, below level 3, while frames are held for its beam poll (beam_hold): gone on when it did more to the
- * chips (beam_n) or is neither within 64 bytes of the poll nor in the ROM or the cartridge */
-static __attribute__((noinline, optimize("Os"))) void beam_at(u32 pc)
-{
-	beam_see |= (u16)(1u << (vpos_c * 16 / frame_lines & 15));
-	if (!beam_n || beam_see == 0xFFFF || ((pc >> 20) != 0xF && pc - beam_pc + 64 >= 128)) beam_hold = 0;
-}
-/* The beam's frame has ended: VERTB, and the render of the new one is due */
+/* The beam's frame has ended: VERTB, and the render of the new one is due, or not. Of pictures that change with each frame (two in turn, a sprite in
+ * every second one) an even rhythm shows one alone. So with Display Updates Automatic an even gap between two renders does not come twice in a row, be it by the
+ * rate (render_cur) or by a render's own length: 2 and 3 frames in turn at 2 of 5, 1 and 2 at 2 of 3. Once in 8 renders it is the other way round, for
+ * three pictures in turn. An interlaced picture has a rule of its own (fld_ok) */
 static __attribute__((noinline, optimize("Os"))) void frame_end(void)
 {
-	int render = 0;
+	u32 g;
 	while (vpos_c >= frame_lines) {
 		if (ci_frame == vbl_n) ci_end(vbl_n + 1);  /* the rest of the frame's moves, unless a read did it */
 		vpos_c -= frame_lines;
@@ -1695,14 +1716,13 @@ static __attribute__((noinline, optimize("Os"))) void frame_end(void)
 		vbl_pend = 1;
 		intreq |= 0x0020;                          /* VERTB */
 		if (render_div != UPD_AUTO) { render_cur = render_div == 2 ? 2 : 1; au_n = 0; au_clk = 0; }
-		if (++vbl_n % render_cur == 0 || fld_skip) render = 1;
+		vbl_n++;
 	}
-	if (!render) return;
+	g = vbl_n - rnd_f;
+	if (!fld_skip && (g < render_cur >> (render_cur > 2) || (render_div == UPD_AUTO && !fld_c && g == rnd_gap && (g | render_cur) != 1 && !(g & 1 && render_cur != 3) == !!au_n))) { render_due = 0; return; }
 	if (render_due && !in_render && !rnd_on && render_gap >= render_line) render_late = 1;     /* its window passed undrawn */
-	render_due = beam_n < 16; render_gap = 0;
+	render_due = 1; render_gap = 0;
 	if (!rnd_on) render_wait = 0;
-	if (!render_due) beam_n = 0;                   /* a frame whose every line a beam poll sees */
-	if (beam_hold) { beam_hold--; render_due = 0; }
 }
 /* d VIA clocks and so many lines have gone by (the tick, cus_late) */
 static inline __attribute__((always_inline)) void beam_on(u32 d, u32 lines)
@@ -1753,13 +1773,13 @@ static __attribute__((noinline, optimize("Os"))) void rnd_run(int ipl)
 	 * going; in_render stops a nested tick from rendering. An Amiga interrupt that is due
 	 * has the render left for it (A render beside the program). */
 	static u32 dt, v0;                           /* its time so far, the frame it began in */
-	static u8 polled;
 	u32 t0 = clk_now();
-	in_render = 1;
+	in_render = 1; rnd_t = t0;
 	if (rnd_on) { rnd_want = 0; co_sw(&rnd_sp); }
 	else {
-		dt = 0; rnd_see = 0; v0 = vbl_n; polled = (u8)(beam_rd && (vbr_virt0 || !(intena & 0x4000)));    /* a takeover, or the system in Disable() */
-		render_due = 0; render_late = 0; beam_rd = 0;
+		dt = 0; v0 = vbl_n; rnd_gap = v0 - rnd_f; rnd_f = v0;
+		rnd_par = rnd_sl; rnd_sl = 0;
+		render_due = 0; render_late = 0;
 		rnd_go(ipl, 0, 0); rnd_on = 1; rnd_want = 0;
 		co_new(&rnd_sp, rnd_co, (u32)istack + CO_RND);
 	}
@@ -1767,20 +1787,16 @@ static __attribute__((noinline, optimize("Os"))) void rnd_run(int ipl)
 	dt += clk_since(t0);                         /* a full redraw can take longer than T2 */
 	if (cop_tp || ci_lc != cop_st) cop_read();   /* a frame that began in it: its list, */
 	if (rnd_on) { render_wait = 0; beam_live(); return; }     /* its moves so far */
-	beam_n = (u8)(beam_n + polled);
 	if (vbl_n != v0 && (~intena & 0x4020)) fld_late = 1;     /* else its VERTB was let in: VERTB_LATE tells */
-	if (polled && vbl_n != v0) {                   /* ran into the next frame of a beam poll: that frame undrawn (beam_rd) */
-		render_due = 0;
-		if (beam_pc) { beam_hold = 3; beam_see = 0; }
-	}
 	{
 		rnd_clk += dt; if (dt > rnd_max) rnd_max = dt;
 		if (render_div == UPD_AUTO) {                /* Display Updates Automatic (render_cur, AU_UP) */
 			au_clk += dt;
 			if (++au_n == AU_RENDERS) {
 				u32 m = au_clk / AU_RENDERS;
-				if (m > AU_UP) render_cur = 2;
+				if (m > AU_TOP) render_cur = 5;
 				else if (m < AU_DOWN) render_cur = 1;
+				else if (m < AU_UP ? render_cur > 3 : render_cur < 3) render_cur = 3;
 				au_n = 0; au_clk = 0;
 			}
 		}
@@ -1806,7 +1822,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		if (x >= (s32)T1_PER) { x /= (s32)T1_PER; ticks_lost_c += (u32)x; hk_t += (u32)x * T1_PER; }
 	}
 	if (blt.on & 1 && !in_render) blit_tick(ipl, pc);
-	if (beam_hold && ipl < 3 && !in_render) beam_at(pc);
+	if (beam_rd && ipl < 3 && !in_render && clk_c - beam_lag - beam_o > 400 && !(beam_rd >>= 1)) beam_lag = 0;
 	{
 		u32 vbr;                         /* a MOVEC to VBR that was not rerouted, a level handler in an adopted table (vbr.c) */
 		__asm__ volatile("movec %%vbr, %0" : "=d"(vbr));
@@ -1919,8 +1935,9 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 	if (hk && ak_acc && ak->tick()) intreq |= 0x0008;      /* Akiko on INT2 (cd32/akiko.c) */
 	icr_out(in_render && rnd_on ? rnd_ipl : ipl);
 	if (in_render && !rnd_on) return -1;                /* nested in a stretch of the save states' module (IPL 3): after it */
-	if (in_render) {                                    /* in a render: it is left for an interrupt due, and for a new frame's list */
-		if ((intena & 0x4000 && irq_due() >> rnd_lo) || (cl_room() && ci_lc != COP_LC())) { rnd_want = !(rnd_band & 0x40); return -1; }
+	if (in_render) {                                    /* in a render: it is left for an interrupt due, a new frame's list, and a program that waits, by parts */
+		if ((intena & 0x4000 && irq_due() >> rnd_lo) || (cl_room() && ci_lc != COP_LC())
+		    || (rnd_ipl < 3 && rnd_par | rnd_sl && (clk_c - rnd_t > RND_PART || vpos_c + RND_TAIL > frame_lines))) { rnd_want = !(rnd_band & 0x40); return -1; }
 	}
 	if (ev_new || intena & 0x3FFF & ~ev_ie || (s32)(ev_first - clk_c) < 240) { if (!in_render) ev_due(pc, late); else { ev_next(); return -1; } }
 	if (in_render) return -1;
@@ -2628,7 +2645,7 @@ static COLD void relayout(u32 chip, u32 p96)
  * "cmp.l #LOC_MEM_UPPER,a3"); above 2 MB the bound becomes the layout's chip RAM size. Below 2 MB the
  * mirror ends the sizing (memmap.h). The AROS ROM tests chip RAM from 0 to 2 MB in 256 KB steps after
  * it has called the cartridge at $F00000 (arch/m68k-amiga/boot/rom_init.S: "move.l #0x00200000,%a1",
- * "move.l #0x00040000,%d0", "jsr __MemoryTest"; at $F801F8 in boot/rom/aros/aros-rom.bin): the same bound.
+ * "move.l #0x00040000,%d0", "jsr __MemoryTest"; at $F801F8 in the AROS ROM): the same bound.
  * Found again patched at a ColdReboot. */
 static COLD int patch_locmem(u32 lo, u32 chip)
 {
