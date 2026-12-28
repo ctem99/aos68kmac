@@ -112,6 +112,7 @@ get_tt:	/* get_tt(u32 *out4): itt0 itt1 dtt0 dtt1 */
 	rts
 
 #include "mactrap.inc"
+#include "arosfix.h"
 
 	.globl	mac_open_immed
 mac_open_immed:		/* long mac_open_immed(void *pb): _Open ,IMMED, a slot driver by ioSEBlkPtr (s2video.c) */
@@ -408,3 +409,5 @@ aicr_d1:
 	andi.b	#0x1F, %d1
 	rts
 aros_blob_end:
+	.globl	aros_room
+	.set	aros_room, AROS_ROOM		/* compared by stage2.ld */

@@ -1,11 +1,12 @@
 /* RAM log writer (development builds; nothing in RELEASE): the console text kept by vecs.c blog_put
- * goes to S:Boot.log (overwritten at each boot). A RomTag with RTF_AFTERDOS (exec/resident.h) is
+ * goes to S:Boot.log (a new file at each boot). A RomTag with RTF_AFTERDOS (exec/resident.h) is
  * initialised by dos.library's boot process (3.1 source kickstart/dos/cli_init.c, InitCode(RTF_AFTERDOS)
  * before the startup-sequence); its init starts a process (CreateNewProc, dos/dostags.h) that every
- * 2 s rewrites the file while the log grows, until 10 s after the Workbench process exists or 180 s.
+ * 2 s adds what the log has grown by, until 10 s after the Workbench process exists or 180 s: the file
+ * holds the start whole, also where the text is longer than the ring.
  * pr_WindowPtr -1 (NP_WindowPtr): no requester while S: is not there yet. LVOs: exec FindTask -294,
- * OpenLibrary -552, CloseLibrary -414; dos Open -30, Close -36, Write -48, Delay -198,
- * CreateNewProc -498. */
+ * OpenLibrary -552, CloseLibrary -414; dos Open -30, Close -36, Write -48, Seek -66,
+ * Delay -198, CreateNewProc -498. */
 #ifndef RELEASE
 #include "vecs.h"
 
@@ -36,18 +37,21 @@ static u32 exec_a1(int lvo, const void *a1, u32 d0)
 
 static const char dosname[] = "dos.library", fname[] = "S:Boot.log", wbname[] = "Workbench", pname[] = "Boot log";
 
-static int write_log(void *dos, u32 pos)
+/* The text from done to pos behind the file's end, or from done 0 into a new file; text written over in the ring
+ * since is left out. Returns the new done: 0 after a failure, so the next call begins a new file from what the ring holds. */
+static u32 write_log(void *dos, u32 done, u32 pos)
 {
-	u32 fh = lib3(dos, -30, (u32)fname, 1006, 0), ok;     /* MODE_NEWFILE */
+	u32 fh = lib3(dos, -30, (u32)fname, done ? 1005 : 1006, 0), n;     /* MODE_OLDFILE, MODE_NEWFILE */
 	if (!fh) return 0;
-	if (pos <= BLOG_SIZE) ok = lib3(dos, -48, fh, (u32)blog_buf, pos) == pos;
-	else {
-		u32 i = pos & (BLOG_SIZE - 1);
-		ok = lib3(dos, -48, fh, (u32)blog_buf + i, BLOG_SIZE - i) == BLOG_SIZE - i &&
-		     lib3(dos, -48, fh, (u32)blog_buf, i) == i;
+	if (done) lib3(dos, -66, fh, 0, 1);                       /* OFFSET_END */
+	if (pos - done > BLOG_SIZE) done = pos - BLOG_SIZE;
+	for (; done != pos; done += n) {
+		u32 i = done & (BLOG_SIZE - 1);
+		n = BLOG_SIZE - i < pos - done ? BLOG_SIZE - i : pos - done;
+		if (lib3(dos, -48, fh, (u32)blog_buf + i, n) != n) { pos = 0; break; }
 	}
 	lib1(dos, -36, fh);
-	return ok;
+	return pos;
 }
 
 static void bootlog_proc(void)
@@ -57,9 +61,10 @@ static void bootlog_proc(void)
 	dos = (void *)exec_a1(-552, dosname, 36);
 	if (!dos) return;
 	for (n = 0; n < 90; n++) {
-		u32 pos = blog_pos;
+		u32 pos;
 		lib1(dos, -198, 100);                             /* 2 s */
-		if (pos != done && write_log(dos, pos)) done = pos;
+		pos = blog_pos;                                   /* now, not before the wait: the ring goes round meanwhile */
+		if (pos != done) done = write_log(dos, done, pos);
 		if (!wb && exec_a1(-294, wbname, 0)) wb = n;
 		if (wb && n >= wb + 5 && done == blog_pos) break;
 	}

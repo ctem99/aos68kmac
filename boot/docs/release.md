@@ -14,7 +14,7 @@ Commands: ../README.md "Release".
 | RTGINFO[8]/[9] (console entry points for Mac.card and the bench programs) | 0 |
 | Kept | RomTag names and IDs, menu texts, device names |
 | Mac boot blocks | standard file names (stage1.S) |
-| RAM log | none: the ring is not linked (cart/link.ld BLOG_RING 0); its 32 KB are fast RAM with the cartridge's idle pages (memory.md "Memory layout") |
+| RAM log | none: the ring is not linked (cart/link.ld BLOG_RING 0); its room is fast RAM with the cartridge's idle pages (memory.md "Memory layout") |
 
 Every build: no project name on the Amiga side.
 
@@ -56,7 +56,7 @@ Further options: ../wrapper/README.md "Use".
 
 | Option | Input | Without it |
 |---|---|---|
-| `--kickstart` | Kickstart image, accepted or refused by its contents (kickstarts.py base; ../wrapper/README.md "Inputs") | AROS ROM of rom/aros (aros-rom.bin and aros-ext.bin; LICENSE and NOTICE.md beside them) |
+| `--kickstart` | Kickstart image, accepted or refused by its contents (kickstarts.py base; ../wrapper/README.md "Inputs") | none: without it and without `--aros` refused. `AROS`: the AROS ROM of the package kept (aros.md) |
 | `--hdf` | FFS or OFS volume image (DOS\0 to DOS\7), regardless of the AmigaOS on it. Refused: Rigid Disk Block image. Reader of the contents: volumes.py; the port's extras are fitted to them (../wrapper/README.md "What is read from a volume"). Access: copied, never written | no Workbench partition |
 | `--p96` | Picasso96 2.0: LhA archive (wrapper/lzh.py: header levels 0-2, -lh0-, -lh4- to -lh7-, CRC-16 checked) or drawer (its Picasso96Install drawer or one above it); files: p96/install.py P96_FILES, rtg.library 40 | chip set display only |
 | `--kickstarts` | files for Devs/Kickstarts (kickstarts.py); on the CD an extra (install.md "Extras") | none |
@@ -92,7 +92,7 @@ Window (`wrapper.py window`, ../wrapper/window.py): no checks separate from the 
 mac_rom, qemu_version; mkcd.py kickstart, picasso96, archives, installer_base; mkdisk.py for the volume images; kickstarts.collect. A refusal is
 hosttool.Refused with the line printed by the command line. A build is a command of wrapper.py in a separate process group.
 
-Packed tool (../wrapper/README.md "The packed tool"): ../tools/pack/pack.py packs wrapper.py, its start files, the modules, the parts, the AROS ROM
+Packed tool (../wrapper/README.md "The packed tool"): ../tools/pack/pack.py packs wrapper.py, its start files, the modules, the parts
 and amitools into one archive for every host system. No frozen executable; runs on the installed Python.
 
 ## Releases

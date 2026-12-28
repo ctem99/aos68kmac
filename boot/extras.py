@@ -36,6 +36,13 @@ GROUPS = (('Essentials', (('Tools', 'essential'), ('MacDisks', 'essential'), ('M
                            ('Modem', 'optional'), ('Serial', 'optional'), ('Kermit', 'optional'))))
 
 
+# the extras that are not offered for AROS, and why. Seen under its build of 2026-12-28: MacChipset reads at $2F00203C, through structures of graphics.library that AROS has not
+AROS = {'Monitor': 'sets the monitors of AmigaOS, which AROS has not', 'Graphics': 'AROS has a driver of its own for Picasso96 cards, p96gfx.hidd',
+        'DiskImages': 'AROS has a diskimage.device of its own', 'DiskImageGui': 'AROS has a program of its own for it', 'CD32': 'AROS has cd.device and lowlevel.library in its ROM',
+        'AHI': 'AROS has an AHI of its own', 'AmiTCP': 'AROS has a TCP/IP stack of its own, AROSTCP', 'Modem': 'set up for AmiTCP', 'MIDI': 'AROS has a camd.library of its own',
+        'Kermit': 'its program shows nothing under AROS', 'Printer': 'a driver for the printer.device of AmigaOS', 'Serial': 'AROS has SER1: and serial preferences of its own'}
+
+
 KICKS = ('Software', 'Kickstarts', 'recommended')      # the group, name and level of the extra with the user's Kickstart files
 
 
@@ -218,7 +225,7 @@ class Row:
 
     def kb(self, vol):
         """the KB that the extra takes on the open volume, which is not changed; amivol.VolError when it cannot be installed there"""
-        v = Recorder(vol)
+        v = Recorder(vol, ['L/MacFileSystem'] * any(l[0] == 'Needs' and 'MacDisks' in l[1:] for l in self.lines))
         v.image = vol.image
         with contextlib.redirect_stdout(io.StringIO()): self.install(v)
         return (sum((len(d) + 511) // 512 + 1 for d in v.files.values()) + 1) // 2

@@ -22,5 +22,6 @@ SECTIONS {
    * header after it (stage2.S, +4 to +59; +60, the message font's offset, the linker makes); a one-object program's
    * hunk is entered at offset 0 (mkhunk.py) */
   ASSERT(_start == BASE, "_start (section .text.entry) is not the first byte")
+  ASSERT(DEFINED(aros_blob) ? aros_blob_end - aros_blob <= aros_room : 1, "the code for the AROS ROM is larger than arosfix.h AROS_ROOM")
   /DISCARD/ : { *(.note*) *(.comment) *(.eh_frame*) }
 }

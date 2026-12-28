@@ -2,7 +2,7 @@
  *
  * romdev_patch() runs at cold start from vecs_early(), after Kickstart was copied to RAM and before exec scans for
  * RomTags: it clears RT_MATCHWORD of every Kickstart RomTag named in ks_hidden[] (../kshidden.h), so exec does not see
- * the module.
+ * the module. It also enlarges the stack of Intuition's requesters (reqstack_patch).
  *
  * pages (0: none, the AROS ROM and every later start): the bits of the 4 KB pages of $F80000-$FFFFFF (bit i of
  * pages[i / 32]: $F80000 + 4 KB * i) that lie wholly inside a hidden module, from its RomTag to its rt_EndSkip, when its
@@ -19,10 +19,35 @@
 
 static int streq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
 
+/* Intuition 39 and 40 build and run a requester on a stack of 2400 bytes of its own where the caller's has less left or is none exec knows of.
+ * That is too little under Picasso96: the menus' and gadgets' drawing with rtg.library's BltBitMap in it takes 2200, and exec's task switch
+ * 180 with FPU registers, which so went past the stack's end into the memory before it, there the record with the program's stack pointer
+ * or a gadget (Photogenics; docs/p96.md "Stack"). intuition.library 47 has 3072 for the same: so here. The four places of the size in its
+ * routine: the test, AllocMem, the stack's end, FreeMem. */
+#define RQ_OLD 2400
+#define RQ_NEW 3072
+static COLD void reqstack_patch(void)
+{
+	static const u16 pat[6] = { 0xB3CF, 0x6418, 0xBFE8, 0x003E, 0x6212, 0xD3FC };
+	static const u8 at[4] = { 7, 21, 37, 67 };
+	volatile u16 *p;
+	int i;
+	for (p = (volatile u16 *)KS_BASE; p < (volatile u16 *)(KS_BASE + KS_SIZE - 136); p++) {
+		for (i = 0; i < 6 && p[i] == pat[i]; i++) ;
+		if (i < 6) continue;
+		for (i = 0; i < 4 && p[at[i]] == RQ_OLD; i++) ;
+		if (i < 4) return;                       /* another routine, or changed by a start before */
+		for (i = 0; i < 4; i++) p[at[i]] = RQ_NEW;
+		logf_("[dev] requesters' stack \017 bytes ($\010)\n", RQ_NEW, (u32)p);
+		return;
+	}
+}
+
 COLD void romdev_patch(u32 *pages)    /* the caller (vecs_early) flushes the caches afterwards */
 {
 	u32 a, p, end, init, pass;
 	int k;
+	reqstack_patch();
 #define L(o) (*(const u32 *)(a + (o)))
 #define PG(x) pages[((x) - KS_BASE) >> 17]
 #define BIT(x) (1u << (((x) - KS_BASE) >> 12 & 31))
@@ -47,7 +72,7 @@ COLD void romdev_patch(u32 *pages)    /* the caller (vecs_early) flushes the cac
 #undef L
 }
 
-/* The AROS ROM (boot/rom/aros/NOTICE.md): stage 2 makes kernel.resource's serial output (its DebugPutChar) jump to
+/* The AROS ROM (docs/aros.md): stage 2 makes kernel.resource's serial output (its DebugPutChar) jump to
  * cart.S aros_putc_slot ($F00008), which jumps here: the character on the cartridge's console, so that AROS's boot log
  * is seen from its first line, before vecs_init traps SERDAT. In a release build puts_ prints nothing and the
  * characters are dropped. */
@@ -77,6 +102,16 @@ int dev_unlink(void **head, void *io)
 {
 	for (; *head; head = (void **)*head)
 		if (*head == io) { *head = NEXT(io); return 1; }
+	return 0;
+}
+
+/* A request sent again while it waits stays in its one place: linked a second time it would follow itself, and the list would go on from its
+ * reply into the program's message port. The finished ones hang on the same link (dev_done). */
+int dev_waits(void *head, void *io)
+{
+	void *q;
+	for (q = head; q; q = NEXT(q)) if (q == io) return 1;
+	for (q = done_h; q; q = NEXT(q)) if (q == io) return 1;
 	return 0;
 }
 

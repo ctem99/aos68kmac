@@ -331,7 +331,7 @@ ways, a gap counted lost, a number again dropped, a datagram without `ASLK` not 
 | Source | cart/devices/serial.c |
 | Reception | by the SCC interrupt (Mac level 4), which drains the FIFOs at once; by every VIA tick as a fallback |
 | Renderer | draws at IPL 3, so that the interrupt gets through; a long blit drains the FIFOs every 32 lines at least |
-| Request sent again while it waits | keeps its one place in the queue, answered once (serial.c enqueue); QuadraComposer's MIDI task does so before it ends |
+| Request sent again while it waits | keeps its one place in the queue, answered once (cart/devices/romdev.c dev_waits); QuadraComposer's MIDI task does so before it ends |
 | Units | "Other serial uses" |
 | Configuration word | HWINFO[48] (bootcfg.h; the settings block's [9]): "MIDI and the serial ports" |
 

@@ -16,6 +16,7 @@ sys.path.insert(0, HERE)
 import hosttool, layout                            # and the path of wrapper.py and formats.py
 import amivol
 import wrapper as A
+import aros
 import extras, formats, hostdrives, kickstarts, media, mkimage as MK
 import mkcd as CD
 import volumes
@@ -82,6 +83,7 @@ def additions(images, p96=None, archives=None, kicks=(), build=BUILD, amiga=AMIG
             if r.key == 'Graphics' and not p96: why = 'Not given: Picasso96 2.0'
             elif hidden and r.key in ('AmiTCP', 'MIDI', 'DiskImages', 'DiskImageGui', 'Kermit', 'AHI'): why = hidden[0]
             for i, v in zip(images, vols) if not why else ():
+                if i.found.aros and r.key in extras.AROS: lacking[i.path] = extras.AROS[r.key]; continue
                 try: kbs.append(r.kb(volumes.Backed(v, spare)))
                 except amivol.VolError as e: lacking[i.path] = str(e)
                 except OSError as e:
@@ -121,6 +123,7 @@ class Plan:
         self.images, self.adds, self.drive, self.full = {i.path: i for i in images}, list(adds), drive, full
         self.media = given or media.Media()        # floppy and CD images: the partition Floppies at the end of the drive
         self.parts, self.own, self.boot = [], False, None
+        self.rom = None                            # the kickstarts.Version that the drive starts from, None: not known
         self.add = {a.key: a for a in self.adds}
 
     # the additions
@@ -138,6 +141,10 @@ class Plan:
         """why the addition cannot be put on the volume of p, or None"""
         a = self.add[key]
         return a.missing or p.image and a.lacking.get(p.image.path)
+
+    def shown(self, p):
+        """the additions that are offered for the volume of p: with AROS those that are made for it"""
+        return [a for a in self.adds if not (p.image and p.image.found.aros and a.key in extras.AROS)]
 
     def musts(self, p): return {a.key for a in self.adds if a.essential and p.workbench and not self.missing(p, a.key)}
 
@@ -319,6 +326,8 @@ class Plan:
         if self.media and self.bare: return 'Not accepted: floppy and CD images with Mac volumes only (the hard drive does not start)'
         for i, p in enumerate(self.parts):
             if p.volume and not p.image: return 'Not read: %s (volume image of partition %d)' % (p.path or 'no file', i + 1)
+        b = self.starter()
+        if b and b.image and self.rom and b.image.found.aros and not self.rom.aros: return 'Not accepted: boot partition %s with this Kickstart (%s)' % (b.name, volumes.AROS_ONLY)
         for i, (p, why) in enumerate(zip(self.parts, self.wrong())):
             if why: return 'Not accepted: partition %d, %s, %d MB (%s)' % (i + 1, p.name, p.mb, why)
         return None
@@ -343,15 +352,23 @@ OPTIONS = {WORK: '--work', MAC: '--mac', NONE: '--unformatted'}      # the conte
 
 # ---- the drive
 def mac_part(build, ks):
-    """(the Mac part, hfswrite.Volume, MB before the first partition) from the Kickstart file ks, None: the AROS ROM"""
+    """(the Mac part, hfswrite.Volume, MB before the first partition) from the Kickstart ks (wrapper.py kickstart); None, for a drive with Mac volumes only: its maps
+    and driver alone"""
+    if ks is None:
+        try: part, entry, head = MK.load_driver(os.path.join(build, 'macdrv.bin'))
+        except OSError as e: raise Refused('Not read: %s (compiled part: %s)' % (e.filename, e.strerror))
+        struct.pack_into('>I', entry, 4, 2)
+        img = bytearray(MK.HFS_START * layout.B)
+        for at, d in ((0, head), (1, MK.pm_entry(1, 63, b'Apple', b'Apple_partition_map', 0x37, 2)), (2, entry), (MK.DRV_START, part)): img[at * layout.B:at * layout.B + len(d)] = d
+        return img, layout.MAC_FIRST
     try: img, lay = MK.disk_parts(build, A.kickstart(ks)[0])
     except OSError as e: raise Refused('Not read: %s (compiled part: %s)' % (e.filename, e.strerror))
     return img, -(-len(img) // (MB * layout.B))
 
 
 def kickstart(path):
-    """((version, revision), what it is) of the Kickstart at path, refused when the port does not start it; None: the AROS ROM"""
-    data, name = A.kickstart(None) if path is None else kickstarts.base(path, aros=True)
+    """(kickstarts.Version, what it is) of the Kickstart at path, refused when the port does not start it; aros.WORD: the AROS ROM"""
+    data, name = A.kickstart(path)
     return kickstarts.version(data), name
 
 
@@ -413,7 +430,7 @@ def build(plan, spare, out, ks=None, parts=BUILD, disk=None, files=(), replace=F
     order, work, beside = plan.order(), tempfile.mkdtemp(prefix='mkdisk-'), None
     try:
         mac, first = mac_part(parts, ks)
-        if first != plan.full: raise Refused('Not completed: the Mac part (%d MB, %d expected)' % (first, plan.full))
+        if first != plan.full and not plan.bare: raise Refused('Not completed: the Mac part (%d MB, %d expected)' % (first, plan.full))
         images = filled(plan, order, spare, work, parts)
         if out: beside = tempfile.mkdtemp(prefix='.mkdisk-', dir=os.path.dirname(out))      # the image takes its name when it is whole
         tmp = os.path.join(beside if out and not formats.packed(out) else work, 'image.hda')
@@ -439,11 +456,11 @@ def build(plan, spare, out, ks=None, parts=BUILD, disk=None, files=(), replace=F
 
 # ---- the command
 class Contents(argparse.Action):
-    """--volume, --work, --mac and --unformatted in the order they are given"""
-    KINDS = {'--volume': VOLUME, **{o: k for k, o in OPTIONS.items()}}
+    """--volume, --aros, --work, --mac and --unformatted in the order they are given"""
+    KINDS = {'--volume': VOLUME, '--aros': VOLUME, **{o: k for k, o in OPTIONS.items()}}
 
     def __call__(self, parser, space, value, option=None):
-        space.partitions = (space.partitions or []) + [(self.KINDS[option], value or '')]
+        space.partitions = (space.partitions or []) + [(self.KINDS[option], aros.WORD if option == '--aros' else value or '')]
 
 
 def choice(a, plan):
@@ -488,7 +505,7 @@ def said(plan):
     for i, p in enumerate(plan.order()):
         lines.append('  %d %s: %s, %d MB%s' % (i + 1, p.name, p.path if p.volume else p.contents, p.mb, '' if not p.workbench else ', additions: ' + (', '.join(a.title for a in plan.adds if a.key in p.on) or 'none')))
         for a in plan.adds:
-            if p.workbench and a.essential and a.key not in p.on: lines.append('     Not available: %s (%s)' % (a.title, plan.missing(p, a.key)))
+            if p.workbench and a.essential and a.key not in p.on and a in plan.shown(p): lines.append('     Not available: %s (%s)' % (a.title, plan.missing(p, a.key)))
     f = plan.floppies()
     if f: lines.append('  %d %s: %s, %d MB' % (len(plan.parts) + 1, f.name, plan.media.on_floppies(), f.mb))
     lines.append('Boot partition: %s' % plan.starter().name if plan.starter() else NO_BOOT if plan.bare else NO_WORKBENCH)
@@ -501,18 +518,19 @@ def command(argv, prog):
     ap.add_argument('--disk', help='an attached hard drive instead (disk5; wrapper.py copy --list)')
     ap.add_argument('--identifier', default='', help='with --disk: its identifier, letter for letter')
     ap.add_argument('--entry', type=int, help='with --disk: its number in the I/O registry when it was chosen')
-    ap.add_argument('--volume', dest='partitions', action=Contents, metavar='IMAGE', help='a partition from a volume image (FFS or OFS), copied file by file; in order with the next three')
+    ap.add_argument('--volume', dest='partitions', action=Contents, metavar='IMAGE', help='a partition from a volume image (FFS or OFS), copied file by file; in order with the next four')
+    ap.add_argument('--aros', dest='partitions', action=Contents, nargs=0, help='a partition with the system of AROS (wrapper.py aros)')
     ap.add_argument('--work', dest='partitions', action=Contents, nargs=0, help='an empty AmigaDOS partition, for data')
     ap.add_argument('--mac', dest='partitions', action=Contents, nargs=0, help='an empty Mac partition (HFS)')
     ap.add_argument('--unformatted', dest='partitions', action=Contents, nargs=0, help='a partition without a volume, to be formatted on the Mac')
-    ap.add_argument('--none', action='store_true', help='no partition (without this and the four above: a Work partition)')
+    ap.add_argument('--none', action='store_true', help='no partition (without this and the five above: a Work partition)')
     ap.add_argument('--media', nargs='+', default=[], metavar='IMAGE', help="floppy images and one CD image, of an AmigaOS installer or any other")
     ap.add_argument('--size', type=int, metavar='MB', help='the size of the hard drive in the image file (default %d)' % A.DRIVE_MB)
     ap.add_argument('--sizes', help='their MB, divided by commas')
     ap.add_argument('--names', help='their names, divided by "/"')
     ap.add_argument('--extras', help='additions, divided by commas, or ALL, RECOMMENDED, NONE; a list for each volume with a startup, divided by "/"')
     ap.add_argument('--start', type=int, metavar='N', help='the number of the boot partition')
-    ap.add_argument('--ks', help='the Kickstart ROM image; without it the AROS ROM')
+    ap.add_argument('--ks', help='the Kickstart ROM image, or AROS: the AROS ROM (wrapper.py aros); not needed with --aros')
     ap.add_argument('--p96', help='Picasso96 2.0: its LhA archive or a drawer of its files')
     ap.add_argument('--archives', help='drawer of the archives: %s' % ', '.join(n for _, n in CD.ARCHIVES))
     ap.add_argument('--kickstarts', nargs='+', default=[], metavar='FILE', help='Kickstart files for DEVS:Kickstarts, an addition: ROM images, .RTB files, rom.key, drawers or LhA archives of them')
@@ -526,6 +544,9 @@ def command(argv, prog):
     if bool(a.to) == bool(a.disk): ap.error('--to or --disk')
     if a.disk and a.size: ap.error('--size: the hard drive has its own')
     if a.none and a.partitions: ap.error('--none or partitions')
+    if any(p == aros.WORD for k, p in a.partitions or ()):
+        a.partitions = [(k, aros.system() if p == aros.WORD else p) for k, p in a.partitions]
+        a.ks = a.ks or aros.WORD
     given = list(dict.fromkeys(p for k, p in a.partitions or () if k == VOLUME))
     taken = media.Media(a.media)
     files = [p for p in [a.ks, a.p96, a.archives, *given, *a.kickstarts, *taken.files] if p]
@@ -543,7 +564,8 @@ def command(argv, prog):
         hosttool.not_an_input(out, files)
         hosttool.free(out, a.replace)
         media.free(taken, out, a.replace_media, files)
-    rom, ks = kickstart(a.ks)
+    bare = a.partitions and all(k == MAC for k, _ in a.partitions) and not taken      # nothing starts from it
+    rom, ks = (None, None) if bare and not a.ks else kickstart(a.ks)
     p96 = CD.picasso96(a.p96) if a.p96 else None
     kicks = kickstarts.collect(a.kickstarts)
     kickstarts.report(kicks)
@@ -551,10 +573,10 @@ def command(argv, prog):
     hosttool.need_parts(a.build, hosttool.PARTS, 'cdparts')
     images = [Image(p) for p in given]
     for i in images: print('\n'.join(['Volume: %s: %s' % (i.path, i.text)] + i.found.notes(rom)), flush=True)
-    print('Starts from: %s' % ks, flush=True)
+    if ks: print('Starts from: %s' % ks, flush=True)
     adds, spare = additions(images, p96, a.archives, kicks, a.build)
     plan = Plan(images, adds, disk.size >> 20 if disk else a.size or A.DRIVE_MB, mac_part(a.build, a.ks)[1], taken)
-    plan.fixed = bool(disk)
+    plan.fixed, plan.rom = bool(disk), rom
     choice(a, plan)
     if plan.problem(): raise Refused(plan.problem())
     hosttool.room(out or os.path.join(tempfile.gettempdir(), 'x'), needs(plan))

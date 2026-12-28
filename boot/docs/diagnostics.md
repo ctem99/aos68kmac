@@ -795,12 +795,12 @@ a second. The first second after switching it on keeps the values of the last ti
 | Subject | Data |
 |---|---|
 | Contents | the cartridge's console text, without CRs, with the serial console on or off |
-| Place | 32 KB ring at blog_buf (cart/link.ld: after the data copy, outside the loaded image); on overflow the last 32 KB are kept |
-| File | S:Boot.log, rewritten every 2 s while the log grows, until 10 s after the Workbench process exists (at most 180 s) |
+| Place | 16 KB ring at blog_buf (cart/link.ld: after the data copy, outside the loaded image); on overflow the last 16 KB are kept |
+| File | S:Boot.log, new at each start; every 2 s what the log has grown by is added, until 10 s after the Workbench process exists (at most 180 s). It holds the whole start, longer than the ring too |
 | Writer | process "Boot log", started by the RomTag "bootlog" (cart/bootlog.c, RTF_AFTERDOS, priority -125), which dos.library's boot process initialises before the startup-sequence |
 | S: missing | no requester (pr_WindowPtr -1) |
 | Script or file on the disk | none needed |
-| RELEASE=1 build | linked without the ring (cart/link.ld BLOG_RING 0; the link stops if an object names blog_buf). Crash entries and Diagnostics.txt say "Not recorded: RAM log (release build)"; the 32 KB are fast RAM (memory.md "Memory layout") |
+| RELEASE=1 build | linked without the ring (cart/link.ld BLOG_RING 0; the link stops if an object names blog_buf). Crash entries and Diagnostics.txt say "Not recorded: RAM log (release build)"; its room is fast RAM (memory.md "Memory layout") |
 
 ## Network console (development builds)
 
@@ -814,7 +814,7 @@ another machine on the network, without a serial cable. Sender: cart/scsi.c netl
   DaynaPORT's ID, frames sent, ticks that found the bus held, bytes lost, sends failed (8 in a row turn it off).
 - **Sending.** Straight to the 53C96 from the tick (the DaynaPORT's WRITE(6) $0A, one Ethernet frame), as the crash capture writes its blocks, only while
   no request holds macscsi.device's semaphore; while one does, the text waits in the ring for a later tick. Whole lines, at most 1024 bytes a frame, one
-  frame per 64 ticks (16 ms) unless 1024 bytes wait; a line without its end goes after 1 s. Text written over in the ring before it is sent (32 KB
+  frame per 64 ticks (16 ms) unless 1024 bytes wait; a line without its end goes after 1 s. Text written over in the ring before it is sent (16 KB
   behind) is counted as lost and named in the next frame.
 - **Crash records.** Each crash report entry (cart/crash.c, "Machine reports") goes out once it is written to the disk, or found not writable: its entry
   number, the text of its Crash report.txt slot up to `== End ==` and the dump of its Crash report.bin slot, in pieces of 1 KB (about 11 KB an entry),
