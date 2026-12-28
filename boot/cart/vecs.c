@@ -2210,7 +2210,11 @@ static COLD u32 patch_goaway(u32 lo, u32 hi)
  * $F09A from each block's end: at every ColdReboot it left $7FFF at $DBF09A, inside the modules a program had put on
  * KickMemPtr there (OS 3.9's "AmigaOS ROM Update", filesystem 45.9; SetPatch 44.38 sums them: Alert $01000003). The
  * limit counts that memory first (add_fast_ram). Same length, so the patch is found again at a ColdReboot; checksum
- * refit by ks_checksum. The call is a BSR.S (Kickstart) or a BSR.W (exec.library 45.20). 1 = done. */
+ * refit by ks_checksum. The call is a BSR.S (Kickstart) or a BSR.W (exec.library 45.20). 1 = done.
+ * The AROS ROM ([AROS] arch/m68k-amiga/boot/rom_init.S; $F801C2 in boot/rom/aros/aros-rom.bin) tests from $C00000 to a bound in A1,
+ * $D80000 or $DC0000, and stops at the first block that keeps nothing or is the first one's mirror. Where the layout has no RAM there (8 MB)
+ * the boot tables have the zero page, writable, which keeps what is written: 256 KB were found, ExecBase went into them, double fault.
+ * Both bounds become the end; at $C00000 itself nothing is tested or written. */
 #define EXT_LO    0x00C00000
 #define EXT_HI    0x00DC0000
 #define EXT_BLOCK 0x00040000
@@ -2219,10 +2223,17 @@ static COLD int patch_extmem(u32 lo, u32 limit)
 	/* lea $C00000,a0; lea $DC0000,a1; bsr sizeExtMem; move.l a4,MaxExtMem(a6). Patched: lea the end,a4; nop, or
 	 * suba.l a4,a4 for the call */
 	static const u16 pat[4] = { 0x41F9, 0x00C0, 0x0000, 0x43F9 }, rep[4] = { 0x41F9, 0x00C0, 0x0000, 0x49F9 };
+	/* movea.l #$C00000,a0; movea.l #$D80000,a1; btst #16,d6; bne.s over movea.l #$DC0000,a1 */
+	static const u16 ar[4] = { 0x207C, 0x00C0, 0x0000, 0x227C };
 	u32 blocks = limit / EXT_BLOCK;
 	volatile u16 *p = (volatile u16 *)ks_find(lo, lo + 0x800, pat, 4, rep, 4, 0);
-	if (!p || (p[7] != 0x2D4C && p[8] != 0x2D4C)) return 0;
 	if (blocks > (EXT_HI - EXT_LO) / EXT_BLOCK) blocks = (EXT_HI - EXT_LO) / EXT_BLOCK;
+	if (!p && (p = (volatile u16 *)ks_find(lo, lo + 0x800, ar, 4, ar, 0, 0)) != 0 && p[8] == 0x6606 && p[9] == 0x227C) {
+		p[10] = (u16)((EXT_LO + blocks * EXT_BLOCK) >> 16);
+		p[4] = p[10] < 0x00D8 ? p[10] : 0x00D8;
+		return 1;
+	}
+	if (!p || (p[7] != 0x2D4C && p[8] != 0x2D4C)) return 0;
 	if (blocks) { p[3] = 0x49F9; p[4] = (u16)((EXT_LO + blocks * EXT_BLOCK) >> 16); }
 	p[6] = blocks ? 0x4E71 : 0x99CC;
 	if (p[7] != 0x2D4C) p[7] = 0x4E71;
