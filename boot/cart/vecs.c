@@ -1089,7 +1089,7 @@ static volatile u8 render_due, render_late;
  * for ever. So of the frames in which a program below level 3 does nothing to the chips but read the beam, every 17th is left undrawn
  * (beam_n: the renders since it did more; 16 at most). The system's code between Disable() and Enable() (INTENA's master bit off) counts
  * as such a program: a tick comes at each frame's line 0 (EV_BEAM), and with no display the render starts in it. The timer.device of the
- * ROM in boot/rom/aros waits in Disable() for a line change that is followed by line 0; with a render on lines 0 to 12 of every frame it
+ * AROS ROM waits in Disable() for a line change that is followed by line 0; with a render on lines 0 to 12 of every frame it
  * saw lines 17 to 311 only, for ever.
  * One frame in 17 is too few where the program's interrupt handlers blit: the CPU does a blit here, inside the handler, while an
  * Amiga's blitter leaves the CPU to the program's loop. Alien Breed 3D II's fades wait for lines 128-144 once a step; renders of
@@ -2211,7 +2211,7 @@ static COLD u32 patch_goaway(u32 lo, u32 hi)
  * KickMemPtr there (OS 3.9's "AmigaOS ROM Update", filesystem 45.9; SetPatch 44.38 sums them: Alert $01000003). The
  * limit counts that memory first (add_fast_ram). Same length, so the patch is found again at a ColdReboot; checksum
  * refit by ks_checksum. The call is a BSR.S (Kickstart) or a BSR.W (exec.library 45.20). 1 = done.
- * The AROS ROM ([AROS] arch/m68k-amiga/boot/rom_init.S; $F801C2 in boot/rom/aros/aros-rom.bin) tests from $C00000 to a bound in A1,
+ * The AROS ROM ([AROS] arch/m68k-amiga/boot/rom_init.S; $F801C2 in the build of 2026-12-10) tests from $C00000 to a bound in A1,
  * $D80000 or $DC0000, and stops at the first block that keeps nothing or is the first one's mirror. Where the layout has no RAM there (8 MB)
  * the boot tables have the zero page, writable, which keeps what is written: 256 KB were found, ExecBase went into them, double fault.
  * Both bounds become the end; at $C00000 itself nothing is tested or written. */
