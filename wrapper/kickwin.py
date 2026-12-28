@@ -130,7 +130,7 @@ class Export(Tool):
         self.drawer.trace_add('write', lambda *_: self.sum_up())
         self.name.trace_add('write', lambda *_: self.name_set())
         old = saved.get('path')
-        self.path.set(old if isinstance(old, str) and os.path.isfile(old) else win.slots['kickstart'].value())
+        self.path.set(old if isinstance(old, str) and os.path.isfile(old) else win.kickstart_file())
 
     def saved(self):
         return dict(path=self.path.get().strip(), to=self.drawer.get().strip(), adapted=self.adapted.get(), swap=self.swap.get(), pair=self.pair.get(), size=self.kb())
@@ -309,7 +309,7 @@ class Editor(Tool):
 
     def open_used(self):
         """the Kickstart that the main window's image starts from"""
-        if self.let_go(self.x['edit.used']): self.read(self.win.slots['kickstart'].value())
+        if self.let_go(self.x['edit.used']): self.read(self.win.kickstart_file())
 
     def read(self, path):
         def call():
@@ -885,7 +885,7 @@ class Editor(Tool):
         v, m, on = self.v, self.chosen() if self.v else None, not self.busy
         tagged = bool(m) and (m.name is not None or m.on is not None)
         state = {k: bool(v) for k in self.g}
-        state.update({'edit.open': True, 'edit.used': self.win.slots['kickstart'].state == 'ok', 'edit.undo': v and v.changes, 'edit.redo': v and v.undone, 'edit.off': tagged, 'edit.change': tagged,
+        state.update({'edit.open': True, 'edit.used': self.win.slots['kickstart'].state == 'ok' and bool(self.win.kickstart_file()), 'edit.undo': v and v.changes, 'edit.redo': v and v.undone, 'edit.off': tagged, 'edit.change': tagged,
                       'edit.found': self.hits, 'edit.savelist': v and v.changes, 'edit.sethead': v and v.headers, 'edit.tobytes': v and self.tree.selection()})
         state.update({k: m for k in ('edit.extract', 'edit.replace', 'edit.move', 'edit.remove')})
         for k, b in self.g.items(): b.configure(state='normal' if on and state[k] else 'disabled')

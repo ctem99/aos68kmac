@@ -295,7 +295,8 @@ Requirements: Python 3.7 or later; window: tkinter with Tk 8.6 or later. Packed 
 
 | File | Use |
 |---|---|
-| Kickstart ROM image | optional; without it the AROS ROM is used |
+| Kickstart ROM image | needed, unless the drive starts AROS |
+| AROS, ROM and system | optional; download of the latest release from the AROS project by the image tool |
 | AmigaDOS volume image (FFS or OFS) | optional for a hard drive, at least one for an installer CD |
 | Picasso96 2.0, the Aminet archive | optional; RTG screens |
 | Quadra 800 ROM image | needed for qemu only |
@@ -303,8 +304,8 @@ Requirements: Python 3.7 or later; window: tkinter with Tk 8.6 or later. Packed 
 - **Volumes.** Accepted regardless of release; name, size and version numbers as read; conditions that prevent a start reported
   (wrapper/README.md "What is read from a volume").
 - **Kickstarts.** Accepted or refused by content, with the reason (boot/docs/bootmenu.md "Kickstart files").
-- **AROS ROM.** `boot/rom/aros/`: Kickstart replacement ROM of the AROS Development Team (https://aros.sourceforge.io), unmodified, AROS Public
-  License 1.1. Licence, source, changes to the RAM copy: `boot/rom/aros/NOTICE.md`.
+- **AROS.** ROM and system of the AROS Development Team (https://aros.sourceforge.io), AROS Public License 1.1: loaded by the user with `wrapper.py aros --download`
+  or from the window. Origin, checks, changes to the RAM copy of the ROM: boot/docs/aros.md.
 
 ## Limits
 

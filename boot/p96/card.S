@@ -136,14 +136,38 @@ cb_CalcBPR:				/* a0 bi, d0.w width, d7 format -> d0.w bytes per row */
 /* The drawing entries: card.c gets the caller's registers d0-d7/a0-a6 as one block and returns -1 for a
  * case it leaves to rtg.library's routine, which then runs with the registers unchanged. All registers
  * are kept. */
+/* OWNSTK func: func(the registers saved at sp) on a stack of the card's own, d0 its result, a2 and a3 changed. A program draws with what
+ * its stack has left, and Intuition runs requesters on stacks of 2400 bytes: with the menus, rtg.library's BltBitMap and exec's task
+ * switch (70 bytes, 180 with FPU registers) on such a stack, card.c's 216 went past its end (Photogenics). One caller at a time: a task
+ * that comes while another one is in there goes on with the stack it has. CHECK builds keep theirs, which they measure (card.c room). */
+	.equ	OWN_SIZE, 1024
+	.lcomm	own_stack, OWN_SIZE
+	.lcomm	own_used, 4
+	.macro	OWNSTK func
+	move.l	%sp, %a3		/* kept by func */
+	move.l	%sp, %d0
+#ifndef CHECK
+	lea	own_used, %a2
+	bset	#7, (%a2)
+	bne.s	2f
+	lea	own_stack+OWN_SIZE, %sp
+	move.l	%d0, -(%sp)
+	jbsr	\func
+	move.l	%a3, %sp
+	clr.b	(%a2)			/* after the way back: from here on another task's */
+	bra.s	3f
+#endif
+2:	move.l	%d0, -(%sp)
+	jbsr	\func
+	move.l	%a3, %sp
+3:
+	.endm
 	.globl	cb_FillRect, cb_InvertRect, cb_BlitRect, cb_BlitTemplate, cb_BlitPattern
 	.globl	cb_BlitPlanar2Chunky, cb_BlitPlanar2Direct
 	.macro	DRAW name, func, dflt
 \name:
 	movem.l	%d0-%d7/%a0-%a6, -(%sp)
-	move.l	%sp, -(%sp)
-	jbsr	\func
-	addq.l	#4, %sp
+	OWNSTK	\func
 	tst.l	%d0
 	movem.l	(%sp)+, %d0-%d7/%a0-%a6	/* movem keeps the condition codes */
 	bmi.s	1f
@@ -165,9 +189,7 @@ cb_CalcBPR:				/* a0 bi, d0.w width, d7 format -> d0.w bytes per row */
 	.macro	MASKC name, func, tramp
 \name:
 	movem.l	%d0-%d7/%a0-%a6, -(%sp)
-	move.l	%sp, -(%sp)
-	jbsr	\func
-	addq.l	#4, %sp
+	OWNSTK	\func
 	tst.l	%d0
 	movem.l	(%sp)+, %d0-%d7/%a0-%a6	/* movem keeps the condition codes */
 	bmi.s	1f

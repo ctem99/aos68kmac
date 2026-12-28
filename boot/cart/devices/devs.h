@@ -45,6 +45,7 @@ u32  dev_add(const u32 *vectors, const char *name, const char *id, u32 size);   
 /* singly linked request lists through ln_Succ (requests in a device are on no exec list) */
 #define NEXT(io) (*(void **)(io))
 int  dev_unlink(void **head, void *io);
+int  dev_waits(void *head, void *io);                 /* io is in the list from head, or finished and not replied yet; between dev_enter and dev_leave */
 
 void macaudio_tick(u32 via_clocks);
 void macser_tick(u32 via_clocks);

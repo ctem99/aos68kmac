@@ -5,10 +5,10 @@ AmigaOS port for 68k Macintosh computers. Prerelease of version 0.1, state of de
 | Subject | Data |
 |---|---|
 | Machine | Quadra 800 |
-| Contents | image tool `wrapper.py` with its window; the port's compiled parts; AROS ROM |
+| Contents | image tool `wrapper.py` with its window; the port's compiled parts |
 | Output | preinstalled hard drives, installer CDs, block copies of disks, Kickstart files |
 | Input | files supplied by the user |
-| Not contained | Kickstart, Workbench, Picasso96 and Mac ROM files |
+| Not contained | Kickstart, Workbench, Picasso96, Mac ROM and AROS files |
 | Pending for version 0.1 | Macintosh SE/30; one startup disk and one installer CD for both machines |
 
 ## Functions
@@ -39,7 +39,7 @@ Extent of each function: README.md "Functions".
 | aos68kmac.bat | start of the window on Windows |
 | wrapper.py | the tool; list of the commands: `python3 wrapper.py` |
 | README.txt | start, commands, files written |
-| lib | modules, the port's compiled parts, AROS ROM, amitools 0.10 |
+| lib | modules, the port's compiled parts, amitools 0.10 |
 
 | Subject | Data |
 |---|---|
@@ -62,7 +62,8 @@ Extent of each function: README.md "Functions".
 
 | File supplied | Condition | Without the file |
 |---|---|---|
-| Kickstart ROM image | accepted or refused by content; needed for an installer CD | AROS ROM |
+| Kickstart ROM image | accepted or refused by content | none; not needed with AROS |
+| AROS, ROM and system | download of the latest release by the tool, or its package | none |
 | Volume images, FFS or OFS (DosType DOS\0 to DOS\7, no Rigid Disk Block) | read, not written; needed for an installer CD | no Workbench partition |
 | Picasso96 2.0, Aminet LhA archive | needed for an installer CD | chip set display only |
 | ROM of the Quadra 800 (stored checksum $F1ACAD13) | qemu only | no start in qemu |
@@ -90,62 +91,8 @@ At least 8 MB of RAM; no disk in the Mac's floppy drive at startup. Order of the
 Pending on the Quadra 800: HWProbe (speed, display, cache coherency, FPU, SCSI pseudo-DMA, sound chip, interrupt button), hardware test.
 Limits: README.md "Limits".
 
-## AROS ROM notice
+## AROS
 
-Contained in the archive: AROS ROM with its files LICENSE, ACKNOWLEDGEMENTS and NOTICE.md (boot/rom/aros/ in the
-source). Text of NOTICE.md:
+Not contained in the archive. ROM and system: `wrapper.py aros --download`, or `Latest Release...` on the tab Volumes; from the AROS project (https://aros.sourceforge.io), AROS
+Public License 1.1. Source, checks and the changes to the copy of the ROM in RAM: boot/docs/aros.md in the source.
 
-The two ROM images in this directory are the AROS Kickstart replacement ROM for m68k Amigas, made by
-the AROS Development Team (https://aros.sourceforge.io, https://github.com/aros-development-team/AROS).
-They are AROS Research Operating System software, Copyright (C) 1995-2026 The AROS Development Team,
-licensed under the AROS Public License version 1.1: the file LICENSE here, also at
-https://aros.sourceforge.io/license.html. The AROS distribution's acknowledgements of third-party code
-are in ACKNOWLEDGEMENTS.
-
-The images are not part of aos68kmac and are not covered by its terms. They are distributed here as
-executables, unmodified, as the AROS project published them.
-
-### Origin
-
-| File | sha256 |
-|---|---|
-| aros-rom.bin (main ROM, mapped at $F80000) | f765a8b82a558d25b46a2da9a86606d62f9403dee6d614df71bc0cbcb84b7146 |
-| aros-ext.bin (extension ROM, mapped at $E00000) | e943b5c56ff8c8d2a638282af1bd625a9c2950b7f786894e2a9df70839674f84 |
-| LICENSE, ACKNOWLEDGEMENTS | as in the package below |
-
-- Package: AROS nightly build 20261210, AROS-20261210-amiga-m68k-boot-iso.zip
-  (https://sourceforge.net/projects/aros/files/nightly2/20261210/Binaries/AROS-20261210-amiga-m68k-boot-iso.zip/download;
-  sha256 1870d621b927cd2ebd2ad5c2eddba2b585bd890a4d9a05da8d8ace4e9022de2f). The images are
-  boot/amiga/aros-rom.bin and boot/amiga/aros-ext.bin of the package's aros-amiga-m68k.iso; LICENSE and
-  ACKNOWLEDGEMENTS are at the top of the package.
-- Source code: the Source Code of these executables is available under the terms of the AROS Public
-  License from the AROS project's repository, https://github.com/aros-development-team/AROS, at commit
-  79f9976d5b1ae5303d9dc292329456253b0acae1 (2026-12-09), the revision the ROM names ("Version Git
-  79f9976d5b"). The m68k Amiga parts are in arch/m68k-amiga/.
-
-### Changes at run time
-
-The files are not modified. At the start of the AROS ROM on a Macintosh, the loader of aos68kmac reads the two
-images into RAM, changes the words listed below in that copy (boot/stage2.c aros_patch, in this repository), adds
-code in the free space at the end of the main ROM (boot/stage2.S aros_blob) and copies it to the ROM's addresses.
-Reason for the changes: a Mac has no Amiga chip set.
-
-- arch/m68k-amiga/boot/cpu_detect.S: the four MOVECs to the transparent translation registers become
-  NOPs (the cartridge's MMU set-up keeps its own);
-- arch/m68k-amiga/boot/rom_init.S: the bounds of the memory tests at $C00000 and of chip RAM become the ends of
-  the RAM that the memory layout has there (boot/cart/vecs.c patch_extmem, patch_locmem);
-- arch/m68k-amiga/kernel/kernel_timer.c: the two waits for the CIA-A TOD tick lose their branch;
-- arch/m68k-amiga/kernel debug output: its character routine jumps to the cartridge's console;
-- arch/m68k-amiga/expansion/configchain.c: no Zorro III configuration read at $FF000000 and no
-  motherboard RAM scan above 16 MB;
-- arch/m68k-amiga/cia (cia_interrupt.c, seticr.c): the two reads of the CIA interrupt control register
-  call the cartridge's routine that clears the flags read, as the chip does;
-- the RomTags of mmu, audio.device, battclock.resource and card.resource are disabled, and the cartridge's own
-  modules replace audio.device and battclock.resource; trackdisk.device's RomTag starts the added code that mounts DF0:-DF3: for the
-  cartridge's own trackdisk.device (as AROS's trackdisk.device does).
-
-The code that makes these changes is in this repository (first written 2026-12-10).
-
-### Warranty
-
-The AROS Public License, section 7: the Covered Code is provided "AS IS", without warranty of any kind.

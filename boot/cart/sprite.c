@@ -57,7 +57,7 @@
  * npl, chips/chips.c sp_line).
  * SPRxDATA and SPRxDATB written with a wide FMODE (AGA): the word stands in each 16 bits of the width (WinUAE custom.cpp
  * wordto64convert, which with FMODE bit 3 has the bus's last word in the first 16 bits: not modelled).
- * Not modelled: a move of SPRxPT or of the attach bit (SPRxCTL bit 7) within the line. */
+ * Not modelled: a move of SPRxPT within the line, or of the attach bit (SPRxCTL bit 7) while the pair shows. */
 #include "vecs.h"
 #include "../chips/chips.h"
 
@@ -72,7 +72,7 @@ struct spr {
 	u32 pt;                       /* SPRxPT, advanced by the DMA */
 	u16 pos, ctl;
 	s16 vstart, vstop;
-	u8 dma, fetch, armed, wb;     /* data lines running; POS/CTL fetch due; armed; bytes per data word */
+	u8 dma, fetch, armed, wb;     /* data lines running, a piece: BPLCON4's sprite banks; POS/CTL fetch due; armed; bytes per data word */
 	u8 a[8], b[8];                /* SPRxDATA, SPRxDATB (the first wb bytes) */
 	u16 n, t;                     /* the sprite's number; beam position of its last move within the line (spr_cut), 0: none;
 	                               * a piece: how far it shows before the sprite's next start, 35 ns units, 0: whole */
@@ -86,6 +86,7 @@ u32 *spr_ent;                         /* S and behind it cxw (Collisions on dema
 typedef char spr_ent_size[sizeof(struct spr) * SPR_NP + CX_N * 16 == SPR_ENT * 4 ? 1 : -1];
 u8 *spr_cq;                           /* the lines kept (Collisions on demand), spr_cqm bytes (vecs.c rnd_alloc) */
 int spr_cqm;
+u8 spr_c4;                            /* BPLCON4's sprite banks at the place on the line that vecs_render or line_spr has come to */
 static int spr_np = 8;                /* entries in use while a line's moves are gone through */
 u16 spr_clx;                          /* collisions found in the frame being rendered */
 u16 *spr_clxp = &spr_clx;
@@ -157,7 +158,7 @@ void spr_frame(const u16 *r, u32 arm)
 	spr_fmode(r[0x1FC >> 1]);
 	i = chip_ecs ? r[0x1DC >> 1] : chip_ntsc ? 0 : 0x0020;                /* BEAMCON0, as vecs.c beam_set */
 	vbe = i & 0x1000 ? r[0x1CE >> 1] & 0x7FF : i & 0x0020 ? 25 : 20;
-	spr_clx = 0; late_m = 0;
+	spr_clx = 0; late_m = 0; spr_c4 = (u8)r[0x10C >> 1];
 	spr_pgn = 0;
 	spr_cqn = spr_cqp = 0;                /* the last frame's kept lines: not read, dropped (Collisions on demand) */
 	for (n = 0; n < 8; n++) {
@@ -225,19 +226,35 @@ static __attribute__((noinline, optimize("Os"))) void spr_over(const struct spr 
 	for (q = &S[spr_np - 1]; q > &S[7]; q--)
 		if (q->n == s->n) { q->t = (u16)(spr_x(s, s->n, spr_wx, 4) - spr_x(q, s->n, spr_wx, 4)); return; }
 }
-__attribute__((optimize("Os"))) void spr_cut(u16 reg, u16 v, int p)
+static __attribute__((noinline, optimize("Os"))) void spr_piece(struct spr *s, int t)      /* sprite s as it stands, when the beam met it before t */
 {
-	struct spr *s = &S[(reg >> 3) & 7];
-	int t = p + 2 - (s->armed && (reg & 4)), h = spr_h(s);
+	int h = spr_h(s);
 	if (s->armed && h >= s->t && h < t && spr_np < SPR_NP) {
+		struct spr *const e = &S[spr_np];
 		const u32 *q = (const u32 *)(void *)s;
 		u32 *d;
 		spr_over(s);
-		for (d = (u32 *)(void *)&S[spr_np++]; d < (u32 *)(void *)&S[spr_np]; ) *d++ = *q++;
-		S[spr_np - 1].t = 0;
+		spr_np++;
+		for (d = (u32 *)(void *)e; d < (u32 *)(void *)(e + 1); ) *d++ = *q++;
+		e->t = 0; e->dma = spr_c4;
+		e->ctl = (u16)((s->ctl & ~0x80) | (S[s->n | 1].ctl & 0x80));      /* the pair attached or not: both pieces have it */
 	}
 	s->t = (u16)t;
+}
+__attribute__((optimize("Os"))) void spr_cut(u16 reg, u16 v, int p)
+{
+	struct spr *s = &S[(reg >> 3) & 7];
+	if ((reg & 0xE) == 0xA && (s->ctl ^ v) & 0x80) spr_piece(s - 1, p + 2);      /* the pair's attach bit moved: the even sprite as well */
+	spr_piece(s, p + 2 - (s->armed && (reg & 4)));
 	spr_move(reg, v);
+}
+/* BPLCON4 moved within the line, the beam at p as in spr_cut: a sprite met before keeps the banks it had (Shaq Fu: a portrait at each side,
+ * another bank for each). Not modelled: the part behind the move of one that shows then */
+__attribute__((optimize("Os"))) void spr_bank(u16 v, int p)
+{
+	struct spr *s;
+	for (s = S; s < &S[8]; s++) spr_piece(s, p - 1);
+	spr_c4 = (u8)v;
 }
 /* the line's moves done: the entries it shows, the armed sprites without those whose position the beam had passed when
  * they last changed, and the pieces */
@@ -367,22 +384,24 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
                int dpf, u8 bplam, u16 *px, u8 *pc, int max)
 {
 	u16 *const sv = spr_sv;
-	int n, k, xmin = MAXW, xmax = -1, us = 2 - res, unit = 1 << us, cnt = 0, eb = 16, ob = 16;
+	int n, k, xmin = MAXW, xmax = -1, us = 2 - res, unit = 1 << us, cnt = 0;
 	int p1 = con2 & 7, p2 = (con2 >> 3) & 7, pf2pri = (con2 & 0x40) != 0;
 	u32 hid;
 	spr_wx = x0;
-	if (chip_aga) { eb = con4 & 0xF0; ob = (con4 & 15) << 4; }
+	if (!chip_aga) con4 = 0x11;
 	if (p1 > 4) p1 = 4;
 	if (p2 > 4) p2 = 4;
 	/* from the last sprite to the first, so that the one in front is left in sv: its number + 1 and its colour register;
 	 * an attached pair's two add their bits. Each from its last pixel to its first: of several in one playfield pixel
-	 * the first one's colour stays */
+	 * the first one's colour stays; of an attached pair the first with a bit of either */
 	for (n = 7; n >= 0; n--) {
-		int att = S[n | 1].ctl & 0x80, i = m >> 8 ? SPR_NP - 1 : n;
-		u32 base = ((u32)n + 1) << 8 | (u32)(att ? ob : (n & 1 ? ob : eb) + 2 * (n & 6));
+		int i = m >> 8 ? SPR_NP - 1 : n;
 		for (; i >= 0; i = i > 8 ? i - 1 : i == n ? -1 : n) {
 			const struct spr *s = &S[i];
-			int a, b, by, end, sc = att && (n & 1) ? 2 : 0;
+			const int att = (i < 8 ? S[n | 1].ctl : s->ctl) & 0x80, sc = att && (n & 1) ? 2 : 0;
+			const u32 bk = i < 8 || !chip_aga ? con4 : s->dma;
+			const u32 base = ((u32)n + 1) << 8 | ((att || (n & 1) ? (bk & 15) << 4 : bk & 0xF0) + (u32)(att ? 0 : 2 * (n & 6)));
+			int a, b, by, end;
 			if (!((m >> i) & 1) || s->n != n) continue;
 			a = spr_x(s, n, x0, pw);
 			end = s->t ? a + s->t : 0x7FFF;                  /* cut off where the sprite was placed anew */
@@ -407,6 +426,7 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
 				for (b = 7; b >= 0; b--, d0 >>= 1, d1 >>= 1) {
 					u32 v = (d0 & 1) | (d1 & 1) << 1;
 					int x = a + b * pw;
+					const int k = sc + (att && pw < unit && unit == 2 ? (x & 1) * 12 : 0);      /* the pair's second pixel in one of the playfield's: bits 15-12 */
 					hi = x + pw; if (hi > end) hi = end;
 					if (!v || hi <= 0 || hi <= x) continue;
 					hi = (hi - 1) >> us;
@@ -414,7 +434,7 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
 					for (x = x < 0 ? 0 : x >> us; x <= hi; x++) {
 						u32 o = sv[x];
 						/* the pair's bits here: the other sprite's stay */
-						sv[x] = (u16)(att && o && (((o >> 8) - 1) ^ (u32)n) < 2 ? (o & ~(3u << sc)) | v << sc : base + (v << sc));
+						sv[x] = (u16)(att && o && (((o >> 8 & 15) - 1) ^ (u32)n) < 2 ? (o & ~(3u << k)) | v << k : base + (v << k));
 					}
 				}
 			}
@@ -429,6 +449,8 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
 		if (!v) continue;
 		sv[k] = 0;
 		if (k < g1 && k >= g0) continue;                 /* the window's closed part */
+		if (!(v & 15)) v |= v >> 12;                     /* the pair's first pixel shows nothing */
+		v &= 0xFFF;
 		ap = (u8)(L[k] ^ bplam);
 		if (ap) {
 			if (dpf) {                               /* the playfield shown here */
