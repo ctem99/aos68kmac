@@ -555,7 +555,7 @@ static void explain(struct mvol *mv)
 	strcpy(a->name, mv->v.name);
 	a->arg[0] = a->name; a->arg[1] = t->why; a->arg[2] = t->help;
 	a->es.es_StructSize = sizeof a->es;
-	a->es.es_Title = "Mac Volume";
+	a->es.es_Title = "Macintosh Volume";
 	a->es.es_TextFormat = (UBYTE *)form;
 	a->es.es_GadgetFormat = "OK";
 	asked = a;

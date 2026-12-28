@@ -87,7 +87,7 @@ def check_rom(rom, of):
     if len(rom) != 2 * HALF: raise Refused('Not accepted: %s (%s and %s have %d bytes together, not 1 MB)' % (of, ROM, EXT, len(rom)))
     if rom[0x18:0x20] != b'AROS ROM': raise Refused('Not accepted: %s (%s is not the AROS ROM)' % (of, ROM))
     lacks = ['%s (found: %d, needed: %d)' % (p, n, least) for p, n, least in places(rom) if n < least]
-    if lacks: raise Refused('Not accepted: %s (its ROM does not start on a Mac with this version of the tool. Not found in it: %s)' % (of, '; '.join(lacks)))
+    if lacks: raise Refused('Not accepted: %s (its ROM does not start on a Macintosh with this version of the tool. Not found in it: %s)' % (of, '; '.join(lacks)))
 
 
 def built(rom):

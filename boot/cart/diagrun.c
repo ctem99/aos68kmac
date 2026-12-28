@@ -26,7 +26,7 @@
 #define G_H_CPU   "== CPU and MMU =="
 #define G_H_MEM   "== Memory list =="
 #define G_H_RAMT  "== RAM test =="
-#define G_H_CHIPS "== Mac chips =="
+#define G_H_CHIPS "== Macintosh chips =="
 #define G_H_TIME  "== Timer =="
 #define G_H_ADB   "== ADB =="
 #define G_H_SCSI  "== SCSI bus =="

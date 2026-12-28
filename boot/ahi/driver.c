@@ -252,7 +252,7 @@ u32 drv_getattr(u32 attr, u32 arg, u32 def, struct ctrl *c)
 	case AHIDB_MINOUTPUTVOLUME:     return 0;
 	case AHIDB_MAXOUTPUTVOLUME:     return 0x10000;
 	case AHIDB_OUTPUTS:             return 1;
-	case AHIDB_OUTPUT:              return (u32)"Mac sound output";
+	case AHIDB_OUTPUT:              return (u32)"Macintosh sound output";
 	}
 	return def;
 }
