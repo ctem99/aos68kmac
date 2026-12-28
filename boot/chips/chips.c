@@ -461,22 +461,32 @@ static const struct cev *bd_e;
 static u32 bd_dm;
 static const struct cop_ln *bd_l;               /* the line's cycles, 0: not asked for yet; bd_2: copper cycle s is colour clock 2 s all along */
 static int bd_2;
-static int bd_at(const struct cev *e, u32 y)
+static void ev_from(const struct cev *ev, const u16 *r, u32 dm) { bd_r0 = r; bd_e = ev; bd_dm = dm; bd_l = 0; }
+/* the colour clock of the move e on line y; the moves are asked for in their order, with bd_l 0 on another line */
+static __attribute__((noinline)) int ev_clk(const struct cev *e, u32 y)
 {
 	const u32 at = EV_PL(*e);
-	int c, x;
-	const int bd_w = (int)fbw;
-	if (*cc->beam_var) return at <= 28 ? -1 : -2;
+	int c;
 	if (bd_r0) { for (c = 0; c < 256; c++) bd_r[c] = bd_r0[c]; bd_r0 = 0; }
 	for (; bd_e < e; bd_e++) {
 		const u32 reg = EV_REG(*bd_e), v = bd_e->val;
 		if (reg - 0x180 < 0x40) continue;
 		bd_l = 0;
 		if (reg == 0x096) bd_dm = v & 0x8000 ? bd_dm | v : bd_dm & ~v;
-		else bd_r[reg >> 1] = (u16)v;
+		else {
+			if (reg == 0x08E || reg == 0x090) bd_r[0x1E4 >> 1] = 0;
+			bd_r[reg >> 1] = (u16)(reg == 0x1E4 ? v | 0x8000 : v);
+		}
 	}
 	if (!bd_l) { bd_l = cc->line_cop(bd_r, (u16)(bd_dm & 0x7FFF), y); bd_2 = cc->cop_at(bd_l, 127) == 254; }     /* a cycle taken puts off all behind it */
-	c = bd_2 ? 2 * (int)at - 2 : cc->cop_at(bd_l, (int)at - 1);
+	return bd_2 ? 2 * (int)at - 2 : cc->cop_at(bd_l, (int)at - 1);
+}
+static int bd_at(const struct cev *e, u32 y)
+{
+	int c, x;
+	const int bd_w = (int)fbw;
+	if (*cc->beam_var) return EV_PL(*e) <= 28 ? -1 : -2;
+	c = ev_clk(e, y);
 	if (c > 255) return -2;
 	x = bd_col(c);
 	return x <= 0 ? -1 : x >= bd_w ? -2 : c;
@@ -500,7 +510,7 @@ static int bd_runs(const struct cev *ev, u32 nev, const u16 *r, int direct, u32 
 	bd_free = 256; bd_near = 0; mx_ok = 0;
 	if (!bd_sc) bd_sc = fbw >= 640 ? 2 << 8 | 2 : 1 << 8 | 2;
 	bd_cols();
-	bd_r0 = r; bd_e = ev; bd_dm = dm; bd_l = 0;
+	ev_from(ev, r, dm);
 	bw.pc = 1; bw.n = bw.np = bw.lpc = bw.lnp = 0; bw.chg = bw.side = bw.hid = bw.lhid = 0; bw.rgb[0] = bw.rgb[1] = ~0u; bw.px[0] = bw.px[1] = 0; bw.direct = direct;
 	l = m = q = BD_NOW;                             /* the line's colours: at the screen's left edge, at its right edge, at its end */
 	cc->sp_r->on = SP_BORD(c0, c3) != 0; cc->sp_r->dat = 0;
@@ -703,15 +713,16 @@ static struct dw_ext { s32 lo, hi; } dw_now = { 9999, -9999 }, dw_new = { 9999, 
 static s32 dw_n, dw_wait;         /* dw_wait: idl_left is counting */
 
 /* a line's place: at the window's first shown pixel in 35 ns, wd pixels, each xs Mac pixels and 1 << s 35 ns wide.
- * {the first Mac column, the pixels cropped at the left, the pixels shown (0 or less: none)} */
-static const int *dw_line(int at, int wd, int xs, int s)
+ * {the first Mac column, the pixels cropped at the left, the pixels shown (0 or less: none)}. over: how many of them at the right
+ * lie behind the fetch: they show where the screen has room and do not move the picture */
+static const int *dw_line(int at, int wd, int xs, int s, int over)
 {
 	static int out[3];
 	int w = (int)fbw, ox, cx = 0, a, b, k;
 	if (!dw_sc) dw_sc = (u16)(xs << 8 | s);
 	if (*cc->beam_var) ox = (w - wd * xs) / 2;
 	else {
-		a = ((at - DW_MID) >> s) * xs; b = a + wd * xs; k = (DW_HALF >> s) * xs;
+		a = ((at - DW_MID) >> s) * xs; b = a + (wd - over) * xs; k = (DW_HALF >> s) * xs;
 		ox = w / 2 + a + dw_shift;
 		if (a < -k) a = -k;
 		if (b > k) b = k;
@@ -750,6 +761,94 @@ static void dw_end(void)
 	dw_now = none;
 	if (s != dw_shift) { dw_shift = s; *cc->last_sig = 0; }
 	if (++dw_n >= DW_KEEP) { dw_n = 0; dw_old = dw_new; dw_new = none; }
+}
+
+/* The window's horizontal part is a flip-flop of Denise: set where her counter, which runs from 2 to 455 lores pixels on a line, equals the
+ * start, cleared where it equals the stop, the start first when both do, and touched by nothing else, a line's end neither (Minimig
+ * rtl/denise.v 106-113, 307-318; WinUAE drawing.cpp do_hstrt_aga, do_hstop_aga). A stop at or below the start, or past 455, leaves
+ * it open into the next line, up to the stop there; a start that a line does not meet (0, 1, past 455) does not open it. OCS Denise's
+ * counter is not set back on the first lines of a frame, whose strobe is STREQU (Minimig rtl/agnus.v 512; WinUAE drawing.cpp
+ * handle_strobes): it goes on through ten lines of 454 pixels and meets every value of nine bits, so that the window is as the one met
+ * last leaves it: $2801 to $30FF is open (vAmigaTS Agnus/DIW/OLDDIW diw10, photograph of an A500). DIWSTRT, DIWSTOP
+ * and DIWHIGH count from the colour clock behind their move's on the line (vAmigaTS Denise/DIW/DIWH minmax3, photographs of an A500 and an A1200:
+ * starts of 8 and 9 are met on the line that takes them back at colour clock 4, one of 10 is not). dw_scan follows it
+ * through the frame's lines and notes each other window; two times when the frame ends otherwise than it began, as the frame after
+ * a first one does. A line has one closed part, the widest. */
+#define DW_RUNS 640
+#define DW_FREE 10                              /* the first line behind them, */
+#define DW_LAST ((2 + 10 * 454) & 511)          /* and the counter's value before it */
+static struct dw_run dw_t[DW_RUNS + 1];
+static int dw_n1, dw_on;                        /* the runs noted; the flip-flop; the line under way: */
+static struct dw_run dw_l;
+static void dw_part(int from, int to, int s, int e)     /* its pixels [from, to), the start at s and the stop at e */
+{
+	int k;
+	for (k = 0; k < 2; k++) {
+		const int p = (s <= e) != k ? s : e;            /* both in their order; at one place the start counts */
+		if (p < from || p >= to) continue;
+		if (p == s) {
+			if (dw_on) continue;
+			dw_on = 1;
+			if (dw_l.hs < 0) dw_l.hs = (short)p;
+			else if (p - dw_l.he > dw_l.g1 - dw_l.g0) { dw_l.g0 = dw_l.he; dw_l.g1 = (short)p; }
+		} else if (dw_on) { dw_on = 0; dw_l.he = (short)p; }
+	}
+}
+static void dw_begin(void) { dw_l.hs = dw_on ? 2 : -1; dw_l.he = dw_l.g0 = dw_l.g1 = 0; }
+static void dw_note(int y)
+{
+	struct dw_run *const q = dw_t + dw_n1;
+	if (dw_on) dw_l.he = 456;
+	if (dw_l.hs < 0) dw_l.hs = dw_l.he = 0;
+	if (dw_n1 && q[-1].hs == dw_l.hs && q[-1].he == dw_l.he && q[-1].g0 == dw_l.g0 && q[-1].g1 == dw_l.g1) return;
+	if (dw_n1 == DW_RUNS) return;
+	dw_l.line = (short)y; *q = dw_l; dw_n1++;
+}
+static void dw_scan(const struct cev *ev, u32 a, u32 b, const u16 *r, u32 dm)
+{
+	const struct cev *const end = ev + b;
+	const int nl = (int)*cc->rnd_nl;
+	int k, was;
+	for (k = 0; k < 2; k++) {
+		const struct cev *q = ev + a;
+		u32 ds = r[0x08E >> 1], de = r[0x090 >> 1], dh = r[0x1E4 >> 1];
+		int y = 0, s, e, at, x;
+		was = dw_on; dw_n1 = 0;
+		ev_from(ev, r, dm);
+#define DW_SE() (s = (int)((ds & 0xFF) | (dh & 0x8000 ? dh << 3 & 0x100 : 0)), e = (int)((de & 0xFF) | (dh & 0x8000 ? dh >> 5 & 0x100 : 0x100)))
+		DW_SE();
+		for (;;) {
+			u32 reg = 0;
+			int to = nl;
+			for (; q < end; q++) {
+				reg = EV_REG(*q);
+				if (reg == 0x08E || reg == 0x090 || reg == 0x1E4) { to = q->line - EV_LATE(*q); break; }
+			}
+			if (to > nl) to = nl;
+			if (y <= DW_FREE && to > DW_FREE && !*cc->chip_ecs) to = DW_FREE;
+			if (to < y) to = y;
+			/* the lines before that of the next move: from the second one on they are alike */
+			for (x = 0; y < to && x < 2; x++, y++) { dw_begin(); dw_part(2, 456, s, e); dw_note(y); }
+			if (to >= nl) break;
+			y = to; at = 2; bd_l = 0;
+			if (y == DW_FREE && !*cc->chip_ecs) dw_on = ((s - DW_LAST - 1) & 511) >= ((e - DW_LAST - 1) & 511);
+			dw_begin();
+			for (; q < end && q->line - EV_LATE(*q) <= (u32)y; q++) {
+				reg = EV_REG(*q);
+				if (reg != 0x08E && reg != 0x090 && reg != 0x1E4) continue;
+				x = !EV_PL(*q) ? 0 : *cc->beam_var ? (EV_PL(*q) <= 28 ? 0 : 456) : 2 * ev_clk(q, (u32)y) + 2;
+				if (x > 456) x = 456;
+				if (x > at) { dw_part(at, x, s, e); at = x; }
+				if (reg == 0x1E4) dh = *cc->chip_ecs ? q->val | 0x8000u : 0;
+				else { dh = 0; if (reg == 0x08E) ds = q->val; else de = q->val; }
+				DW_SE();
+			}
+			dw_part(at, 456, s, e); dw_note(y++);
+		}
+#undef DW_SE
+		dw_t[dw_n1].line = 0x7FFF;
+		if (dw_on == was) break;
+	}
 }
 
 /* ---- colours within a line ----
@@ -2097,7 +2196,7 @@ static const struct ch_ops ops = {
 	.row = bd_row, .bd_runs = bd_runs, .bd_rows = bd_rows, .bd_fill = bd_fill,
 
 	/* the display window */
-	.dw_line = dw_line,
+	.dw_line = dw_line, .dw_scan = dw_scan, .dw_run = dw_t,
 
 	/* the board's picture or the chips' */
 	.rf_look = rf_look,
@@ -2123,5 +2222,6 @@ __attribute__((section(".text.entry"))) const struct ch_ops *ch_main(const struc
 	bmc = calls; cc = calls->ch_cart;
 	if (calls->version < 12 || cc->size != sizeof *cc || cc->ops != sizeof ops) { puts_("[chips] of another build: not used\n"); return 0; }
 	bd_rows(0, MAXROWS, BD_NONE);
+	dw_t[1].line = 0x7FFF;
 	return &ops;
 }

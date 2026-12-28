@@ -35,9 +35,8 @@ extern volatile u8 *ciaa_p, *ciab_p;
 void cia_write(int b, u32 reg, u8 v);
 void cia_icr_read(int b, int ipl);             /* vecs.c: a read of ICR (before it) */
 void icr_out(int ipl);                         /* vecs.c: the ICR cells and INTREQ from the flags pending */
-extern u8 beam_n;                              /* vecs.c: renders since the program did more to the chips than read the beam */
-extern u8 beam_rd;                             /* vecs.c: the beam position read on VBR 0 since the last render (chip.c) */
-extern u32 beam_pc;                            /* vecs.c: the last such read's instruction, 0: at level 3 or above */
+extern u8 beam_rd; extern u32 beam_lag;        /* vecs.c: code below level 3 reads the beam in a loop; the time it is behind it */
+void beam_see(u32 pc);
 void vb_poll(u32 frame);                       /* vecs.c: INTREQR, DSKBYTR read */
 void tod_hi(int b), tod_free(int b);           /* vecs.c: a read of TODHI (before it) or of TODLO (after it) */
 

@@ -89,7 +89,7 @@ class Sectors:
                 if self.read(0)[:2] == b'ER' or self.read(0)[1024:1026] in (b'BD', b'H+'): break
             else:
                 self.f.close()
-                raise Refused('Not accepted: %s (no floppy image of %d bytes, and no CD image: no ISO 9660 volume, Apple partition map or Mac volume in it)' % (path, FLOPPY))
+                raise Refused('Not accepted: %s (no floppy image of %d bytes, and no CD image: no ISO 9660 volume, Apple partition map or Macintosh volume in it)' % (path, FLOPPY))
         self.count = n // self.size
         self.audio = 0
         if self.size >= 2352 and not self.data(self.count - 1):          # audio tracks after the data
@@ -469,8 +469,8 @@ def use(media, placed, image, drive=0):
     out, (floppy, disc) = [], beside(drive)
     if placed.floppy:
         what = media.floppies[0].path if media.floppies else 'made from the files of %s' % media.cd.given
-        out.append('Floppy disk: %s (%s). As the disk with SCSI ID %d it is in DF0: when the Mac starts.' % (placed.floppy, what, floppy))
+        out.append('Floppy disk: %s (%s). As the disk with SCSI ID %d it is in DF0: when the Macintosh starts.' % (placed.floppy, what, floppy))
         out.append('Floppy disks: also on the volume %s; a double click on one puts it into DF0:, on %s empties DF0:.' % (FLOPPIES, EJECT))
     if placed.cd: out.append('CD: %s. On a BlueSCSI its name begins with CD%d.' % (placed.cd, disc))
-    if placed.floppy: out.append('After the installation %s, before its restart, lets the Mac start from the hard drive. Later it does so without the disk with SCSI ID %d.' % (EJECT, floppy))
+    if placed.floppy: out.append('After the installation %s, before its restart, lets the Macintosh start from the hard drive. Later it does so without the disk with SCSI ID %d.' % (EJECT, floppy))
     return out

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""install.py <hdf> [--write] [--write-hfsplus] [--handler <file>] [--amicdrom]: the filesystem for CD-ROMs and Mac volumes
+"""install.py <hdf> [--write] [--write-hfsplus] [--handler <file>] [--amicdrom]: the filesystem for CD-ROMs and Macintosh volumes
 on an AmigaOS volume image. Mount entries in DEVS:DOSDrivers, which the stock Startup-Sequence mounts at
 every boot (C:Mount DEVS:DOSDrivers/~(#?.info)); Activate = 1 starts each handler at mount, so a volume
 shows up on Workbench at boot. Icons: the disk's own DEVS:DOSDrivers/PIPE.info without tooltypes.
 
-macscsi.device units (cart/scsi.c): 7 = the first CD-ROM drive, 8..15 = Mac partition units (the k-th HFS
+macscsi.device units (cart/scsi.c): 7 = the first CD-ROM drive, 8..15 = Macintosh partition units (the k-th HFS
 or HFS+ volume found at boot: partitions of the partition maps in SCSI ID order, then bare volumes); a unit
 without a drive or volume opens as an empty drive, so its entry stays empty and silent.
 

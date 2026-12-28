@@ -17,6 +17,6 @@ def mode(ident, name):
     return chunk(b'AUDM', data + b'\0' * (len(data) & 1))
 
 
-form = b'AHIM' + chunk(b'AUDN', b'macsound\0') + mode(MODE, b'Mac sound chip:8 bit stereo')
+form = b'AHIM' + chunk(b'AUDN', b'macsound\0') + mode(MODE, b'Macintosh sound chip:8 bit stereo')
 with open(sys.argv[1], 'wb') as f:
     f.write(chunk(b'FORM', form))

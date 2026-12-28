@@ -61,10 +61,10 @@ Probe sets:
 | `SYSTEM` | exec (tasks with stack use, libraries, devices, resources, interrupt vectors and servers, memory), DOS list, screens, ChipRevBits0, display database, Picasso96 boards and modes | none |
 | `TEST [SIZE=KB]` | blitter patterns against a reference (copy, descending copy, minterm, fills, five lines), copper COPER timing (native display only), CIA timers against VIA1 T2, audio.device tone, Paula DMA tone with its interrupt rate, channel A loopback, free fast RAM test, SCSI read verify (two reads, READ(10) against CMD_READ) | tones; COP2LC restored; serial as SERIAL |
 | `SOFTWARE` | resident modules (address, version, priority, owner), trap and exception code of every task, the CPU vectors through the vector layer (CPU table and Amiga table, owner of each slot), memory lists with free-chunk sizes, the crash report log | none |
-| `REPORTS` | the report table and the Mac profile, diagnostics and crash report files of the startup disk, copied into S:Probe (text with LF line ends) | none |
+| `REPORTS` | the report table and the Macintosh profile, diagnostics and crash report files of the startup disk, copied into S:Probe (text with LF line ends) | none |
 | `SNAPSHOT` | levels 1 and 2 as recorded on the startup disk, then SYSTEM, SOFTWARE, CART, CPU, REGS ALL, TIMERS, ADB, SCSI, DAYNA and FLOPPY (no motor); also written to Snapshot.txt on the HFS partition ("Machine reports") | Snapshot.txt on the startup disk |
-| `PROFILE [ALWAYS\|KEY] [WRITE]` | collection of the Mac profile by stage 2: at every Mac startup (`ALWAYS`) or with P held (`KEY`) | `WRITE`: the report table's flag |
-| `VALIDATE [WRITE] [KEYS=n] [POWEROFF] [PENDING]` | the Full Check's AmigaOS part ("Full check"): one PASS / FAIL / CHECK line per item with the measured value and the expected range, into S:Probe/Validate.txt and slot 1 of Full check.txt; the Mac part appended as recorded | `WRITE`: the scratch area; `POWEROFF`: switches the Mac off |
+| `PROFILE [ALWAYS\|KEY] [WRITE]` | collection of the Macintosh profile by stage 2: at every Mac startup (`ALWAYS`) or with P held (`KEY`) | `WRITE`: the report table's flag |
+| `VALIDATE [WRITE] [KEYS=n] [POWEROFF] [PENDING]` | the Full Check's AmigaOS part ("Full check"): one PASS / FAIL / CHECK line per item with the measured value and the expected range, into S:Probe/Validate.txt and slot 1 of Full check.txt; the Macintosh part appended as recorded | `WRITE`: the scratch area; `POWEROFF`: switches the Mac off |
 | `SPEED [TICK] [WRITES] [RENDER] [MACCARD] [SCSI] [PAULA] [WORKBENCH] [VBR0] [FORMS] [BLITTER] [CPU] [MACMODE] [UNIT=id] [ICON=x,y] [WRITE] [FORCE]` | the costs of the cartridge's chip set emulation and of the Mac drivers, the write forms, the blitter, exceptions, flushes and VIA accesses ("Speed set"), into S:Probe/Speed.txt | screens and windows opened and closed; Paula level set per measurement and restored; caches off for some measurements and restored; the write forms' cells and page 0's vectors 252-255 written and restored; `WRITE`: SCSI writes to unit `UNIT=`; `FORCE`: the write forms without a run on a real 68040; VBR 0 last |
 | `DAFB` | the DAFB and Swatch registers as found, decoded; the current line; the three Swatch interrupts (assertion, clear address, period); colour registers, page mode and the block write map on a saved VRAM area; VRAM timing with page mode off and on; the CLUT read, compared and written back without NOP ("DAFB set") | at IPL 7, each part put back: VRAM test area, colour registers, page mode, block write, interrupt mask, cursor and animation lines; CLUT rewritten with the values read, only when they are the palette in use |
 | `DISPLAY50 [SECS=n]` | 50 Hz trial, on request only: 512 active lines at 50 Hz with the running line timing, into S:Probe/Display50.txt ("DAFB set"); not part of ALL | Swatch VHLINE, VSYNC, VFP, VFPEQ; put back at once when the frame period does not become 20 ms, else after n seconds (10) without Return; a timing confirmed with Return stays until the next restart |
@@ -108,7 +108,7 @@ Switches:
 | `TO=<file>`, `QUIET`, `UNIT=<id>`, `SIZE=<KB>`, `SECS=<n>`, `CYL=<n>`, `HEAD=<n>`, `MODE=<n>`, `TRACKS` | as in the tables above |
 | `KEYS=<n>` | VALIDATE: length of the key window in seconds (10) |
 | `POWEROFF` | VALIDATE: Mac switched off after the report |
-| `PENDING` | VALIDATE: runs only when stage 2 ran the Mac part at this Mac startup (HWINFO[22] bit 2, cleared by the run); `C:HWProbe VALIDATE PENDING` is put into S:User-Startup by bench/hwprobe/install.py |
+| `PENDING` | VALIDATE: runs only when stage 2 ran the Macintosh part at this Mac startup (HWINFO[22] bit 2, cleared by the run); `C:HWProbe VALIDATE PENDING` is put into S:User-Startup by bench/hwprobe/install.py |
 
 Source of the cartridge's state: its diagnostic table (cart/diag.h; address in RTGINFO[15]), which holds numbered cells only; the labels are in the
 probe's string table. ADB requests go through the cartridge's one-shot request byte, the replies come from its transaction log (cart/adb.c), so
@@ -203,7 +203,7 @@ RENDER, further screens, in this order:
 | Screen | Values and method |
 |---|---|
 | Lores with a copper gradient | a graphics.library user copper list: colour 0 every second line to one of 128 colours, colour 1 every fourth line to one of 64; the renderer's frame CLUT in the 8-bit mode. Unchanged frame and parts, redrawn row, full frame |
-| c2p frames: lores 256 colours, drawn each frame by a merge chunky-to-planar routine of the probe | the renderer's time per whole frame and the routine's call, with the cartridge's c2p shortcut (diag.h D_FN_C2P; docs/cartridge.md "c2p shortcut") and without. Line "c2p shortcut, Mac screen": rows of the Mac screen equal to those given by the program's own c2p for the same pictures, the planes holding a third picture meanwhile |
+| c2p frames: lores 256 colours, drawn each frame by a merge chunky-to-planar routine of the probe | the renderer's time per whole frame and the routine's call, with the cartridge's c2p shortcut (diag.h D_FN_C2P; docs/cartridge.md "c2p shortcut") and without. Line "c2p shortcut, Macintosh screen": rows of the Mac screen equal to those given by the program's own c2p for the same pictures, the planes holding a third picture meanwhile |
 | Programmed beam of the size of Multiscan's 640 x 480 | 2 hires planes on a 525-line beam set by the probe, BPLCON2 changed each frame: a full frame, with the renderer's lines past 311 |
 
 MACMODE: the modes of the Mac screen's size added by the monitor driver MacChipset (cartridge.md "The Mac display's own monitor driver"; without it "Not
@@ -398,11 +398,11 @@ software faults and parts for the build are traced on a machine that does not re
 
 | Level | Written by | When | Files on the HFS partition |
 |---|---|---|---|
-| 1: Mac profile | stage 2 under the Mac ROM (s2prof.c), through the ROM File Manager | P held at the Mac startup or during the 3 s countdown; every Mac startup when the report table's flag is set | Mac profile.txt, Mac profile.bin |
+| 1: Macintosh profile | stage 2 under the Mac ROM (s2prof.c), through the ROM File Manager | P held at the Mac startup or during the 3 s countdown; every Mac startup when the report table's flag is set | Mac profile.txt, Mac profile.bin |
 | 2: crash capture | cartridge (cart/crash.c), block writes straight to the 53C96 | events of the table "Crash capture, events" below | Crash report.txt, Crash report.bin |
 | 2: diagnostic run | the Early Startup Control's module (cart/diagrun.c), before DOS | Early Startup Control ▸ Hardware Diagnostic... | Diagnostics.txt, Diagnostics.bin |
 | 3: snapshot | HWProbe under AmigaOS | `HWProbe SNAPSHOT` | Snapshot.txt (and S:Probe/Snapshot.txt) |
-| Full check, Mac part | the hardware test program (hwtest/check.c) under the Mac ROM | F held at the Mac startup; Early Startup Control ▸ Full Check... | Full check.txt, slot 0 |
+| Full check, Macintosh part | the hardware test program (hwtest/check.c) under the Mac ROM | F held at the Mac startup; Early Startup Control ▸ Full Check... | Full check.txt, slot 0 |
 | Full check, AmigaOS part | HWProbe under AmigaOS | `HWProbe VALIDATE` | Full check.txt, slot 1 (and S:Probe/Validate.txt) |
 | hardware test | the hardware test program (hwtest/), without AmigaOS | D held at the Mac startup | Hardware test.txt |
 
@@ -420,7 +420,7 @@ Files: nine, contiguous, of fixed length, reserved by mkimage.py. Their table is
 | Field | Contents |
 |---|---|
 | Magic, version | `RPTT`, 2 |
-| Flags | bit 0: Mac profile at every startup; bit 1: Full Check at the next startup |
+| Flags | bit 0: Macintosh profile at every startup; bit 1: Full Check at the next startup |
 | Scratch area | 1024 blocks of the AOS31_Payload partition, written only by the write tests of VALIDATE WRITE and the hardware test |
 | Lengths | of the header and of an entry, in bytes |
 | Per file | first block, block count, slots, kind, name |
@@ -437,7 +437,7 @@ entry (or a record with a new tag), stated in the lengths. The readers (the cart
 take any later version, read the fields they know and skip the rest by the lengths. The table of version 1 (images built before version 2: entries of 48
 bytes from byte 32) is read by reports.py only; the other readers take it as no table, and the image is to be built again.
 
-Level 1, Mac profile. Boot blocks run before the file system is set up (the ROM reads them through the driver). Stage 2 therefore calls InitFS and
+Level 1, Macintosh profile. Boot blocks run before the file system is set up (the ROM reads them through the driver). Stage 2 therefore calls InitFS and
 MountVol as the System's boot blocks do (Boot1.a), writes the two files and unmounts the volume again.
 
 | Section | Contents |
@@ -491,7 +491,7 @@ docs/bootmenu.md; it reads the cartridge's cells through the call table).
 |---|---|
 | Hand-off | HWINFO |
 | CPU and MMU registers | |
-| Mac chips | SCC RR0, VIA1/VIA2 registers and timer 2, sound chip version |
+| Macintosh chips | SCC RR0, VIA1/VIA2 registers and timer 2, sound chip version |
 | Memory list | free chunks by size |
 | RAM test | the largest free fast RAM block, up to 8 MB: address in address, $AAAAAAAA, $55555555, caches pushed in between |
 | Timer | VIA1 ticks per second |
@@ -545,23 +545,23 @@ Floppy research.
 `python3 -I bench/hwprobe/mfmscan.py [--adf FILE] [--out FILE] FILE...`: Amiga and IBM sectors decoded from the capture files and from raw MFM bit
 streams. qemu's SWIM has register sets only: every capture is empty.
 
-Under qemu the Mac profile, the crash capture, the diagnostic run, the snapshot, both Full Check parts and the hardware test run as on the Mac (tests
+Under qemu the Macintosh profile, the crash capture, the diagnostic run, the snapshot, both Full Check parts and the hardware test run as on the Mac (tests
 profile, crash, diag, snapshot, fullcheck, validate, hwtest). The VIA1 tick runs slower than 3917 Hz there. Further differences: "Hardware probe" (last
 paragraph before "MIDI clock") and "Hardware test" (qemu).
 
 ## Full check
 
 Every check that needs the real machine, in one run. Read-only unless a switch says otherwise. Item line: PASS, FAIL or CHECK (to be judged by the user,
-or not measurable here), the measured value, the expected range. Report: Full check.txt on the HFS partition ("Machine reports"), slot 0 the Mac part,
+or not measurable here), the measured value, the expected range. Report: Full check.txt on the HFS partition ("Machine reports"), slot 0 the Macintosh part,
 slot 1 the AmigaOS part; `reports.py <image> --summary` prints both as a table.
 
-| Started by | Mac part (before AmigaOS) | AmigaOS part |
+| Started by | Macintosh part (before AmigaOS) | AmigaOS part |
 |---|---|---|
 | F held at the Mac startup | stage 2 loads the hardware test program (hwtest/check.c) and goes on to AmigaOS afterwards | `C:HWProbe VALIDATE PENDING` in S:User-Startup runs it at that startup |
-| Early Startup Control ▸ Full Check... ▸ Restart | the report table's one-shot flag; the Mac restarts through its ROM and stage 2 runs the Mac part | as above |
+| Early Startup Control ▸ Full Check... ▸ Restart | the report table's one-shot flag; the Mac restarts through its ROM and stage 2 runs the Macintosh part | as above |
 | `HWProbe VALIDATE` from a Shell | as last recorded (appended to S:Probe/Validate.txt) | at once |
 
-Mac part (hwtest/check.c, under the Mac ROM):
+Macintosh part (hwtest/check.c, under the Mac ROM):
 
 | Subject | Items |
 |---|---|

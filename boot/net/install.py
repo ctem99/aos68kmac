@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""install.py <hdf> [options]: networking for aos68kmac over the Mac's Ethernet port and BlueSCSI's Wi-Fi DaynaPORT, written
+"""install.py <hdf> [options]: networking for aos68kmac over the Macintosh's Ethernet port and BlueSCSI's Wi-Fi DaynaPORT, written
 onto an AmigaOS system volume image (an HDF / partition image):
 
   SYS:AmiTCP/...                      AmiTCP/IP 3.0b2 (Aminet comm/net/AmiTCP-bin-30b2.lha: AmiTCP, bin/, db/,
@@ -14,7 +14,7 @@ onto an AmigaOS system volume image (an HDF / partition image):
   SYS:AmiTCP/db/static-net            static fallback (--static), used when no DHCP lease arrives
   SYS:AmiTCP/db/passwd, group         from the archive's -example files (usergroup.library)
   SYS:Libs/usergroup.library, SYS:Devs/netinfo.device
-  SYS:Devs/Networks/macether.device   ours (make -C net): SANA-II driver for the Mac's Ethernet port, unit 0
+  SYS:Devs/Networks/macether.device   ours (make -C net): SANA-II driver for the Macintosh's Ethernet port, unit 0
   SYS:Modem, SYS:Devs/Networks/macppp.device   the extra Modem (install_modem; extras.py), not made by this command: MacPPP
                                       with ppp-up, ppp-down, Settings and ReadMe (pppcmd.c, macppp.c)
   SYS:Devs/Networks/daynaport.device  ours (make -C net): SANA-II driver for the DaynaPORT on macscsi.device,
@@ -137,9 +137,9 @@ MODEM_SETTINGS = '''; SYS:Modem/Settings: the internet connection that MacPPP ma
 ; The password stands here as plain text: whoever uses this system can
 ; read it.
 
-; The Mac's serial port: modem or printer
+; The Macintosh's serial port: modem or printer
 PORT=modem
-; Bits per second between the Mac and the modem, 110 to 57600
+; Bits per second between the Macintosh and the modem, 110 to 57600
 RATE=57600
 ; hardware, xonxoff or none
 HANDSHAKE=hardware
@@ -167,7 +167,7 @@ MTU=576
 '''
 MODEM_README = '''Internet by Modem
 
-MacPPP connects this system to the internet over a serial port of the Mac:
+MacPPP connects this system to the internet over a serial port of the Macintosh:
 PPP or SLIP, by a modem that it dials, or over a null-modem cable to another
 computer. It needs a TCP/IP stack: Internet (AmiTCP) among the extras.
 

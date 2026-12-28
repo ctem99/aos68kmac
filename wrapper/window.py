@@ -20,15 +20,15 @@ from hosttool import Refused
 NAME = 'aos68kmac'
 TEXT = {
     # the kinds of image: their entry and what it is
-    'drive': 'Preinstalled Hard Drive', 'drive.what': 'Hard drive with partitions from volume images, for data and for the Mac, made on this computer',
+    'drive': 'Preinstalled Hard Drive', 'drive.what': 'Hard drive with partitions from volume images, for data and for the Macintosh, made on this computer',
     'cd': 'Installer CD', 'cd.what': 'ISO image with the installer and its Workbench partitions',
     # labels
     'tab.volumes': 'Volumes', 'tab.media': 'Floppies and CD', 'tab.partitions': 'Partitions', 'tab.compat': 'Compatibility', 'tab.kicks': 'Kickstarts', 'tab.target': 'Destination', 'tab.emulator': 'QEMU',
     'tab.copy': 'Copy', 'marked': '%s !',
     'model': 'Macintosh model:', 'volumes': 'Volume images', 'image': 'Image file',
     'kickstarts': 'DEVS:Kickstarts', 'kickstart': 'Kickstart:', 'p96': 'Picasso96:', 'archives': 'Additions, archives:',
-    'macrom': 'Mac ROM:', 'program': 'QEMU program:', 'drawer': 'Drawer:', 'name': 'Name:', 'id': 'SCSI ID:', 'format': 'Format:', 'empty': 'Empty hard drive (MB):',
-    'drive.mb': 'Hard drive (MB):', 'compat': 'Additions for this Mac (* recommended)',
+    'macrom': 'Macintosh ROM:', 'program': 'QEMU program:', 'drawer': 'Drawer:', 'name': 'Name:', 'id': 'SCSI ID:', 'format': 'Format:', 'empty': 'Empty hard drive (MB):',
+    'drive.mb': 'Hard drive (MB):', 'compat': 'Additions for this Macintosh (* recommended)',
     'column.boot': 'Boot', 'column.contents': 'Contents', 'column.volume': 'Name', 'column.size': 'Size (MB)',
     'column.file': 'File', 'column.name': 'Name', 'column.what': 'Kickstart', 'column.volume.is': 'Volume', 'image.name': 'Name:',
     # where it goes
@@ -39,7 +39,7 @@ TEXT = {
     'new': 'New Partition', 'delete': 'Delete Partition', 'whole': 'Use Entire Drive', 'fit': 'Fit Sizes', 'all': 'All', 'none': 'None', 'recommended': 'Recommended', 'update': 'Update List',
     'replace': 'Replace', 'end': 'End Build', 'endcopy': 'End Copy', 'cancel': 'Cancel', 'about': 'About %s', 'quit': 'Quit', 'copy': 'Copy',
     # what a field takes, as long as it is empty
-    'takes': 'Accepted: %s', 'takes.default': 'Accepted: %s. Default: %s', 'noadditions': 'none, without %s', 'graphics': 'Mac Graphics', 'archived': 'Internet (AmiTCP), Mac MIDI Ports, Kermit File Transfer, Disk Image Files, Disk Image Window and AHI Sound',
+    'takes': 'Accepted: %s', 'takes.default': 'Accepted: %s. Default: %s', 'noadditions': 'none, without %s', 'graphics': 'Macintosh Graphics', 'archived': 'Internet (AmiTCP), Macintosh MIDI Ports, Kermit File Transfer, Disk Image Files, Disk Image Window and AHI Sound',
     'takes.p96': 'Picasso96 2.0, LhA archive or drawer', 'takes.kickstart': 'Kickstart image', 'takes.kickstart.drive': 'Accepted: Kickstart image; %s: the ROM of AROS (below)', 'takes.macrom': 'ROM image of the %s', 'takes.qemu': '%s with the machine %s',
     # AROS (../boot/aros.py)
     'aros': 'AROS', 'aros.none': 'Not there: AROS for 68k Amigas, ROM and system. Accepted: its latest release, by download from the AROS project; its package, AROS-...-amiga-m68k-boot-iso.zip',
@@ -48,17 +48,17 @@ TEXT = {
     'aros.download': 'Download', 'aros.busy': 'AROS: being loaded', 'aros.taking': 'AROS: being read', 'aros.stopped': 'Not loaded: AROS (ended)', 'aros.cd': 'Not accepted: AROS for an installer CD (the installer gives the hard drive the Kickstart of the CD)',
     'takes.volumes': 'Accepted: volume images (FFS or OFS)', 'media': 'Floppy and CD images', 'column.media.is': 'Contents',
     'takes.media': 'Accepted: floppy images of 880 KB, raw or compressed, and one CD image (2048-byte or raw sectors, alone or by its .cue or .ccd). '
-                   'The first floppy image is in DF0: when the Mac starts; all lie on the partition Floppies, from which they are changed. A CD gets a boot floppy disk where its files have one',
+                   'The first floppy image is in DF0: when the Macintosh starts; all lie on the partition Floppies, from which they are changed. A CD gets a boot floppy disk where its files have one',
     'media.drive': 'Not accepted: Floppy and CD images on a hard drive (the files that start them are made beside an image file)',
     'media.packed': 'Not accepted: Floppy and CD images with a compressed image file (the hard drive that they start with is not compressed)', 'plan.own': "\nInstaller's own Workbench: from %s",
     'takes.kickstarts': 'Accepted: Kickstart images, .RTB files, rom.key, drawers and LhA archives of them', 'takes.image': 'disk image, raw or compressed (.gz, .zip, .xz)',
     'p96.is': 'Picasso96 2.0, %d files',
     # the partitions, in the installer's words (boot/amiga/installer.c)
-    'volume': 'Volume Image...', 'work': 'Work (empty, for data)', 'mac': 'Mac (HFS, for data)', 'unformatted': 'Not formatted', 'addimage': 'Add Image...',
+    'volume': 'Volume Image...', 'work': 'Work (empty, for data)', 'mac': 'Macintosh (HFS)', 'unformatted': 'Not formatted', 'addimage': 'Add Image...',
     'volume.file': 'Volume image', 'volume.is': '%s (%s)', 'part.text': 'Partition %d: %s\n%s', 'part.none': 'not formatted',
-    'bar.mac': 'Mac part', 'bar.free': 'Unused', 'bar.lost': 'Above 4 GB, not for AmigaOS', 'bar.mb': '%d MB', 'bar.part': '%d %s',
-    'part.files': '%d MB in use', 'part.empty': 'empty', 'part.mac': 'Mac volume, empty', 'left': '%d MB unused', 'nosize': 'not a number of MB', 'unread': 'Volume image: not read', 'part': 'partition %d (%s)',
-    'boots': '%s. Boot partition: %s',  'macwrites': 'The volumes with a startup write to the Mac volumes.',
+    'bar.mac': 'Macintosh part', 'bar.free': 'Unused', 'bar.lost': 'Above 4 GB, not for AmigaOS', 'bar.mb': '%d MB', 'bar.part': '%d %s',
+    'part.files': '%d MB in use', 'part.empty': 'empty', 'part.mac': 'Macintosh, empty', 'left': '%d MB unused', 'nosize': 'not a number of MB', 'unread': 'Volume image: not read', 'part': 'partition %d (%s)',
+    'boots': '%s. Boot partition: %s',  'macwrites': 'The volumes with a startup write to the Macintosh volumes.',
     # the additions
     'allparts': 'All Volumes', 'star': '%s *', 'needs': '%s. Needs: %s', 'always': '%s. Always installed', 'lacks': '%s. %s', 'is.in': '%s. On the volume already',
     'nowb': 'No volume with a startup', 'numbered': '%d %s',
