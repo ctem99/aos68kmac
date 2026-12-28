@@ -132,6 +132,8 @@ Reason for the changes: a Mac has no Amiga chip set.
 
 - arch/m68k-amiga/boot/cpu_detect.S: the four MOVECs to the transparent translation registers become
   NOPs (the cartridge's MMU set-up keeps its own);
+- arch/m68k-amiga/boot/rom_init.S: the bounds of the memory tests at $C00000 and of chip RAM become the ends of
+  the RAM that the memory layout has there (boot/cart/vecs.c patch_extmem, patch_locmem);
 - arch/m68k-amiga/kernel/kernel_timer.c: the two waits for the CIA-A TOD tick lose their branch;
 - arch/m68k-amiga/kernel debug output: its character routine jumps to the cartridge's console;
 - arch/m68k-amiga/expansion/configchain.c: no Zorro III configuration read at $FF000000 and no
