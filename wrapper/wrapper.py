@@ -3,14 +3,15 @@ r"""wrapper.py: the image tool: bootable disk images of AmigaOS for a 68040 Maci
 disk. This is the command line, and the only file of the tool that is run; aos68kmac.command and aos68kmac.bat beside it open its window.
 
 usage: wrapper.py window
-       wrapper.py build [--kickstart ROM] [--hdf HDF] [--p96 ARCHIVE_OR_DRAWER] [--size MB] [--workbench MB] [--work MB]
+       wrapper.py aros [--download | --from PACKAGE] [--developer] [--offline]
+       wrapper.py build [--kickstart ROM|AROS] [--hdf HDF | --aros] [--p96 ARCHIVE_OR_DRAWER] [--size MB] [--workbench MB] [--work MB]
                     [--kickstarts FILE...] [--media IMAGE... [--replace-media]] [--hfs-mb MB]
                     [--mac-rom ROM [--qemu PROGRAM] [--script]] [--to IMAGE] [--replace] [--format ENDING] [--scsi-id ID]
                     [--mac q800] [--parts DIR] [--make-parts]
        wrapper.py drive (--to IMAGE | --disk DISK --identifier TEXT)
-                    [--volume IMAGE | --work | --mac | --unformatted]... [--none] [--media IMAGE... [--replace-media]]
+                    [--volume IMAGE | --aros | --work | --mac | --unformatted]... [--none] [--media IMAGE... [--replace-media]]
                     [--size MB] [--sizes LIST] [--names NAME/NAME...] [--extras LIST[/LIST...]] [--start N]
-                    [--ks ROM] [--p96 ARCHIVE_OR_DRAWER] [--archives DRAWER] [--kickstarts FILE...]
+                    [--ks ROM|AROS] [--p96 ARCHIVE_OR_DRAWER] [--archives DRAWER] [--kickstarts FILE...]
                     [--replace] [--format ENDING] [--scsi-id ID] [--build DIR] [--make-parts]
        wrapper.py cd --out ISO --ks ROM --hdf HDF [NAME] [--hdf HDF [NAME]]... --p96 ARCHIVE_OR_DRAWER --archives DRAWER
                     [--kickstarts FILE...] [--replace] [--build DIR] [--make-parts] [--work DIR] [--keep]
@@ -26,10 +27,14 @@ usage: wrapper.py window
 
 wrapper.py window opens the window for all of this (window.py); its builds and copies are the commands drive, cd and copy.
 
+wrapper.py aros loads AROS for 68k Amigas, ROM and system, from the AROS project's latest release, found at the time, and keeps it in the drawer AROS beside this file
+(../boot/aros.py; ../boot/docs/aros.md). Nothing of AROS comes with the tool. Without an option: what is kept, and the latest release.
+  --download   loads it; --from: takes a package that is there; --developer: the system with its drawer Developer; --offline: no look at the network
+
 wrapper.py build makes an image with one volume:
-  --kickstart  a Kickstart image (../wrapper/README.md "Inputs"; kickstarts.py base): taken or refused by what is in it. Without
-               it the image boots the AROS ROM (AROS_DIR: aros-rom.bin at $F80000, aros-ext.bin at $E00000; its
-               LICENSE and NOTICE.md in the same drawer).
+  --kickstart  a Kickstart image (../wrapper/README.md "Inputs"; kickstarts.py base): taken or refused by what is in it. AROS: the
+               AROS ROM of the package kept (aros-rom.bin at $F80000, aros-ext.bin at $E00000). One of the two is needed, unless --aros is given
+  --aros       the system of AROS in the place of --hdf, started with its ROM
   --hdf        an FFS or OFS volume image (DosType DOS\0 to DOS\7, no Rigid Disk Block). Read, never written: the image gets a copy. Any
                system is taken: what is on the volume is read from it and what the port adds is fitted to that (../boot/volumes.py); what keeps
                it from starting is said in a line. A volume that is too small for the port's files gets a larger partition.
@@ -67,7 +72,7 @@ wrapper.py build makes an image with one volume:
                packed tool (../tools/pack.py) has its own. --make-parts: that make first, where the compiler is.
 
 wrapper.py drive makes the hard drive that the installer CD makes, without its run on the Mac (../boot/mkdisk.py):
-  --volume, --work, --mac, --unformatted   the partitions in the order of their numbers, each as often as wanted: a volume image, copied file by file; an empty
+  --volume, --aros, --work, --mac, --unformatted   the partitions in the order of their numbers, each as often as wanted: a volume image, copied file by file; the system of AROS; an empty
                 AmigaDOS volume; an empty HFS volume; a partition that AmigaOS asks to be formatted. Without one: a Work partition. --none: no partition
   --sizes       their MB, divided by commas; an empty place or left out: the installer's proposal (twice the files plus 100 MB, the empty ones the rest)
   --names       the names of the volumes, divided by "/"; an empty place: the image's own, Work, Mac
@@ -82,12 +87,13 @@ wrapper.py drive makes the hard drive that the installer CD makes, without its r
                 One of these files that exists is replaced with --replace-media only
   --disk        the hard drive (disk5) instead of an image file: its size is the drive's. --identifier: "wrapper.py copy --list" shows it.
                 It is written block by block, read back and compared as "wrapper.py copy" does; exit status 3 says that it is incomplete
-  --ks          the Kickstart ROM image that the drive starts from (../boot/kickstarts.py base); without it the AROS ROM
+  --ks          the Kickstart ROM image that the drive starts from (../boot/kickstarts.py base), or AROS for the AROS ROM, the default with --aros; not
+                needed with Mac volumes only
   --p96, --archives, --kickstarts   what additions are made from; those whose files are missing are not among the ones that can be chosen
 
 wrapper.py cd makes an installer CD (../boot/mkcd.py):
   --hdf        a volume image, a system of the CD; NAME: what the installer calls it, by default the volume's own name.
-  --ks, --p96, --archives, --kickstarts   as for drive; the first three are needed. --out: the image, or a drawer for it.
+  --ks, --p96, --archives, --kickstarts   as for drive, without AROS; the first three are needed. --out: the image, or a drawer for it.
 
 wrapper.py copy copies a disk block by block, reads it back and compares it (../boot/blockcopy.py):
   DISK          disk5 or /dev/disk5, a whole one; a file of such a name is given as ./disk5

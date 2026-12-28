@@ -255,6 +255,7 @@ def take(path, developer=False, url='', move=False):
     """the package at path (the zip, or its CD image) becomes the one kept: its ROM looked through, its system made a volume. move: path is a download in the drawer, and stays
     there; another file stays where it is and is asked for again only when the volume is to be made anew. The one kept before goes when all is done"""
     at, was = drawer(), kept()
+    if not os.path.isfile(path): raise Refused('Not found: %s (a package of AROS)' % path)
     if was and os.path.abspath(path) == was.package: url = url or was.url
     move = move or os.path.dirname(os.path.abspath(path)) == os.path.abspath(at)
     try:
@@ -370,7 +371,7 @@ def lines(k):
     """what is kept, as lines"""
     if not k: return ['Kept: no AROS (%s)' % drawer()]
     out = ['Kept: %s (%s)' % (k, k.name), 'ROM: %s and %s' % (k.rom, EXT), 'System: %s, %d MB' % (k.volume, os.path.getsize(k.volume) >> 20)]
-    if k.left: out.append('Note: %d files of the system are left out (names of more than %d characters): %s' % (len(k.left), NAME_MAX, ', '.join(k.left)))
+    if k.left: out.append('Note: %d files of the system are left out (names of more than %d characters): %s' % (len(k.left), NAME_MAX, ', '.join(k.left[:3]) + (' and %d more' % (len(k.left) - 3) if k.left[3:] else '')))
     return out
 
 

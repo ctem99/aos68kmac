@@ -124,12 +124,15 @@ $(O)/stage2s.o: stage2.S $(O)/stage2s.o.cmd | $(O)
 # mergeable strings the linker gave stage2.o's equal strings their copies, which lie more than 32 KB
 # from stage2.o's code (16-bit PC offsets, -mpcrel).
 M68000  = -mcpu=68000 -fno-merge-constants
-# The ROM: your Kickstart as cart/ks.rom (512 KB, plain); without it the AROS ROM of rom/aros/ (rom/aros/NOTICE.md), whose
+# The ROM: your Kickstart as cart/ks.rom (512 KB, plain); without it the AROS ROM that wrapper.py aros keeps (AROSROM; aros.py), whose
 # aros-rom.bin goes to $F80000 and its extension image aros-ext.bin to $E00000 (KSEXT; stage 2 maps it, memmap.h
 # MMX_ROMX). topaz.font may lie in the extension image (mkimage.py --ext). Only mkimage.py reads it (the images and
 # the -kernel bench's vecs.elf): no compiled part is made from a ROM ("make parts").
-KSROM   ?= $(if $(wildcard cart/ks.rom),cart/ks.rom,rom/aros/aros-rom.bin)
-KSEXT   ?= $(if $(filter rom/aros/aros-rom.bin,$(KSROM)),rom/aros/aros-ext.bin)
+AROSROM  = $(or $(AOSMAC_AROS),../wrapper/AROS)/Ready
+KSROM   ?= $(if $(wildcard cart/ks.rom),cart/ks.rom,$(AROSROM)/aros-rom.bin)
+KSEXT   ?= $(if $(filter %/aros-rom.bin,$(KSROM)),$(dir $(KSROM))aros-ext.bin)
+$(AROSROM)/aros-rom.bin $(AROSROM)/aros-ext.bin:
+	@echo 'No ROM: a Kickstart as boot/cart/ks.rom, or the AROS ROM by "python3 wrapper/wrapper.py aros --download"' >&2; exit 1
 KSEXTARG = $(if $(KSEXT),--ext $(KSEXT))
 # the ROM chosen, rewritten only when the choice changes: what is made from the ROM follows a switch to an older file
 KSSEL    = $(O)/rom.sel
