@@ -16,6 +16,8 @@ boot/runs/
 __pycache__/
 # the window's settings, beside aosmac.py (aos68kmac/README.md)
 aos68kmac/*-settings/
+# AROS as aosmac.py aros loads it, beside aosmac.py
+aos68kmac/AROS/
 .DS_Store
 # agent worktrees and local Claude files; the adapted design rules are tracked
 .claude/*

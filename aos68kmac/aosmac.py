@@ -714,6 +714,7 @@ def edit_kickstart(a):
 OTHERS = {'window': ('window', 'opens the window for all of this'),
           'drive': ('mkdisk', 'makes a hard drive with any number of partitions, in an image file or on an attached disk'),
           'cd': ('mkcd', 'makes an installer CD'),
+          'aros': ('aros', 'loads AROS, ROM and system, from the AROS project, and shows what is kept of it'),
           'copy': ('blockcopy', 'copies a disk block by block; lists the disks that may be written to')}
 
 
