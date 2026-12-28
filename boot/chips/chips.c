@@ -31,7 +31,8 @@ static const struct ch_cart *cc;
  * Every 8th pixel of a line that is drawn is counted under its key (hp_at). At the frame's end hp_end holds the colours counted against the
  * entries they got. A frame drawn whole with other colours than the one the palette was made from, and with an error that has grown, has the
  * next one drawn whole with a new palette (hp_make, from bd_runs: before the border and the CLUT); colours that only a part of the
- * frame got have it drawn whole once to count them all. Where a new palette is hardly better than the one before, the wait for the next doubles.
+ * frame got have it drawn whole once to count them all. Where a new palette is hardly better than the one before, the wait for the next doubles, and the
+ * next eight keep the colours of the one before beside the frame's: pictures shown in turn.
  * The palette is a tree: a box of keys is cut at the mean of its longest side, and its entries are shared out by the size and the root of
  * the count of the two halves. A leaf's keys all get its entry, the mean of its colours or the one that most of its pixels have; it takes the
  * number that its colour had in the palette before, when that is free, so that the old picture stands in like colours until it is drawn over.
@@ -46,9 +47,11 @@ static u8 hp_inv[32768], hp_h[32768];           /* key -> entry; key -> pixels c
 static u16 hp_l[HP_PTS];                        /* the keys counted */
 static u32 hp_n, hp_clut[256];
 static u8 hp_use;                               /* hp_inv is that of hp_clut (1), of mx_make's frame (2), 0: of none yet */
-static u8 hp_due, hp_new;                       /* 1: a palette is to be made from what is counted, 2: the next whole frame's is; made, not yet judged */
+static u8 hp_due, hp_new, hp_bad;               /* 1: a palette is to be made from what is counted, 2: the next whole frame's is; made, not yet judged; so many
+                                                 * more keep the colours of the one before: one was no better than that */
+static u32 hp_used[8];                          /* the entries it has, as bits */
 static u8 hp_g, hp_h8;                          /* the colours have 4 bits a gun; HAM8 lines among them */
-static u32 hp_ph, hp_m0, hp_was, hp_sig, hp_n0, hp_x;     /* error a pixel (sum of the guns, x 16) with this palette, before it; the frame it is from; */
+static u32 hp_ph, hp_m0, hp_was, hp_sig, hp_n0, hp_x;     /* error a pixel (sum of the guns, x 16) with this palette, before it; the frame it was made from; */
 static u32 hp_hold, hp_cnt;                     /* its pixels counted; error since of the parts drawn. Whole frames to wait for another palette: at the next one, now */
 static inline u32 hp_key(u32 c) { return (c >> 9 & 0x7C00) | (c >> 6 & 0x03E0) | (c >> 3 & 31); }
 static inline u32 hp_ex(u32 k) { return hp_g ? (k >> 1) * 17 : k << 3 | k >> 2; }      /* 5 bits of a gun to 8 */
@@ -68,39 +71,47 @@ static u32 hp_24(u32 k) { return hp_ex(k >> 10) << 16 | hp_ex(k >> 5 & 31) << 8 
 struct hp_box { u16 a, b, n; u8 lo[3], hi[3], mn[3], mx[3]; u32 c, s[3], w; };        /* keys hp_l[a..b), n entries for them; its place; theirs; pixels, sums, weight */
 static void hp_look(struct hp_box *q)
 {
-	u32 i, r;
-	int g;
-	q->c = q->s[0] = q->s[1] = q->s[2] = 0;
-	for (g = 0; g < 3; g++) { q->mn[g] = 31; q->mx[g] = 0; }
-	for (i = q->a; i < q->b; i++) {
-		const u32 k = hp_l[i], w = hp_h[k];
-		q->c += w;
-#define HP_G(g, v) r = (v); q->s[g] += r * w; if (r < q->mn[g]) q->mn[g] = (u8)r; if (r > q->mx[g]) q->mx[g] = (u8)r;
-		HP_G(0, k >> 10) HP_G(1, k >> 5 & 31) HP_G(2, k & 31)
+	const u16 *p = hp_l + q->a, *const e = hp_l + q->b;
+	u32 c = 0, s0 = 0, s1 = 0, s2 = 0, m0 = 0, m1 = 0, m2 = 0, k, w, r;    /* m: the values met, as bits */
+	while (p < e) {
+		k = *p++; w = hp_h[k]; c += w;
+		r = k & 31; m2 |= 1u << r; s2 += r * w;
+		k >>= 5; r = k & 31; m1 |= 1u << r; s1 += r * w;
+		k >>= 5; m0 |= 1u << k; s0 += k * w;
 	}
-	if (!q->c) return;
-	r = 1u << ((33 - __builtin_clz(q->c)) >> 1); r = (r + q->c / r + 1) >> 1;             /* the root */
+	q->c = c; q->s[0] = s0; q->s[1] = s1; q->s[2] = s2;
+	if (!c) return;
+#define HP_R(g, m) q->mn[g] = (u8)__builtin_ctz(m); q->mx[g] = (u8)(31 - __builtin_clz(m));
+	HP_R(0, m0) HP_R(1, m1) HP_R(2, m2)
+	r = 1u << ((33 - __builtin_clz(c)) >> 1); r = (r + c / r + 1) >> 1;             /* the root */
 	q->w = r * (u32)(q->mx[0] - q->mn[0] + q->mx[1] - q->mn[1] + q->mx[2] - q->mn[2] + 3);
 }
 static void hp_fill(const struct hp_box *q, u32 e)
 {
-	u32 r, g, n = (u32)(q->hi[2] - q->lo[2]), i;
-	for (r = q->lo[0]; r < q->hi[0]; r++) for (g = q->lo[1]; g < q->hi[1]; g++) {
-		u8 *d = hp_inv + (r << 10 | g << 5 | q->lo[2]);
-		for (i = n; i; i--) *d++ = (u8)e;
-	}
+	const u32 n = (u32)(q->hi[2] - q->lo[2]), v = e * 0x01010101u;
+	const s32 w = (s32)(n >> 2), t = (s32)(n & 3);
+	u8 *r = hp_inv + ((u32)q->lo[0] << 10 | (u32)q->lo[1] << 5 | q->lo[2]), *d, *g;
+	s32 nr = q->hi[0] - q->lo[0], ng, i;
+	const s32 g1 = q->hi[1] - q->lo[1];
+	for (; nr > 0; nr--, r += 1024)
+		for (g = r, ng = g1; ng > 0; ng--, g += 32) {
+			d = g;
+			for (i = w; i > 0; i--, d += 4) *(u32 *)(void *)d = v;
+			for (i = t; i > 0; i--) *d++ = (u8)v;
+		}
 }
 /* hp_inv from the keys counted; mix: each has its entry there already, else at most 256 entries are made, in hp_clut */
 static void hp_tree(int mix)
 {
 	static struct hp_box st[20], wait[256];
 	struct hp_box q;
-	u32 sp = 1, nw = 0, i, j, t, e, used[8] = { 0, 0, 0, 0, 0, 0, 0, 0 }, c, s[3], top;
+	u32 sp = 1, nw = 0, i, j, t, e, c, s[3], top, *const used = hp_used;
 	int g, sh;
 	if (!hp_n) return;
 	st[0].a = 0; st[0].b = (u16)hp_n; st[0].n = mix ? HP_PTS : 256;
 	for (g = 0; g < 3; g++) { st[0].lo[g] = 0; st[0].hi[g] = 32; }
 	hp_look(st);
+	if (!mix) for (i = 0; i < 8; i++) used[i] = 0;
 	while (sp) {
 		q = st[--sp];
 		if (q.n > 1 && q.b - q.a > 1) {
@@ -133,7 +144,7 @@ static void hp_tree(int mix)
 		if (used[e >> 5] >> (e & 31) & 1) { wait[nw++] = q; continue; }
 		used[e >> 5] |= 1u << (e & 31); hp_clut[e] = c; hp_fill(&q, e);
 	}
-	for (e = 0; nw; e++) if (!(used[e >> 5] >> (e & 31) & 1)) { hp_clut[e] = wait[--nw].c; hp_fill(&wait[nw], e); }
+	for (e = 0; nw; e++) if (!(used[e >> 5] >> (e & 31) & 1)) { used[e >> 5] |= 1u << (e & 31); hp_clut[e] = wait[--nw].c; hp_fill(&wait[nw], e); }
 }
 static void hp_make(int direct)                 /* a frame was scanned: its palette */
 {
@@ -143,11 +154,15 @@ static void hp_make(int direct)                 /* a frame was scanned: its pale
 	if (hp_use != 1) {                              /* the first one, or after others: RGB332 */
 		for (i = 0; i < 256; i++) hp_clut[i] = (i >> 5) * 255 / 7 << 16 | (i >> 2 & 7) * 255 / 7 << 8 | (i & 3) * 85;
 		for (i = 0; i < 32768; i++) hp_inv[i] = (u8)((i >> 12) << 5 | (i >> 7 & 7) << 2 | (i >> 3 & 3));
-		hp_clear(); hp_use = 1; hp_due = hp_new = 0; hp_m0 = hp_sig = hp_hold = hp_cnt = hp_x = hp_n0 = 0;
+		hp_clear(); hp_use = 1; hp_due = hp_new = 0; hp_m0 = hp_sig = hp_hold = hp_cnt = hp_x = hp_n0 = hp_bad = 0;
 	}
 	if (hp_due == 1) {
 		for (hp_g = !hp_h8, i = 0; hp_g && i < 32; i++) hp_g = !((p[i] ^ p[i] >> 4) & 0x0F0F0F);
 		for (i = 0; i < 64; i++) hp_at(hp_key((*cc->rtab)->pal0[0]));               /* the border */
+		if (hp_bad) for (i = 0; i < 256; i++) if (hp_used[i >> 5] >> (i & 31) & 1) {
+			const u32 k = hp_key(hp_clut[i]), w = hp_h[k] + (hp_n0 >> 8);
+			hp_at(k); if (hp_h[k]) hp_h[k] = (u8)(w < 1 ? 1 : w < 255 ? w : 255);
+		}
 		hp_tree(0); hp_new = 1; hp_due = 0;
 	}
 	hp_clear(); hp_h8 = 0;
@@ -166,11 +181,16 @@ static void hp_end(int full)                    /* the frame is drawn */
 	if (full) {
 		e = e * 16 / n; hp_n0 = n; hp_x = 0;
 		if (hp_new) {
-			hp_hold = e * 8 <= hp_was * 7 ? 4 : hp_hold < 64 ? hp_hold * 2 : 64;
-			hp_new = 0; hp_m0 = e; hp_sig = sig; hp_cnt = hp_hold;
+			const int bad = e * 8 > hp_was * 7;
+			hp_bad = bad ? 8 : hp_bad ? hp_bad - 1 : 0;
+			hp_hold = !bad ? 4 : hp_hold < 64 ? hp_hold * 2 + 4 : 64;
+			hp_new = 0; hp_m0 = e; hp_cnt = hp_hold;
 		} else if (sig != hp_sig || hp_due) {
 			if (hp_cnt) hp_cnt--;
-			if (hp_due || (e > 16 && (!hp_cnt || e > hp_m0 + hp_m0 / 4 + 32))) { hp_due = 1; hp_was = e; *cc->last_sig = 0; return; }      /* what is counted stays for hp_make */
+			if (hp_due || (e > (hp_bad ? 192u : 48u) && (!hp_cnt || e > hp_m0 + hp_m0 / 4 + 32))) {        /* what is counted stays for hp_make */
+				hp_due = 1; hp_was = e; hp_sig = sig; *cc->last_sig = 0;
+				return;
+			}
 		}
 	} else if (!hp_new && !hp_due && (hp_x += x) > 2 * hp_n0) {
 		if (hp_cnt) { hp_cnt--; hp_x = 0; } else { hp_due = 2; *cc->last_sig = 0; }
@@ -226,8 +246,8 @@ static void mx_make(int direct)
 	struct xmt *const x = *cc->xm;
 	u32 *const c = direct == 1 ? (*cc->rtab)->refpal : x->clut, i, j, n = 0, e, left = 0, chg = 0;
 	const u32 from = *cc->chip_ecs && !*cc->chip_aga ? 64 : 0;             /* ECS super-hires: the indexes 64-127 are shown, and none below */
-	u16 k[256];
-	u8 u[256];
+	static u16 k[256];
+	static u8 u[256];
 	bd_first(direct);
 	for (i = from; i < 256; i++) if (cc->xum[i >> 3] >> (i & 7) & 1 || (direct == 2 && *xm_at(x, c[i]) == i + 1)) { k[n] = (u16)mx_key(c[i]); u[n++] = (u8)i; }
 	for (j = 0; j < n; j++) {
@@ -259,7 +279,7 @@ static void mx_dec(u8 *p, int n, const u32 *lp)
 	const u8 *s = p, *const t = mx_t;
 	u32 a, i, v = 0;
 	if (!mx_ok) {                                   /* a palette of our own (hp_make): all entries */
-		u16 k[256];
+		static u16 k[256];
 		for (a = 0; a < 256; a++) { k[a] = (u16)mx_key(hp_clut[a]); mx_set(a, a, a); }
 		for (a = 1; a < 256; a++) for (i = 0; i < a; i++) mx_set(a, i, hp_use == 1 ? hp_inv[k[a] + k[i]] : a);
 		mx_ok = 1;
