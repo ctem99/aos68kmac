@@ -81,8 +81,7 @@ def p96_files(path, names):
     else:
         data = read(path, 'Picasso96 2.0')
         if len(data) < 22 or data[2:4] != b'-l' or data[6:7] != b'-':
-            raise Refused('Not accepted: %s (not an LhA archive nor a drawer; Picasso96 2.0 is taken as its Aminet '
-                          'archive or a drawer of its files)' % path)
+            raise Refused('Not accepted: %s (neither the LhA archive nor a drawer of Picasso96 2.0)' % path)
         got = lha_files(path)
         entries = dict((k, k) for k in got)
         load = lambda key: got[key]

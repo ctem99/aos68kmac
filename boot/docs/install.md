@@ -241,7 +241,7 @@ stands on the page Summary in place of Proceed.
 
 | Page | Contents |
 |---|---|
-| Install | "Install Workbench on one or more hard drives", or "Add Compatibility to a Workbench partition": one of the AmigaDOS volumes with S/Startup-Sequence on the hard drives (not those of the CD). The second way partitions and formats nothing and goes to Compatibility with that partition alone; extras that are there are put on again |
+| Install | "Install Workbench", or "Add Compatibility" with a Workbench partition: one of the AmigaDOS volumes with S/Startup-Sequence on the hard drives (not those of the CD). The second way partitions and formats nothing and goes to Compatibility with that partition alone; extras that are there are put on again |
 | Hard Drives | the disks to be partitioned |
 | Partitions | contents, names and sizes of the partitions |
 | Compatibility | the extras of each Workbench partition |
@@ -272,14 +272,15 @@ Continue, which goes back to the first page.
     leaves it unused.
   - List: every partition of all drives, with a number that it keeps on all pages. The mark in the list is the boot partition: it becomes the first
     one of its drive. With several drives that have a Workbench partition the page names the one that is to be the Mac's startup disk.
-  - Contents of the selected partition, in the list beside it: Work (empty, for data), Macintosh (HFS) or a volume of the CD, as often as
+  - Contents of the selected partition, in the list beside it: Work (empty), Macintosh (HFS) or a volume of the CD, as often as
     wanted.
   - Gadgets: New Partition, Delete Partition, Use Entire Drive (equal parts), Name, Size, Fit Sizes. A size that is too small or too large is told in
     its line and below. Fit Sizes corrects it: what is too much is taken from Work and Macintosh, then from the other partitions, from the selected one last.
 - Sizes: a Workbench partition gets twice its files plus 100 MB, in 10 MB steps, at least its files and extras plus 1 % plus 2 MB; Work and
   Mac at least 2 MB. The extras that a volume on the CD has are found by InstallExtras' LIST on its partition there.
 - Compatibility:
-  - Left: the Workbench partitions, "All Workbench Partitions" first when there are more. Right: the extras by group.
+  - Left: the Workbench partitions, "All Workbench Partitions" first when there are more. Right: the extras by group, `*` before the
+    mark of a recommended one; the list is as wide as its widest title beside "installed", at most 7/10 of the page (titles of 30 characters at 640 columns).
   - A click on the mark or the space bar changes it for what is selected on the left ("some": chosen for a part of them); All, None and Recommended do
     so for all extras. An extra brings the one it needs.
   - Essential extras: always chosen, cannot be taken off. Chosen at the start: the essential and the recommended ones, but none whose Unless applies:

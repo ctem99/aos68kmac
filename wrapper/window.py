@@ -789,6 +789,7 @@ class Additions:
                 m.bind('<Enter>', lambda _, a=a: self.tell(a.key))
                 m.bind('<FocusIn>', lambda _, a=a: self.tell(a.key))
                 self.marks[a.key] = m
+        self.win.root.after_idle(lambda: (self.win.root.update_idletasks(), self.win.least()))      # more marks need a higher window
 
     def show(self):
         if not hasattr(self, 'list'): return
