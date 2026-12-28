@@ -646,7 +646,7 @@ table", at address 0 as on a 68000.
   window runs to the line's end and on the next line from 2 up to the stop (past 455: the whole line), the vertical window's first line
   included. A start of 0, 1 or past 455 opens nothing, but on OCS: Denise's counter is not set back on the first lines of a frame there and meets
   each value, so that DIWSTRT $2801 with DIWSTOP $30FF is open from line to line (Minimig rtl/agnus.v 512; vAmigaTS Agnus/DIW/OLDDIW diw10).
-  DIWSTRT, DIWSTOP and DIWHIGH count from their move's place on the line (`ev_clk`).
+  DIWSTRT, DIWSTOP and DIWHIGH count from the colour clock behind their move's (`ev_clk`; vAmigaTS Denise/DIW/DIWH minmax3).
   dw_scan follows the flip-flop through the lines of a scanned frame and notes each window that differs from that of the line before
   (dw_run, 640 at most); vecs_render lays a line out by it. A line has one closed part, the widest; it is colour 0 without sprites. Cost: 0.08 ms
   a scanned frame of 300 moves. Without the module a line has its own registers' window, open to its end. A screen wider than its display
