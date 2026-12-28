@@ -65,7 +65,7 @@ qemu, Quadra 800, build of 2026-12-28, 2026-12-28:
 | Subject | Result |
 |---|---|
 | Desktop | 64 MB and 8 MB of RAM; 640x480 and 1152x870 |
-| Input | mouse, double click, windows of drawers |
+| Input | mouse, double click, windows of drawers; a line typed in the Shell |
 | Program from the desktop | Prefs/Appearance |
 | Volumes | AROS (FFS, read and written), the Mac volume AmigaOS (HFS, read) |
 | Second start, Shut Down | desktop; the Mac off |
