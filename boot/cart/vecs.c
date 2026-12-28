@@ -1187,9 +1187,17 @@ static __attribute__((noinline, optimize("Os"))) int in_stop(u32 pc) { return (p
 static __attribute__((noinline, optimize("Os"))) int l3_seen(u32 pc) { return !l3_new || in_stop(pc); }
 /* the tick's test whether to draw now (vecs_service1, "Draw after graphics' VBlank server"); lines: the lines this tick
  * moved the beam on, pc: where it interrupted the Amiga's code */
+/* INTENA's master bit is off in the interrupted code. exec's Disable() switches it off for some microseconds (timer.device at each GetSysTime), and
+ * no interrupt can come before the code has gone on: a render begun or gone on with there was not left for any, and at its end the next tick found the code
+ * at the same instruction, for the next frame's render. In ProTracker 3.15 a level 6 interrupt came up to 126 ms late so. The code gets
+ * DIS_MAX lines (2 ms) to switch it on again; with it off for longer the program does without interrupts */
+#define DIS_MAX 32
+static u16 dis_l;                            /* the lines it has been off for, as the ticks found it, and one for each */
 /* VERTB is not taken yet; else render_gap counts the lines since it was */
 static __attribute__((noinline, optimize("Os"))) int vb_wait(u32 lines)
 {
+	if (intena & 0x4000) dis_l = 0;
+	else if (!in_render && dis_l <= DIS_MAX) dis_l = (u16)(dis_l + lines + 1);
 	if ((intreq & intena & 0x0020) && (intena & 0x4000)) return 1;
 	render_gap += lines;
 	return 0;
@@ -1199,7 +1207,7 @@ static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 line
 	if (vb_wait(lines)) ipl = 3;                 /* VERTB not taken yet: not now */
 	if (!(render_due && !in_render && (cop_idle & 1 || (dmacon & 0x0280) == 0x0280) && ((ipl < 3 && (render_late || render_gap >= render_line
 	        || in_stop(pc))) || (render_wait = (u16)(render_wait + lines)) > 320))) return 0;
-	return l3_seen(pc);
+	return l3_seen(pc) && (u16)(dis_l - 1) >= DIS_MAX;
 }
 
 /* An interlaced picture: a render draws one field, that of its frame, from the list that ran in it. A frame stays undrawn, and the next one is
@@ -1231,7 +1239,7 @@ static __attribute__((noinline, optimize("Os"))) int rnd_go(int ipl, u32 lines, 
 	if (!rnd_on) return 1;
 	icr_out(ipl);
 	render_wait = (u16)(render_wait + lines);
-	if (!(render_wait > 320 || (ipl < 3 && (render_wait > 8 || !(intena & 0x4000) || !(irq_due() >> rnd_lo)))) || !l3_seen(pc)) return 0;
+	if (!(render_wait > 320 || (ipl < 3 && (render_wait > 8 || !(intena & 0x4000) || !(irq_due() >> rnd_lo)))) || !l3_seen(pc) || (u16)(dis_l - 1) < DIS_MAX) return 0;
 	return ipl > 2 || !(rnd_par | rnd_sl) || (vpos_c + RND_TAIL <= frame_lines && !(beam_rd && beam_lag > 64 && render_wait < 40));
 }
 static void rnd_co(void);

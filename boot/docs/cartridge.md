@@ -833,7 +833,9 @@ table", at address 0 as on a 68000.
   another copper list, asks for the way out, taken before the render's next line. The tick the render was begun in ends there and
   dispatches as any other: the handler has the program's stack and frame, and may switch tasks or never return. A later tick goes on with
   the render: below level 3 with nothing due, after 8 lines all the same, and at level 3 or above after 320 lines. Before that the program has a tick's
-  time behind each level 3 handler (l3_seen). A program that waits for a line, or polls INTREQR, has the render in parts ("A program that waits for a line").
+  time behind each level 3 handler (l3_seen). Code that INTENA's master bit is off for (exec's Disable(), which timer.device calls at each GetSysTime) has up to
+  32 lines to switch it on before a render is begun or gone on with (vecs.c vb_wait, DIS_MAX): no interrupt can be let in there. Drawn at once, one render after
+  another found the code at the same instruction, and in ProTracker 3.15 and 3.61 a level 6 interrupt came up to 126 and 166 ms late, a tone 160 and 180 ms. A program that waits for a line, or polls INTREQR, has the render in parts ("A program that waits for a line").
 
   | Shared with the program's code meanwhile | Rule |
   |---|---|
