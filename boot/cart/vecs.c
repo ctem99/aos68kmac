@@ -1128,15 +1128,15 @@ static u8 beam_hold;
 static u16 beam_see;                 /* the sixteenths of the frame, a bit each */
 static u16 render_wait;
 static u32 render_gap, render_line;  /* render_ok; vecs_render: the last frame's first display line (0: none) */
-/* Where the last VERTB came in (1: asked). A tick just behind the handler's RTE finds the program there still: one tick more before a
- * picture, which may last into the next blank, whose handler would come before the program has seen this one. Agony waits for its count of
- * blanks to be 1, not 1 or more: 5 of 180 passes stood before its title, 0 of 270 since. The same for a render that goes on (rnd_go). */
-static u32 vb_pc = 1;
+/* A level 3 handler was entered (2): the program has a tick's time behind it before a picture is begun or gone on with. That may last
+ * into the next blank, whose handler would come before the program has seen this one's count. Agony waits for its count of
+ * blanks to be 1, not 1 or more: 5 of 180 passes stood before its title. */
+static u8 l3_new;
 /* pc: where a tick interrupted the Amiga's code. That code waits in STOP ($4E72 #imm, 4 bytes: exec's
  * idle loop, $F81472 in 40.063 and 40.068 A1200, $F8147A in A4000) when the stacked pc follows one; read only within pc's own page, which held the
  * instruction before it. */
 static __attribute__((noinline, optimize("Os"))) int in_stop(u32 pc) { return (pc & 0xFFF) >= 4 && *(volatile u16 *)(pc - 4) == 0x4E72; }
-static __attribute__((noinline, optimize("Os"))) int vb_gone(u32 pc) { if (pc != vb_pc || in_stop(pc)) return 1; vb_pc = 1; return 0; }
+static __attribute__((noinline, optimize("Os"))) int l3_seen(u32 pc) { return !l3_new || in_stop(pc); }
 /* the tick's test whether to draw now (vecs_service1, "Draw after graphics' VBlank server"); lines: the lines this tick
  * moved the beam on, pc: where it interrupted the Amiga's code */
 /* VERTB is not taken yet; else render_gap counts the lines since it was */
@@ -1151,7 +1151,7 @@ static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 line
 	if (vb_wait(lines)) ipl = 3;                 /* VERTB not taken yet: not now */
 	if (!(render_due && !in_render && (cop_idle & 1 || (dmacon & 0x0280) == 0x0280) && ((ipl < 3 && (render_late || render_gap >= render_line
 	        || in_stop(pc))) || (render_wait = (u16)(render_wait + lines)) > 320))) return 0;
-	return vb_gone(pc);
+	return l3_seen(pc);
 }
 
 /* An interlaced picture: a render draws one field, that of its frame, from the list that ran in it. A frame stays undrawn, and the next one is
@@ -1185,7 +1185,7 @@ static __attribute__((noinline, optimize("Os"))) int rnd_go(int ipl, u32 lines, 
 	if (!rnd_on) return 1;
 	icr_out(ipl);
 	render_wait = (u16)(render_wait + lines);
-	if (!(render_wait > 320 || (ipl < 3 && (render_wait > 8 || !(intena & 0x4000) || !(irq_due() >> rnd_lo)))) || !vb_gone(pc)) return 0;
+	if (!(render_wait > 320 || (ipl < 3 && (render_wait > 8 || !(intena & 0x4000) || !(irq_due() >> rnd_lo)))) || !l3_seen(pc)) return 0;
 	if (!beam_rd || !beam_pc || rnd_see > 320) return 1;
 	beam_rd = 0; rnd_see = (u16)(rnd_see + lines);
 	return 0;
@@ -1265,6 +1265,7 @@ static __attribute__((noinline)) int disp_take(int b)
 	if (b == 3 && pend_a) deliv_a = 1;
 	if (b == 13 && pend_b) deliv_b = 1;
 	if (b == 5) vbl_pend = 0;
+	if (alev[b] == 3) l3_new = 2;
 	irq_soft &= (u16)~(1u << b);
 	return disp_set(b);
 }
@@ -1638,7 +1639,6 @@ int vecs_service(int ipl, u32 pc, u32 fv)
 	in_tick++;
 	if (!nest) paula_t0 = t0;
 	r = vecs_service1(ipl, pc, fv);
-	if (r == 5) vb_pc = pc;
 	in_tick--;
 	if (!nest) {
 		if (ipl < 2) wait_did = 0;
@@ -1862,6 +1862,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		 * without either when the frame before passed its wait undrawn (render_late: code at level
 		 * 3 or above from there to its end); or after 320 lines of waiting (render_wait; it restarts
 		 * at each frame, so only while every second frame is drawn). */
+		if (l3_new && ipl < 3 && !in_render) l3_new--;
 		if (rnd_on ? (vb_wait(lines), !in_render && rnd_go(ipl, lines, pc)) : render_ok(ipl, lines, pc) && fld_ok()) rnd_run(ipl);
 	}
 	if (!BEAM_STOPPED()) {                   /* ERSY: the counters stand (beam_live) */
@@ -2041,7 +2042,6 @@ static __attribute__((noinline, optimize("Os"))) int wait_take(int ipl, u32 pc)
 	if (pc != wait_pc) { wait_pc = pc; wait_did = 0; }
 	b = due_at(ipl, (u16)(irq_due() & (~wait_did | irq_soft) & (blt.on == 3 ? 0x3FBF : 0x3FFF)));
 	if (b >= 0) wait_did |= (u16)(1u << b);
-	if (b == 5) vb_pc = pc;
 	return b;
 }
 /* at the start: timer 1 free-running, so that a read of its counter (HWProbe's REGS) takes the flag for 84 ms at the most */
