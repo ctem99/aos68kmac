@@ -81,7 +81,7 @@ partition and the drives record beside it (bootmenu.c, SaveSettings, line 3829).
 
 1. Size and depth the Mac has now: in a Shell `C:Search S:Probe/DAFB_default.txt "Frame buffer"` shows them, for example
    "640 x 480, 8 bit" (the report is from part A). Note them.
-2. The menu. Click "Hardware Options...". The button beside "Display Mode" shows "Automatic (Macintosh Default)". Each click on it
+2. The menu. Click "Hardware Options...". The button beside "Display Mode" shows "Automatic (Macintosh Mode)". Each click on it
    shows the next choice, for example "640x480 32 Bit". Click until it shows the **same size** with another depth (8 Bit, 16 Bit or
    32 Bit). Take no other size. If you clicked past it, click on: the list starts again.
 3. Click "Save". The first page comes back. Off and on, no button held.
@@ -91,7 +91,7 @@ partition and the drives record beside it (bootmenu.c, SaveSettings, line 3829).
    If the screen stays black or unreadable instead: off, note the depth, and leave the other parts: bring the card back. The
    setting is on the card only; without the card the Mac starts as before.
 5. Again from 2 for each other depth of the same size in the list; the depth the Mac had in part A is already measured.
-6. At the end: the menu, "Hardware Options...", Display Mode back to "Automatic (Macintosh Default)", "Save", off and on.
+6. At the end: the menu, "Hardware Options...", Display Mode back to "Automatic (Macintosh Mode)", "Save", off and on.
 
 ## D. Cache settings (two starts)
 

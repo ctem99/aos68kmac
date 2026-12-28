@@ -480,7 +480,7 @@ static VOID  Places(VOID);
 #define MSG_HW_MINIMUM         "Minimum"
 #define MSG_HW_STANDARD        "Standard"
 #define MSG_HW_DISPLAY         "Display Mode"
-#define MSG_HW_MACMODE         "Macintosh Default"
+#define MSG_HW_MACMODE         "Macintosh Mode"
 #define MSG_HW_DISPLAY_INFO    "(Display Mode: used at the next Macintosh startup after Save)"
 #define MSG_HW_DISPLAY_INFO2   "(Display Mode, Chip Set Display: used at the next Macintosh startup after Save)"
 #define MSG_HW_NONVRAM         "(CD32 saved games are lost at a restart: no file \"CD32 NVRAM\" on the boot disk)"

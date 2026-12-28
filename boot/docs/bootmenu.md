@@ -38,7 +38,7 @@ Added page Hardware Options:
 | Picasso96 | Enabled, Disabled |
 | Paula | "Paula levels" below |
 | Display Updates | Automatic (By Render Time), Every Frame, Every Second Frame: how often the Amiga display is drawn onto the Mac screen; HWINFO[14], the cartridge's render divisor ("Display Updates Automatic" below). The program's frames, interrupts and beam position stay at 50 Hz |
-| Display Mode | Macintosh Default, or one of the Mac video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM |
+| Display Mode | Macintosh Mode, or one of the Mac video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM |
 | Chip Set Display | on a Mac with a further display ("Chip Set Display" below) |
 | Line above the buttons | shown when Chip Set CD32 is chosen and the startup disk has no file for its saved games (cartridge.md "Chip set CD32", NVRAM) |
 
@@ -168,7 +168,7 @@ drives record (drives.md "Drives record"). The resolution is one header for stag
 | CD Audio | Macintosh Sound |
 | Memory | Maximum |
 | Picasso96 | Enabled with a video chip and more than 512 KB of video RAM (the video sResource's MinorLength: 960 KB at 640x480 with 1 MB), else Disabled |
-| Display Mode | Macintosh Default: the mode the ROM chose from the monitor sense lines |
+| Display Mode | Macintosh Mode: the mode the ROM chose from the monitor sense lines |
 | Floppy drives | as many as disks are given, at least 2 |
 | Joystick Layer, Layout | Disabled, CD32 |
 | Debug Console, Baud Rate | Enabled (Disabled with a MIDI interface on the printer port), 9600 |

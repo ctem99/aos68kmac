@@ -57,7 +57,7 @@ TEXT = {
     'volume': 'Volume Image...', 'work': 'Work (empty, for data)', 'mac': 'Macintosh (HFS)', 'unformatted': 'Not formatted', 'addimage': 'Add Image...',
     'volume.file': 'Volume image', 'volume.is': '%s (%s)', 'part.text': 'Partition %d: %s\n%s', 'part.none': 'not formatted',
     'bar.mac': 'Macintosh part', 'bar.free': 'Unused', 'bar.lost': 'Above 4 GB, not for AmigaOS', 'bar.mb': '%d MB', 'bar.part': '%d %s',
-    'part.files': '%d MB in use', 'part.empty': 'empty', 'part.mac': 'Macintosh volume, empty', 'left': '%d MB unused', 'nosize': 'not a number of MB', 'unread': 'Volume image: not read', 'part': 'partition %d (%s)',
+    'part.files': '%d MB in use', 'part.empty': 'empty', 'part.mac': 'Macintosh, empty', 'left': '%d MB unused', 'nosize': 'not a number of MB', 'unread': 'Volume image: not read', 'part': 'partition %d (%s)',
     'boots': '%s. Boot partition: %s',  'macwrites': 'The volumes with a startup write to the Macintosh volumes.',
     # the additions
     'allparts': 'All Volumes', 'star': '%s *', 'needs': '%s. Needs: %s', 'always': '%s. Always installed', 'lacks': '%s. %s', 'is.in': '%s. On the volume already',
