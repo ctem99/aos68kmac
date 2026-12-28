@@ -684,13 +684,13 @@ u32 trap_fr;                                           /* the frame of the write
  * blt.on 3: rows are left; 4: none, the finish is to be noted.
  * BLTEN or DMAEN cleared stops the blitter, "Blitter DMA enable" ([HRM] A, DMACON), and BBUSY stays: blt.on 2, .end since when, .hw what is
  * to be moved, 0 when only .n clocks of its time are left (blit_dma, at every write of DMACON, the copper's too). */
-extern void co_new(void), co_sw(void);                 /* cart.S */
+static u32 blt_sp;                                     /* co_sw's cell */
 extern u16 blt_al[];
 #define PARK_N 8
 static struct park { u32 pc, fr; } park[PARK_N];
 static __attribute__((noinline, optimize("Os"))) void blit_gap(void)
 {
-	if (blt.on == 3) co_sw();
+	if (blt.on == 3) co_sw(&blt_sp);
 	else if (macser_rx) macser_rx();
 }
 void ir_show(void) { CW(0x01E) = intreq; }
@@ -747,7 +747,7 @@ static __attribute__((noinline, optimize("Os"))) void blit_fin(void)
 /* the rows to the next gap; IPL 6 or 7 */
 __attribute__((noinline, optimize("Os"))) void blit_step(void)
 {
-	co_sw();
+	co_sw(&blt_sp);
 	if (macser_rx) macser_rx();
 	if (blt.on == 4) blit_fin();
 }
@@ -792,7 +792,7 @@ static __attribute__((noinline, optimize("Os"))) int blit_long(u32 con0, u32 con
 	if ((h <= 32 && h * (int)w <= 4096) || con1 & 1 || b->ipl > 5 || F16(0) & 0xC000) return 0;
 	if (*(volatile u8 *)(frame + 6) >> 4 == 7 && *(volatile u8 *)(frame + 0x0C) & 0xF0) return 0;
 	b->on = 3;
-	co_new();                                      /* to the first gap: the registers' values are taken, the pointers go to the end */
+	co_new(&blt_sp, blit_co, (u32)istack + CO_BLIT);       /* to the first gap: the registers' values are taken, the pointers go to the end */
 	if (con1 & 2) h = -h;
 	for (i = 0, con0 <<= 20; i < 4; i++, con0 <<= 1) if ((s32)con0 < 0) CRL(bl_ptr[i]) += (u32)(h * ((int)w + (s16)CR(bl_mod[i])));
 	b->go = 1; irq_new = -1;                       /* to blit_gaps at the trap's end */

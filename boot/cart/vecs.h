@@ -112,7 +112,7 @@ int aga_setcol(u32 *pal, u32 n, u16 v, u16 bplcon3, u16 bplcon2);
 extern u8 spr_arm;                  /* sprites armed by CPU writes (chip.c custom_write) */
 extern u16 spr_clx;                 /* collisions of the frame being rendered (CLXDAT bits) */
 extern u16 *spr_sv;                 /* the sprites' line, in exec memory (vecs.c rnd_alloc) */
-void spr_frame(const u16 *r);
+void spr_frame(const u16 *r, u32 arm);
 void spr_fmode(u16 f);
 void spr_move(u16 reg, u16 v);
 #define SPR_NP 31                        /* sprite.c: entries of a line, the 8 sprites and pieces */
@@ -122,6 +122,8 @@ extern u8 *spr_cq;                       /* sprite.c Collisions on demand */
 extern int spr_cqm;
 extern u32 *spr_ent;                     /* in exec memory (vecs.c rnd_alloc) */
 void spr_cut(u16 reg, u16 v, int p);
+void spr_bank(u16 v, int p);
+extern u8 spr_c4;
 int spr_cut_end(void);
 extern int spr_ln;                      /* the line of spr_move's moves */
 int spr_dma(int y, int on);
@@ -174,6 +176,8 @@ extern u8 paula_mixer, paula_level;          /* paula_level: autocfg.h PAULA_* *
 /* the last blit's finish (chip.c blit_start); on: 1 under way, 2 waits for its DMA, 3 its rows are being moved; hw: lines << 16 | words, 0: only
  * its time is left; ipl: its program's, 8: the copper's; try: vecs.c ev_next; n: its time; hw to n are part of a save state (sav.c); fr: the frame of the program that waits for its rows; mk: the rows between two gaps, less 1;
  * go: vecs.c blit_gaps; -1 while a gap is open */
+extern u8 rnd_on;                                /* vecs.c: a render is begun and not through */
+void rnd_drop(void);                             /* vecs.c: it is given up */
 extern struct blt { u32 end, irq, pc, hw; u8 on, hold, try, ipl; u32 n, fr; u8 mk; signed char go; } blt;
 _Static_assert(__builtin_offsetof(struct blt, go) == 29, "cart.S FIRSTINSN");
 #define BLT ({ struct blt *b_; __asm__("lea blt,%0" : "=a"(b_)); b_; })          /* its address in a register: short code */
@@ -195,6 +199,9 @@ void vbr_init(void);
 #define IST_SIZE   16384                         /* istack (vbr.c): bytes, cart.S ISTACK_SIZE */
 #define IST_FILL   0x4953544Bu                   /* 'ISTK': istack's fill pattern */
 #define IST_CANARY 16                            /* longs at its bottom: the canary (64 bytes) */
+#define CO_BLIT    (IST_CANARY * 4 + 2048)       /* a long blit's rows run below this offset in it, */
+#define CO_RND     (CO_BLIT + 6144)              /* a render below this one (cart.S co_new); the handlers have the rest */
+extern void co_new(u32 *sp, void (*fn)(void), u32 top), co_sw(u32 *sp);
 extern u32 istack[], ist_deep, ist_over_c;
 #ifndef RELEASE
 extern u32 ist_reent[6];                         /* cart.S: ISTACKM slots entered while in use */
