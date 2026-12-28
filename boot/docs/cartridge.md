@@ -332,7 +332,8 @@ table", at address 0 as on a 68000.
   line on, for the whole of that line. The picture is drawn in one go, mostly before the frame's own writes come: the list drawn has
   those of the frame before, for each register that was written at the same lines (8 at most between two frames) in two frames or more,
   and where that makes a difference. A write that comes once, or at another line in each frame, holds for the
-  whole frame, as one in the vertical blank does. A handler that comes late counts from the line of its COPER, or from line 0 for
+  whole frame, as one in the vertical blank does. A COPER handler's write on the line of the copper's INTREQ move comes behind the copper's moves of that
+  line: where the copper moves the same register there past the line's start, it shows from the next line on. A handler that comes late counts from the line of its COPER, or from line 0 for
   VERTB, by the VIA clock since it was entered. Writes that follow one another within 89 us are a burst and count from the line of its
   first, until a register comes again: a trapped write takes about 20 us, many times an Amiga's, so a palette loaded by a handler
   would come over a hundred lines. A write of the program's main code whose line a redraw hides is no evidence, and the last

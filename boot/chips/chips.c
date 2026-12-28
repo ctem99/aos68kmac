@@ -1027,8 +1027,9 @@ static u32 lc_top(const struct cev *ev, u32 k, const u16 *r, u32 hs, u16 *c)
  * begins another, but for BPLCON3 and a colour's low bits: these make one with the first. A colour is noted with all its bits,
  * by its number in the palette, and cw_merge sets bank and LOCT for it, so that no register needs another one's writes beside
  * its own. A write off by a line or so from frame to frame (CW_FAR for a program that sees the beam move only with the ticks)
- * stays where it was. A write whose line a long redraw hides is no evidence (cw_bad): a handler that finds VERTB and COPER both,
- * and a program that goes on just after the redraw. A register without its writes is forgotten after CW_MISS / 4 frames,
+ * stays where it was. A COPER handler's write on the line of the move that raised the interrupt (CW_AFT) comes behind the copper's moves
+ * of that line, so where the copper moves the same register there past the line's start it shows from the next line on.
+ * A write whose line a long redraw hides is no evidence (cw_bad): a handler that finds VERTB and COPER both, and a program that goes on just after the redraw. A register without its writes is forgotten after CW_MISS / 4 frames,
  * CW_MISS when they were redrawn at length.
  * cw_merge sets the frame's top: what the registers held before the frame's own writes, or what the copper left in them when
  * its last move came after the last frame's writes. cw_back puts the cells and the palette back as they are now. */
@@ -1041,6 +1042,7 @@ static u32 lc_top(const struct cev *ev, u32 k, const u16 *r, u32 hs, u16 *c)
 #define CW_MISS 16
 #define CW_LONG 100                             /* lines: a redraw that hides the program's own time */
 #define CW_NONE 0xFFFF
+#define CW_AFT 0x80                             /* in tol */
 #define CW_C 256                                /* keys: the cell's number, for a colour 256 + its number in the palette */
 #define CW_SPR 0xA0                             /* SPR0POS' key */
 struct cwe { u16 line, val, key, k; u8 tol, w; u32 old, nw; };  /* k: the frame's writes to the key before; w: how many make this one; old, nw: cw_now before, after */
@@ -1099,6 +1101,7 @@ static __attribute__((noinline)) void cw_start(int l3)
 			ln = t <= ln + CW_NEAR ? t : 0;         /* the frame before's */
 		}
 		if ((int)ln >= lo && (int)ln <= hi) {
+			const int aft = l3 && cw_l0 && ln == cw_l0;
 			if (c->fr != f) {
 				cw_f = c = &cw_r[c == cw_r];
 				while (c->l.n) c->cnt[c->l.e[--c->l.n].key] = 0;
@@ -1107,6 +1110,7 @@ static __attribute__((noinline)) void cw_start(int l3)
 			bad = !l3 && CW_HID();
 			cw_bc = !bad; cw_bi = c->l.n;
 			cw_tol = cw_bl == 2 || (*cc->vbr_virt0 && !(*(const u16 *)*cc->trap_fr & 0x0700)) ? 1 : CW_FAR;
+			if (aft) cw_tol |= CW_AFT;
 		}
 	}
 	cw_tt = (f << 11 | ln) + 1; cw_bb = (u8)bad;
@@ -1222,7 +1226,7 @@ static void cw_judge(const struct cwr *r, u32 f, u32 w)
 		a = &r->l.e[i];
 		if (cw_st[a->key] != CW_TAKE) continue;
 		b = a->k < cw_top[a->key] ? cw_find(cw_s, a, &j) : 0;
-		cw_add(l, a, b && b->line < a->line && a->line - b->line <= a->tol ? b->line : a->line);
+		cw_add(l, a, b && b->line < a->line && a->line - b->line <= (a->tol & ~CW_AFT) ? b->line : a->line);
 	}
 	for (i = 0; i < cw_s->n; i++) if (cw_st[cw_s->e[i].key] != CW_TAKE && cw_sure[cw_s->e[i].key]) cw_add(l, &cw_s->e[i], cw_s->e[i].line);
 	cw_s = l;
@@ -1256,6 +1260,13 @@ static __attribute__((noinline)) void cw_copper(const struct cev *ev, u32 nev, c
 		cw_cl[k] = ev->line;
 	}
 }
+/* 1: e comes behind a move of the copper to its register on its line; ev[j]: the copper's first there past the line's start */
+static int cw_aft(const struct cwe *e, const struct cev *ev, u32 j, u32 nev)
+{
+	const u32 reg = e->key < CW_C ? e->key * 2u : 0x180 + (e->key & 31) * 2;
+	if (e->tol & CW_AFT) for (; j < nev && ev[j].line == e->line; j++) if (EV_REG(ev[j]) == reg) return 1;
+	return 0;
+}
 /* most frames of most programs have nothing to put among the copper's moves: that is found by the writes kept alone, and
  * cw_copper called only when the copper moves one of their registers (cw_ht) or a list is made */
 static const struct evl *cw_merge(const struct cev *ev, u32 nev, u16 *r)
@@ -1265,7 +1276,7 @@ static const struct evl *cw_merge(const struct cev *ev, u32 nev, u16 *r)
 	struct cwr *c = cw_f, *p = &cw_r[c == cw_r];
 	const struct cwe *a, *b;
 	const u32 f = *cc->ci_frame, w = cw_b1 - cw_b0 > CW_LONG ? 1 : 4;
-	u32 i, j, k, m, n, t, v, arm, c2, c3, w3, lo, any = 0, cop;
+	u32 i, j, k, m, n, t, v, arm, c2, c3, w3, lo, any = 0, cop, aft = 0, g = 0;
 	cw_ev = ev; cw_en = nev;
 	cw_b0 = cw_b1 = CW_LINES;
 	cw_go = cw_bl && (u16)(cw_t2 - bmc->t2()) < CW_GAP;
@@ -1335,15 +1346,17 @@ static const struct evl *cw_merge(const struct cev *ev, u32 nev, u16 *r)
 	if ((cw_slot = *cc->cl_s) != 0) { if (cw_slot->ev != (bf_ev ? bf_ev : ev)) cw_slot++; cw_slot->sok = 0; }
 	/* among the copper's moves, behind those that count for the whole of the same line; the values this frame's, if made */
 	c3 = c2 = r[0x106 >> 1];                        /* BPLCON3 as it is there; as the list has it */
-	for (i = j = n = 0, t = ~0u; i < cw_s->n; i = m) {
-		const u16 ln = cw_s->e[i].line;
-		for (; j < nev && (ev[j].line < ln || (ev[j].line == ln && EV_AT(ev[j]) <= 28)); j++) {
+	for (i = j = n = 0, t = ~0u; i < cw_s->n; i = aft ? i : m) {      /* aft: the line once more, for those behind its moves */
+		const u32 on = cw_s->e[i].line, ln = on + aft, late = aft;
+		for (; j < nev && (ev[j].line < ln || (ev[j].line == ln && !late && EV_AT(ev[j]) <= 28)); j++) {
 			if (EV_REG(ev[j]) == 0x106) c2 = c3 = ev[j].val;
 			cw_l.e[n++] = ev[j];
 		}
-		for (lo = 0; lo < 3; lo++) for (m = i; m < cw_s->n && cw_s->e[m].line == ln; m++) {     /* registers, colours, their low bits */
+		if (!late) for (g = j, m = i; m < cw_s->n && cw_s->e[m].line == on; m++) aft |= cw_st[cw_s->e[m].key] == CW_TAKE && cw_aft(&cw_s->e[m], ev, g, nev);
+		else aft = 0;
+		for (lo = 0; lo < 3; lo++) for (m = i; m < cw_s->n && cw_s->e[m].line == on; m++) {     /* registers, colours, their low bits */
 			a = &cw_s->e[m]; k = a->key;
-			if (cw_st[k] != CW_TAKE || (k < CW_C) != !lo) continue;
+			if (cw_st[k] != CW_TAKE || (k < CW_C) != !lo || ((aft | late) && (u32)cw_aft(a, ev, g, nev) != late)) continue;
 			if (c && c->cnt[k] > a->k && (b = cw_find(&c->l, a, &t)) && b->w >= a->w) a = b;
 			if (!lo) {
 				if (k == 0x106 >> 1) c2 = c3 = a->val;
