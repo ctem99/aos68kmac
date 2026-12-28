@@ -634,8 +634,7 @@ static RC_COLD void rnd_check(void)
 static void rnd_alloc(void), sig_alloc(void), mb_alloc(void);
 static void fill_screen(u16 c12);
 static void clut_rgb332(void);
-int clut_own;                       /* AGA build, 8-bit DAFB video: the cartridge loads the CLUT itself */
-static u8 clut_dafb;                /* 8-bit DAFB video: clut_own follows the chip set (vecs_init, chip_live) */
+int clut_own;                       /* 8-bit DAFB video: the cartridge loads the CLUT itself */
 
 /* ---- per-tick service, called from l6_handler at IPL 6 ----
  * Returns the INTREQ bit to dispatch into exec now (5 VERTB, 3 PORTS, 13 EXTER), or -1. */
@@ -3372,8 +3371,7 @@ static COLD void boot_settings(void)
 }
 
 /* chip set changed while programs run (vbr.c rec_take: a program record's Chip Set at the takeover, the boot's at the
- * return): what a start derives from the chip set follows (vecs_init): the beam (beam_set), DENISEID, Lisa's BPLCON3/BPLCON4 when AGA comes
- * in, and on 8-bit DAFB video who loads the CLUT (clut_own), with the RGB332 CLUT back for OCS and ECS */
+ * return): what a start derives from the chip set follows (vecs_init): the beam (beam_set), DENISEID, Lisa's BPLCON3/BPLCON4 when AGA comes in */
 COLD void chip_live(int set)
 {
 	int was = chip_aga;
@@ -3389,7 +3387,6 @@ COLD void chip_live(int set)
 	__asm__ volatile("move.w %0,%%sr" :: "d"(sr) : "memory");
 	CW(0x07C) = chip_aga ? 0x00F8 : chip_ecs ? 0xFFFC : 0x0009;
 	if (chip_aga && !was) { CW(0x106) = 0x0C00; CW(0x10C) = 0x0011; }
-	if (clut_dafb) { clut_own = chip_aga; if (!clut_own) clut_rgb332(); }
 }
 
 /* Agnus PAL or NTSC (boot settings HWINFO[17] bit 2, the bench's "agnus=ntsc", a program record's Agnus at the
@@ -3452,10 +3449,8 @@ COLD void vecs_init(void)
 	}
 	logf_("[vecs] resident init: fb \010 \004x\004 depth \002 row \004 scc \010\n", fb, fbw, fbh, fbdepth, fbrow, scc);
 	/* 8-bit built-in video (DAFB: qemu q800, Quadra 700/800/900/950, Centris/Quadra 610/650 by Gestalt
-	 * machine type): the CLUT is set to RGB332 here for every chip set, and with AGA the renderer then
-	 * loads it itself (clut_own, clut_load()). Not only the loader's CLUT: after a ColdReboot (Early
-	 * Startup Control "Use", chip set AGA -> ECS/OCS) the DAFB still held the AGA session's own palette,
-	 * so the ECS/OCS renderer's RGB332 pixels showed the wrong colours (Workbench background black). */
+	 * machine type): the CLUT is set to RGB332 here, for what is drawn before the renderer loads it itself (clut_own,
+	 * clut_load()): after a ColdReboot the DAFB still holds the last session's palette. */
 	if ((fb >> 24) == 0xF9) {
 		u32 m = have_hw ? HWINFO[11] : 35;
 		if (m == 20 || m == 22 || m == 26 || m == 30 || m == 35 || m == 36 || m == 52 || m == 53) {
@@ -3465,7 +3460,7 @@ COLD void vecs_init(void)
 			 * HardwarePrivateEqu.a DAFB_VidBaseHi/Lo). */
 			*(volatile u32 *)0xF9800000 = ((fb - 0xF9000000u) >> 9) & 0xFFF;
 			*(volatile u32 *)0xF9800004 = ((fb - 0xF9000000u) >> 5) & 15;
-			if (fbdepth == 8) { clut_dafb = 1; clut_own = chip_aga; clut_mode = 1; clut_rgb332(); }
+			if (fbdepth == 8) { clut_own = 1; clut_mode = 1; clut_rgb332(); }
 		}
 	}
 	RTGINFO[1] = fb; RTGINFO[2] = fbrow; RTGINFO[3] = fbw; RTGINFO[4] = fbh; RTGINFO[5] = fbdepth;   /* P96 Mac.card */
@@ -3550,14 +3545,18 @@ COLD void vecs_init(void)
 /* Device pixel for a 24-bit colour. Depth 24 (qemu bootinfo) and 32 are 32-bit xRGB; 16 is x1555;
  * 8 uses the RGB332 CLUT (clut_mode 1: set by the loader, or by clut_rgb332() here) else the Mac
  * standard CLUT (6x6x6 cube at 0..214 from white, black at 255); 4/2 use the loader's gray ramp
- * (clut_mode 2, 0 = black) else the Mac default (0 = white); 1 is Mac mono (1 = black). */
+ * (clut_mode 2, 0 = black) else the Mac default (0 = white); 1 is Mac mono (1 = black). clut_inv: the entries of the
+ * chips' module's own palette by colours of 5 bits a gun, while that is in the CLUT (chips/chips.c "colours on 8-bit video"), else 0. */
+static const u8 *clut_inv;
+static __attribute__((noinline, optimize("Os"))) u32 px16(u32 c) { return ((c >> 19 & 31) << 10) | ((c >> 11 & 31) << 5) | (c >> 3 & 31); }
 u32 pix24(u32 c)
 {
 	u32 r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, l;
 	switch (fbdepth) {
 	case 32: case 24: return c & 0x00FFFFFF;
-	case 16: return ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+	case 16: return px16(c);
 	case 8:
+		if (clut_inv) return clut_inv[px16(c)];
 		if (clut_mode == 1) return (r >> 5) << 5 | (g >> 5) << 2 | (b >> 6);
 		{       /* Mac standard 8-bit CLUT: cube 0..214 (no black), ramps 215..254, black 255 */
 			u32 i = (5 - (r * 5 + 127) / 255) * 36 + (5 - (g * 5 + 127) / 255) * 6 + (5 - (b * 5 + 127) / 255);
@@ -3575,7 +3574,7 @@ static u32 pix(u16 c)                                      /* 12-bit Amiga colou
 	return pix24(hi | (hi >> 4));
 }
 
-/* CLUT of the built-in video, AGA build in 8-bit mode (clut_own). DAFB: write 0 to $F9800200 to
+/* CLUT of the built-in video in 8-bit mode (clut_own). DAFB: write 0 to $F9800200 to
  * reset the index, then R,G,B bytes per entry to $F9800213 (Linux drivers/video/fbdev/macfb.c
  * dafb_setpalette; qemu hw/display/macfb.c); the index only restarts from 0, so entries 0..last
  * changed are written. Two states, chosen per frame in vecs_render:
@@ -3587,9 +3586,9 @@ static u32 pix(u16 c)                                      /* 12-bit Amiga colou
  *     colours in its shown indexes: the frame's first palette at its own indexes, each other colour
  *     in an index no line shows (xm_build), a line whose palette differs from the first maps its
  *     pixels through xm->map (only the changed indexes differ from their own) before the copy;
- *   mapped: a fixed RGB332 CLUT and the nearest entry per pixel, for what one CLUT cannot show:
- *     HAM, and frames whose palette changes take more colours than the CLUT has. Lossy (8 levels
- *     red/green, 4 blue), like the OCS build. */
+ *   mapped: 256 colours made from the frame's and the nearest entry per pixel, for what one CLUT cannot show:
+ *     HAM, and frames whose palette changes take more colours than the CLUT has (chips/chips.c "colours on
+ *     8-bit video"). Without the chips' module RGB332: 8 levels red and green, 4 blue. */
 #define DAFB_RESET (*(volatile u32 *)0xF9800200)
 #define DAFB_LUT   (*(volatile u8 *)0xF9800213)
 static u32 *clut_cur;                   /* the CLUT's colours, in rtab; none (0) before rnd_alloc: each load is then a whole one */
@@ -3612,8 +3611,8 @@ static void clut_load(const u32 *rgb)
 	clut_valid = clut_cur != 0;
 }
 /* the Chunky module's colours (chunky/chunky.c), whatever the CLUT holds: rgb the pixels' own, 0 RGB332 */
-COLD void clut_set(const u32 *rgb) { clut_valid = 0; clut_direct = rgb != 0; clut_load(rgb); }
-static void clut_rgb332(void) { if (!clut_valid || !clut_332) clut_load(0); }
+COLD void clut_set(const u32 *rgb) { clut_inv = 0; clut_valid = 0; clut_direct = rgb != 0; clut_load(rgb); }
+static void clut_rgb332(void) { clut_inv = 0; if (!clut_valid || !clut_332) clut_load(0); }
 
 /* The frame CLUT (above): clut its entries, ht a hash from a colour to its entry + 1 (0: none), m0 the index -> entry
  * map at the first display line, map the one of the line being drawn (xm_nd: its indexes that differ from their own;
@@ -3623,7 +3622,8 @@ static void clut_rgb332(void) { if (!clut_valid || !clut_332) clut_load(0); }
  * frame's lines can show (xm_used) */
 static struct xmt *xm;                  /* behind rtab (rnd_alloc) */
 static u8 xum[32];
-static int xm_nd, xm_nd0, xm_ehb, xm_dn, xm_fresh, xm_two;
+static u32 xum_h, xum_p;                 /* of the indexes 32-63: those shown as half colours, those shown as their own (by line) */
+static int xm_nd, xm_nd0, xm_ehb, xm_eh, xm_dn, xm_fresh, xm_two;      /* xm_ehb: the first display line has half colours; xm_eh: the line of map */
 static u32 xm_key;                      /* xm_used: the setup of the line before (~0: none) */
 static __attribute__((noinline, optimize("Os"))) u16 *xm_at(u32 v)
 {
@@ -4229,7 +4229,7 @@ static void out_line(u32 rowa, int X0, int w, int xs, const u8 *idx, const u32 *
  * standard CLUT, 4 bits a pixel and less): there in 24 bits, and converted on output. */
 #define HAM_OS __attribute__((noinline, optimize("Os", "no-auto-inc-dec")))
 static inline int ham_nat(void) { return fbdepth >= 16 || (fbdepth == 8 && clut_mode == 1); }
-static HAM_OS u32 ham_px(u32 c) { return ham_nat() ? pix24(c) : c; }
+static HAM_OS u32 ham_px(u32 c) { return clut_inv ? px16(c) : ham_nat() ? pix24(c) : c; }      /* clut_inv: keys, to entries by hp_ham */
 /* The same for a line of ham_px pixels, at any depth but 8 bits in the RGB332 CLUT (out_line). */
 static HAM_OS void out_rgb(u32 rowa, int X0, int w, int xs, const u32 *c)
 {
@@ -4280,7 +4280,7 @@ static __attribute__((noinline)) int line_px(u8 *buf, int cap, int wd, int xs, c
 	}
 	return n * b;
 }
-/* super-hires shown 2:1: every other pixel of a line, n kept */
+/* super-hires shown 2:1: every other pixel of a line, n kept (8-bit video with the chips' module: mixed in pairs, chips/chips.c mx_dec) */
 static __attribute__((noinline)) void dec8(u8 *L, int n) { const u8 *s = L; for (; n > 0; n--) { *L++ = *s; s += 2; } }
 static __attribute__((noinline)) void dec32(u32 *L, int n) { const u32 *s = L; for (; n > 0; n--) { *L++ = *s; s += 2; } }
 /* n bytes to the framebuffer at dst (row_move, below; vecs.h) */
@@ -4905,9 +4905,9 @@ static int nplanes(u16 c0, u16 fm)
 }
 /* Extra Half-Brite (HRM: 6 planes, not HAM BPLCON0 bit 11, not dual playfield bit 10; ECS KILLEHB =
  * BPLCON2 bit 9): colour 32+n = colour n with each gun halved. */
-static int is_ehb(u16 c0, u16 c2, int planes) { return planes == 6 && !(c0 & 0x0C00) && !(c2 & 0x0200); }
+static __attribute__((noinline, optimize("Os"))) int is_ehb(u16 c0, u16 c2, int planes) { return planes == 6 && !(c0 & 0x0C00) && !(c2 & 0x0200); }
 static int is_ham(u16 c0, int planes) { return (c0 & 0x0C00) == 0x0800 && (planes == 5 || planes == 6 || planes == 8); }
-static u32 half24(u32 c)
+static __attribute__((noinline, optimize("Os"))) u32 half24(u32 c)
 {
 	if (chip_aga) return (c >> 1) & 0x7F7F7F;
 	c = (c >> 5) & 0x070707;                        /* OCS: the 4-bit gun halved */
@@ -5184,22 +5184,29 @@ static __attribute__((noinline, optimize("Os"))) u32 pl_dat(u32 *b, u16 v)
 static __attribute__((noinline, optimize("Os"))) void xm_used(u16 c0, u16 c2, u16 c3, u16 c4, int np)
 {
 	const u8 *t;
-	u32 n = 1u << np, k, v, kx = (u32)c4 << 16 | (c3 & 0x1C00) << 3 | (u32)np << 9 | (c0 & 0x0C00) >> 3 | (c2 & 0x7F);
+	const u32 eh = (u32)is_ehb(c0, c2, np);
+	if (!chip_aga) {
+		c4 = 0x11;
+		if (chip_ecs && (c0 & 0x0040)) for (int i = 8; i < 16; i++) xum[i] = 0xFF;        /* ecs_shres_pal's */
+	}
+	u32 n = 1u << np, k, v, kx = (u32)c4 << 16 | (c3 & 0x1C00) << 3 | ((u32)np | eh << 3) << 9 | (c0 & 0x0C00) >> 3 | (c2 & 0x7F);
 	if (kx == xm_key) return;                      /* the line before's setup */
 	xm_key = kx;
 	t = (c0 & 0x0C00) == 0x0400 ? dpf_map(c2, c3, c4) : 0;
 	for (k = 0; k < n + 32; k++) {
 		v = k >= n ? ((k - n < 16 ? (u32)c4 >> 4 : c4) & 15) * 16 + ((k - n) & 15) : t ? t[k] : k ^ ((u32)c4 >> 8);
 		xum[v >> 3] |= (u8)(1 << (v & 7));
+		if (v - 32 < 32) *(eh ? &xum_h : &xum_p) |= 1u << (v & 31);
 	}
 	xum[0] |= 1;
 }
 /* The frame CLUT of a frame whose palette changes (vecs_render's frame scan): the first palette p (refpal) at its own
  * indexes, then the colours the moves from xm_k0 up to the last shown line (BPLCON2 and BPLCON3 there: xm_c;
  * replayed in f, fpal) give a shown index, each in a free entry: an index no line shows, then one whose colour an
- * index before it has (that index then shows through the other: m0). EHB frames (xm_ehb): index n + 32 shows half of
- * n's colour, so a move to 32-63 shows nowhere. 0 when the colours do not fit. Last the border's colour bg, when an entry
+ * index before it has (that index then shows through the other: m0). On lines with half colours index n + 32 shows half of
+ * n's colour (xum_h), on the others its own (xum_p); clut and m0 are those of the first line (xm_ehb). 0 when the colours do not fit. Last the border's colour bg, when an entry
  * is left for it (bord_px). */
+static __attribute__((noinline, optimize("Os"))) u32 xm_col(const u32 *f, u32 n, int eh) { return eh && n - 32 < 32 ? half24(f[n - 32]) : f[n]; }     /* index n's colour */
 static __attribute__((noinline, optimize("Os"))) int xm_new(u32 *nf, u32 v)     /* an entry for v; nf[0], nf[1]: the free ones */
 {
 	struct xmt *x = xm;
@@ -5207,7 +5214,7 @@ static __attribute__((noinline, optimize("Os"))) int xm_new(u32 *nf, u32 v)     
 	u32 s;
 	if (*h) return 1;
 	if (nf[0]) s = x->fl[--nf[0]];
-	else if (nf[1]) { s = x->fl[256 - nf[1]--]; x->m0[s] = (u8)(*xm_at(rtab->refpal[s]) - 1); }
+	else if (nf[1]) { s = x->fl[256 - nf[1]--]; x->m0[s] = (u8)(*xm_at(x->clut[s]) - 1); }
 	else return 0;
 	x->clut[s] = v; *h = (u16)(s + 1);
 	return 1;
@@ -5218,27 +5225,26 @@ static __attribute__((noinline, optimize("Os"))) int xm_build(const struct cev *
 	const u32 *p = rtab->refpal;
 	u32 *f = rtab->fpal, n, nf[2] = { 0, 0 }, k = xm_k0;
 	u16 c2 = xm_c[0], c3 = xm_c[1];
-	int last = s_c1, ehb = xm_ehb;
+	int last = s_c1;
 	u16 *h;
 	for (n = 0; n < 512; n++) x->ht[n] = 0;
 	/* free entries: from the front of fl the indexes not shown, from its back those of a colour shown before */
 	for (n = 0; n < 256; n++) {
-		x->clut[n] = f[n] = p[n]; x->m0[n] = (u8)n;
+		f[n] = p[n]; x->clut[n] = xm_col(p, n, xm_ehb); x->m0[n] = (u8)n;
 		if (!(xum[n >> 3] >> (n & 7) & 1)) x->fl[nf[0]++] = (u8)n;
-		else if (*(h = xm_at(p[n]))) x->fl[255 - nf[1]++] = (u8)n;
+		else if (*(h = xm_at(x->clut[n]))) x->fl[255 - nf[1]++] = (u8)n;
 		else *h = (u16)(n + 1);
 	}
+	for (n = 0; n < 32; n++) if ((xum_h >> n & 1 && !xm_new(nf, half24(p[n]))) || (xum_p >> n & 1 && !xm_new(nf, p[32 + n]))) return 0;
 	for (; k < nev && (int)(ev[k].line - EV_LATE(ev[k])) <= last; k++) {
 		u32 r = EV_REG(ev[k]), v = ev[k].val;
 		if (r == 0x104) c2 = (u16)v;
 		else if (r == 0x106) c3 = (u16)v;
 		else if (r >= 0x180 && r < 0x1C0 && aga_setcol(f, (r - 0x180) >> 1, (u16)v, c3, c2)) {
 			n = ((r - 0x180) >> 1) + ((u32)(c3 >> 13) & 7) * 32;
-			if (ehb && n - 32 < 32) continue;
-			for (v = f[n];; n += 32, v = half24(v)) {
-				if (xum[n >> 3] >> (n & 7) & 1 && !xm_new(nf, v)) return 0;
-				if (!ehb || n >= 32) break;
-			}
+			if (xum[8] && !chip_aga) return 0;      /* a register of ECS super-hires: two colours for each other one */
+			if ((n - 32 < 32 ? xum_p >> (n - 32) : (u32)xum[n >> 3] >> (n & 7)) & 1 && !xm_new(nf, f[n])) return 0;
+			if (n < 32 && xum_h >> n & 1 && !xm_new(nf, half24(f[n]))) return 0;
 		}
 	}
 	xm_new(nf, bg);
@@ -5259,25 +5265,26 @@ static void xm_set(u32 n, u8 t)
 	xm_nd += (t != n) - (*m != n); *m = t;
 }
 /* before a line is drawn: map made from m0 once a frame, then each noted index to its colour's entry in the line
- * palette f, else (a colour of the lines past the last shown one) to the first palette's; frame 1: a new frame */
-static __attribute__((noinline, optimize("Os"))) void xm_line(const u32 *f, int frame)
+ * palette f, else (a colour of the lines past the last shown one) to the first palette's; ehb: the line has half colours;
+ * frame 1: a new frame */
+static __attribute__((noinline, optimize("Os"))) void xm_line(const u32 *f, int ehb, int frame)
 {
 	struct xmt *x = xm;
-	u32 n, v;
+	u32 n;
 	if (frame || !xm_fresh) {
 		for (n = 0; n < 32; n++) x->db[n] = 0;
 		if (frame) { xm_dn = 0; xm_fresh = 0; return; }
 		for (n = 0; n < 256; n++) x->map[n] = x->m0[n];
-		xm_nd = xm_nd0; xm_fresh = 1; xm_two = 0;
+		xm_nd = xm_nd0; xm_fresh = 1; xm_two = 0; xm_eh = xm_ehb;
 	}
+	if (ehb != xm_eh) { xm_eh = ehb; for (n = 0x180; n < 0x1C0; n += 2) xm_mark(n, 0x2000); }
 	while (xm_dn) {
 		n = x->dl[--xm_dn];
 		x->db[n >> 3] &= (u8)~(1 << (n & 7));
-		if (xm_ehb && n - 32 < 32) continue;
-		for (v = f[n];; n += 32, v = half24(v)) {
-			u16 s = *xm_at(v);
+		for (;; n += 32) {
+			u16 s = *xm_at(xm_col(f, n, ehb));
 			xm_set(n, s ? (u8)(s - 1) : x->m0[n]);
-			if (!xm_ehb || n >= 32) break;
+			if (!ehb || n >= 32) break;
 		}
 	}
 }
@@ -5362,8 +5369,8 @@ static __attribute__((noinline, optimize("Os"))) void ovl_put(u32 ra, u32 bg, u3
 static __attribute__((noinline, optimize("Os"))) void ovl_draw(u32 bg, u32 bg24)
 {
 	u32 i, x, fg;
-	if (clut_direct && clut_cur) {                       /* pixels are CLUT indexes: the entry farthest from entry 0 */
-		u32 b = lum(clut_cur[0]), best = 0;
+	if ((clut_direct || clut_inv) && clut_cur) {         /* pixels are CLUT entries: the one farthest from the background's */
+		u32 b = lum(clut_cur[(u8)bg]), best = 0;
 		for (i = fg = 0; i < 256; i++) { x = lum(clut_cur[i]); x = x > b ? x - b : b - x; if (x > best) { best = x; fg = i; } }
 	} else fg = pix24(lum(bg24) > 383 ? 0 : 0xFFFFFF);
 	ovl_put(fb + rlim * fbrow, bg, fg);
@@ -5724,6 +5731,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		int yy, chg = -1, ehb0 = 0, ehbm = 0, colev = 0, shr0 = 0, vw = 0;
 		u32 k = 0, bp = dma0;
 		for (i = 0; i < 32; i++) xum[i] = 0;
+		xum_h = xum_p = 0;
 		xm_key = ~0u;
 		last_esig = esig; scan_ssig = ssig; last_gen = pal_gen;
 		s_firstp = s_lastp = s_c0 = s_c1 = -1; s_early = s_fc0 = 0; s_ham = 0; s_sfm = r[0x1FC >> 1]; s_bg24 = aga_pal[0];
@@ -5787,9 +5795,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		if (chip_ecs && !chip_aga) ecs_shres_pal(T->refpal, T->refpal);                                  /* ECS super-hires */
 		/* the frame's own last colours, which the next one begins with (pal0): a change behind last_gen. One the CPU has written meanwhile stands */
 		if (colev) for (i = 0; i < 256; i++) if (aga_pal[i] != T->fpal[i] && aga_pal[i] == T->pal0[i]) { aga_pal[i] = T->fpal[i]; pal_gen++; }
-		/* a palette that changes down the frame: the frame CLUT when its colours fit (fpal free from here) */
+		/* a palette that changes down the frame: the frame CLUT when its colours fit, half colours on some lines too (fpal free from here) */
 		xm_ehb = ehb0;
-		s_xm = clut_own && xm && s_multi && !s_ham && !ehbm && xm_build(ev, nev, s_bg24);
+		s_xm = clut_own && xm && s_multi && !s_ham && xm_build(ev, nev, s_bg24);
 		clut_chk = 1;
 	}
 	firstp = s_firstp; lastp = s_lastp;
@@ -5805,9 +5813,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	if (!fb || !rgbl) { rec_ok = 0; return; }
 	direct = !clut_own || s_ham ? 0 : !s_multi ? 1 : s_xm ? 2 : 0;          /* 2: the frame CLUT */
 	if (lace_frame) direct = fld_clut(direct);
-	bd = co && clut_chk ? co->bd_runs(ev, nev, r, direct, dma0) : 0;      /* the border's colours, their CLUT entries with them */
-	if (clut_own && (clut_chk || direct != last_direct || !clut_valid)) {
-		if (direct == 2) clut_load(xm->clut); else if (direct) clut_load(T->refpal); else clut_rgb332();
+	clut_inv = co && clut_own && !direct ? co->hp_inv : 0;
+	clut_chk |= direct != last_direct;
+	bd = co && clut_chk ? co->bd_runs(ev, nev, r, direct, dma0) : 0;      /* the frame's own palette; the border's colours, their CLUT entries with them */
+	if (clut_own && (clut_chk || !clut_valid)) {
+		if (direct == 2) clut_load(xm->clut); else if (direct) clut_load(T->refpal); else if (clut_inv) { pal_valid = 0; clut_load(co->hp_clut); } else clut_rgb332();
 	}
 	clut_chk = 0;
 	clut_direct = direct;
@@ -5867,7 +5877,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	/* line palette: one for the frame (refpal), or replayed from the frame's start when it changes */
 	lp = T->refpal;
 	if (s_multi) { for (i = 0; i < 256; i++) T->fpal[i] = T->pal0[i]; lp = T->fpal; pal_valid = 0; }
-	if (direct == 2) xm_line(T->fpal, 1);
+	if (direct == 2) xm_line(T->fpal, 0, 1);
 	palok = !s_multi && pal_valid && pal_key == dsig;
 	lay = 0;
 	rnd_copclk += clk_since(tc);
@@ -5883,7 +5893,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		int row, rowe, draw, dpf, swiv, sm, out, band, sp, st;
 		const u8 *cl;                                    /* the line's pixels from a c2p copy (c2p_at) */
 		const u32 *lpal;
-		int hk, hb;                                      /* hb: a HAM line held in bytes */
+		int hk, hb, mix;                                 /* hb: a HAM line held in bytes; mix: super-hires pixels mixed in pairs */
 		u32 lsig;
 		if (rnd_want && pass) {                          /* an interrupt is due: it is let in between two lines */
 			if (rnd_park((int)y, r, ev + e, ev + nev, cpw != 0)) return;
@@ -6275,10 +6285,10 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				pa = dec ? 2 * (cx + jx) : cx + jx; pb = dec ? 2 * (cx + jx + jn) : cx + jx + jn;
 			}
 			hk = ham ? 2 + (planes == 8) : ehb;                        /* what T->pal holds: pal_ehb */
-			hb = ham && fbdepth == 8 && clut_mode == 1;
+			hb = ham && fbdepth == 8 && clut_mode == 1; mix = dec && co && clut_own;
 			/* colours changed within the line's pixels */
 			int lc = out && s_multi && (nlc || lcl) && co ?
-				co->lc_set(nlc, y, e, dmac, w, (hstart << res) + cut, res, hk | (hb ? LC_HB : 0) | (eshr ? LC_ES : 0) | (dec ? LC_DEC : 0)) : 0;
+				co->lc_set(nlc, y, e, dmac, w, (hstart << res) + cut, res, hk | (hb ? LC_HB : 0) | (eshr ? LC_ES : 0) | (dec && !mix ? LC_DEC : 0)) : 0;
 			lpal = clut_direct || hb || lc ? 0 : T->pal;
 			if (out && ham) {
 				if (!palok || pal_ehb != hk) {
@@ -6352,13 +6362,15 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 #define M16_AT(buf) ((fb + (u32)r0 * fbrow + (u32)((ox + jx * xs) * bpp) - (u32)(buf)) & 15)
 				u8 *const L = raw + skip;
 				const u8 *m = 0;                                /* playfields and frame CLUT in one table */
-				if (direct == 2) xm_line(T->fpal, 0);
+				if (direct == 2) xm_line(T->fpal, ehb, 0);
+				if (clut_inv && !ham && !eshr) co->hp_see(L, w, lp, ehb);
 				if (eshr) {
-					ecs_shres_line(L, w, dec);
-					if (!dec) for (k = 0; k < nsp; k++) L[T->spx[k]] = spc[k];
+					ecs_shres_line(L, w, dec && !mix);
+					if (!dec || mix) for (k = 0; k < nsp; k++) L[T->spx[k]] = spc[k];
 					else for (k = 0; k < nsp; k++) if (!(T->spx[k] & 1)) L[T->spx[k] >> 1] = spc[k];
 				} else if (ham) {
-					if (!lc) {
+					if (!lc && clut_inv) co->hp_ham(raw, skip, w, nsp, lp, planes == 8);
+					else if (!lc) {
 						if (!hb) Lh = rgbl + skip;
 						ham_line(raw, skip + w, hb ? 0 : rgbl);
 						for (k = 0; k < nsp; k++) { u32 v = ham_px(lp[spc[k]]); if (hb) L[T->spx[k]] = (u8)v; else Lh[T->spx[k]] = v; }
@@ -6387,7 +6399,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 						nb = line_px(raw + o, (int)sizeof T->raw32 - 16, wd, xs, 0, Lh, 0);
 					}
 				} else {
-					if (dec && !eshr) dec8(L, w >> 1);
+					if (mix) { co->mx_dec(L, w >> 1, lpal); lpal = 0; }
+					else if (dec && !eshr) dec8(L, w >> 1);
 					if (dbl) dbl8(L, w);
 					Li = L + cx + jx;
 					if (r1 - r0 >= 2) {                                     /* rgbl: free where the pixels are bytes */
@@ -6468,7 +6481,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	if (recd) lr_cur ^= 1;
 	rec_ok = recd || (!full && rec_ok);
 	lmap[0] = vfirst; lmap[1] = hfirst; lmap[2] = hl; lmap[3] = oy; lmap[4] = ys; lmap[5] = shf;
-	if (co) co->bd_fill(lmap, full);        /* the rows left as well: none is gone below */
+	if (co) co->bd_fill(lmap, full | (sc | flip) << 1);        /* the rows left as well: none is gone below */
 	for (i = 0; i < MAXROWS / 32; i++) {
 		u32 gone = full ? rows_shown[i] & ~rows_now[i] : 0, k;
 		for (k = 0; gone; k++, gone >>= 1) if (gone & 1) fill_rows(i * 32 + k, i * 32 + k + 1, bgpx);
@@ -6497,6 +6510,7 @@ const struct ch_cart ch_cart = {
 	.cop_st = &cop_st,
 
 	/* colours within a line */
+	.clut_inv = &clut_inv,
 	.rgbl = &rgbl, .spc = &spc,
 
 	/* CPU writes at their line */
