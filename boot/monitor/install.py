@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """install.py <hdf> [--driver FILE] [--workbench WxH [DEPTH]]: put MacChipset, the chip set's monitor driver with modes
-of the Mac displays' sizes (macchipset.c), on an AmigaOS volume image.
+of the Macintosh displays' sizes (macchipset.c), on an AmigaOS volume image.
   Devs/Monitors/MacChipset        the driver (../out/MacChipset: make macchipset; --driver: another one, e.g.
                                   ../out/release/MacChipset); S:Startup-Sequence runs what is in DEVS:Monitors
   Devs/Monitors/MacChipset.info   the icon of the volume's Storage/Monitors/Multiscan, else of Devs/Monitors/NTSC; a
                                   volume with neither gets none, with a note
   --workbench                     also Prefs/Env-Archive/Sys/screenmode.prefs: the Workbench on the driver's mode of that
-                                  size (the Mac display's or a smaller Mac size), DEPTH planes (2 when left out)
+                                  size (the Macintosh display's or a smaller Macintosh size), DEPTH planes (2 when left out)
 Picasso96 and Mac.card (p96/install.py: Devs/Monitors/Mac) stay as they are.
 Written in this process through amitools' Python modules (../amivol.py).
 Usage: python3 -I install.py work/test.hdf"""

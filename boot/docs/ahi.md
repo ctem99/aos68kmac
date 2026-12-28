@@ -10,7 +10,7 @@ Build: `make ahi`.
 | File | Place on the volume | Content |
 |---|---|---|
 | out/ahi/macsound.audio | DEVS:AHI | the driver, a library of version 4 (ahi/ahi.S, ahi/driver.c) |
-| out/ahi/MACSOUND | DEVS:AudioModes | AHI's mode file (ahi/modes.py): one mode, "Mac sound chip:8 bit stereo", ID $4D430001 |
+| out/ahi/MACSOUND | DEVS:AudioModes | AHI's mode file (ahi/modes.py): one mode, "Macintosh sound chip:8 bit stereo", ID $4D430001 |
 
 | Subject | Data |
 |---|---|

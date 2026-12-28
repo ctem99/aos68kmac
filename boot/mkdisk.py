@@ -28,7 +28,7 @@ AMIGA = os.path.join(HERE, 'out')                  # the programs without a rele
 NAME_MAX, MAC_NAME = 30, 27                        # characters of a volume's name: AmigaDOS, HFS (installer.c)
 VOLUME, NONE = 'Volume', 'Empty'                   # what a partition holds, beside WORK and MAC: a volume image; nothing, not formatted
 # a drive without a volume that has a startup: with the Mac part the Kickstart starts, and with Mac volumes only nothing does
-NO_WORKBENCH, NO_BOOT = 'No volume with a startup: AmigaOS boots from a floppy disk', 'Mac volumes only: the hard drive does not boot'
+NO_WORKBENCH, NO_BOOT = 'No volume with a startup: AmigaOS boots from a floppy disk', 'Macintosh volumes only: the hard drive does not boot'
 HFSFIRST, HFSWRITE = b'"HFSFIRST"', b'"HFSFIRST WRITE"'       # Control of the mount entries of the Mac volumes: installer.c mac_writes
 LEVELS = ('NONE', 'RECOMMENDED', 'ALL')
 # what a partition's size, name or contents can have wrong, as the installer says it (S_...)
@@ -323,7 +323,7 @@ class Plan:
         """the first thing that keeps the drive from being made, None when nothing does"""
         if not layout.LEAST_DRIVE <= self.drive <= layout.MOST_DRIVE and not self.fixed: return 'Not accepted: hard drive of %d MB (%d to %d MB are taken)' % (self.drive, layout.LEAST_DRIVE, layout.MOST_DRIVE)
         if self.drive < layout.LEAST_DRIVE: return 'Not accepted: hard drive of %d MB (smaller than %d MB)' % (self.drive, layout.LEAST_DRIVE)
-        if self.media and self.bare: return 'Not accepted: floppy and CD images with Mac volumes only (the hard drive does not start)'
+        if self.media and self.bare: return 'Not accepted: floppy and CD images with Macintosh volumes only (the hard drive does not start)'
         for i, p in enumerate(self.parts):
             if p.volume and not p.image: return 'Not read: %s (volume image of partition %d)' % (p.path or 'no file', i + 1)
         b = self.starter()
@@ -396,7 +396,7 @@ def mac_writes(vol, name):
         path = 'Devs/DOSDrivers/MAC%d' % n
         d = vol.read(path) if vol.exists(path) else b''
         if HFSFIRST in d: vol.replace(path, d.replace(HFSFIRST, HFSWRITE, 1)); done += 1
-    if done < 4: print('Not set: writing to Mac volumes (%s)' % name)
+    if done < 4: print('Not set: writing to Macintosh volumes (%s)' % name)
 
 
 def filled(plan, order, spare, work, parts=BUILD):
@@ -430,7 +430,7 @@ def build(plan, spare, out, ks=None, parts=BUILD, disk=None, files=(), replace=F
     order, work, beside = plan.order(), tempfile.mkdtemp(prefix='mkdisk-'), None
     try:
         mac, first = mac_part(parts, ks)
-        if first != plan.full and not plan.bare: raise Refused('Not completed: the Mac part (%d MB, %d expected)' % (first, plan.full))
+        if first != plan.full and not plan.bare: raise Refused('Not completed: the Macintosh part (%d MB, %d expected)' % (first, plan.full))
         images = filled(plan, order, spare, work, parts)
         if out: beside = tempfile.mkdtemp(prefix='.mkdisk-', dir=os.path.dirname(out))      # the image takes its name when it is whole
         tmp = os.path.join(beside if out and not formats.packed(out) else work, 'image.hda')
@@ -501,7 +501,7 @@ def choice(a, plan):
 
 def said(plan):
     """the drive as lines"""
-    lines = ['Hard drive: %d MB, %d MB of them the Mac part, %d MB unused' % (plan.drive, plan.first, plan.left())]
+    lines = ['Hard drive: %d MB, %d MB of them the Macintosh part, %d MB unused' % (plan.drive, plan.first, plan.left())]
     for i, p in enumerate(plan.order()):
         lines.append('  %d %s: %s, %d MB%s' % (i + 1, p.name, p.path if p.volume else p.contents, p.mb, '' if not p.workbench else ', additions: ' + (', '.join(a.title for a in plan.adds if a.key in p.on) or 'none')))
         for a in plan.adds:
@@ -521,8 +521,8 @@ def command(argv, prog):
     ap.add_argument('--volume', dest='partitions', action=Contents, metavar='IMAGE', help='a partition from a volume image (FFS or OFS), copied file by file; in order with the next four')
     ap.add_argument('--aros', dest='partitions', action=Contents, nargs=0, help='a partition with the system of AROS (wrapper.py aros)')
     ap.add_argument('--work', dest='partitions', action=Contents, nargs=0, help='an empty AmigaDOS partition, for data')
-    ap.add_argument('--mac', dest='partitions', action=Contents, nargs=0, help='an empty Mac partition (HFS)')
-    ap.add_argument('--unformatted', dest='partitions', action=Contents, nargs=0, help='a partition without a volume, to be formatted on the Mac')
+    ap.add_argument('--mac', dest='partitions', action=Contents, nargs=0, help='an empty Macintosh partition (HFS)')
+    ap.add_argument('--unformatted', dest='partitions', action=Contents, nargs=0, help='a partition without a volume, to be formatted on the Macintosh')
     ap.add_argument('--none', action='store_true', help='no partition (without this and the five above: a Work partition)')
     ap.add_argument('--media', nargs='+', default=[], metavar='IMAGE', help="floppy images and one CD image, of an AmigaOS installer or any other")
     ap.add_argument('--size', type=int, metavar='MB', help='the size of the hard drive in the image file (default %d)' % A.DRIVE_MB)

@@ -67,7 +67,7 @@ def install(vol, build=BUILD, ahi=AHI):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Installs AHI with the driver of the Mac's sound chip on a volume image.")
+    ap = argparse.ArgumentParser(description="Installs AHI with the driver of the Macintosh's sound chip on a volume image.")
     ap.add_argument('hdf')
     ap.add_argument('--ahi', default=AHI, metavar='LHA')
     a = ap.parse_args()

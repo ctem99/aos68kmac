@@ -6,7 +6,7 @@ the boot settings block of the AOS31_Payload partition, then the reserved files 
 usage: python3 -I reports.py <image> [--list] [--show NAME] [--crash] [--dump NAME] [--extract DIR] [--summary] [--probe DIR]
   --list         the reserved files (default when nothing else is asked)
   --summary      the item lines (PASS / FAIL / CHECK, measured value, expected range) of Full check.txt
-                 (Mac part, AmigaOS part) and Hardware test.txt, with their counts
+                 (Macintosh part, AmigaOS part) and Hardware test.txt, with their counts
   --show NAME    the text of a report file (CR line ends as LF, padding removed)
   --crash        the crash report entries, oldest first, with their dump records decoded
   --dump NAME    the records of a .bin file
@@ -19,9 +19,9 @@ Exit status: 0, or 2 when the image has no report table (--probe: no S:Probe).
 import os, platform, re, shutil, struct, subprocess, sys, tempfile
 
 B = 512
-KINDS = {1: 'Mac profile (level 1)', 2: 'Mac profile dump (level 1)', 3: 'crash report (level 2)',
+KINDS = {1: 'Macintosh profile (level 1)', 2: 'Macintosh profile dump (level 1)', 3: 'crash report (level 2)',
          4: 'crash dump (level 2)', 5: 'diagnostics (level 2)', 6: 'diagnostics dump (level 2)',
-         7: 'snapshot (level 3)', 8: 'full check (Mac part, AmigaOS part)', 9: 'hardware test'}
+         7: 'snapshot (level 3)', 8: 'full check (Macintosh part, AmigaOS part)', 9: 'hardware test'}
 STATUS = ('PASS  ', 'FAIL  ', 'CHECK ')
 VENV = '/Volumes/osport/common/venv' + ('-arm64' if platform.machine() == 'arm64' else '')  # this host's amitools
 XDF = os.environ.get('XDFTOOL', VENV + '/bin/xdftool')
@@ -242,7 +242,7 @@ def main():
         print('Extracted: %d files to %s' % (len(ents), dst))
         did = True
     if not did or '--list' in opts:
-        print('Report table: %d files, flags %08X (Mac profile %s)' % (len(ents), flags, 'at every startup' if flags & 1 else 'with P held'))
+        print('Report table: %d files, flags %08X (Macintosh profile %s)' % (len(ents), flags, 'at every startup' if flags & 1 else 'with P held'))
         for e in ents:
             print('  %-20s block %7d, %5d blocks, %d slot%s, %s' % (e['name'], e['lba'], e['blocks'], e['slots'], '' if e['slots'] == 1 else 's', KINDS.get(e['kind'], '?')))
     return 0

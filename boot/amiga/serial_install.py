@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""serial_install.py <hdf>: the Mac's serial ports under the system's own settings, on an AmigaOS volume image:
+"""serial_install.py <hdf>: the Macintosh's serial ports under the system's own settings, on an AmigaOS volume image:
   C/MacSerial             the command (../out/MacSerial: make macserial; macserial.c): serial.device follows the
                           Serial preferences; MacSerial PRINTER 0|1 sets the port of a serial printer
   Devs/DOSDrivers/SER1    the mount entry of SER1:, the printer port as SER: is the modem port (+ .info: the volume's

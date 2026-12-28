@@ -936,19 +936,19 @@ int vol_flush(struct vol *v)
 
 /* The words of the RO_ reasons, for the console and the packet side's requester: lines of at most 52 characters, which fit a
  * screen of 512 dots in the system's font */
-#define RO_CHECK "Disk First Aid or Disk Utility on the Mac checks and\nrepairs it. After that it can be changed."
+#define RO_CHECK "Disk First Aid or Disk Utility on the Macintosh checks and\nrepairs it. After that it can be changed."
 #define RO_BACKUP "The disk may be faulty or write protected. Make a\nbackup of the volume, then check it with Disk First\nAid or Disk Utility."
 const struct rotext ro_text[RO_COUNT] = {
 	[RO_NONE]       = { "", "" },
 	[RO_OPTION]     = { "its mount entry has no WRITE option", "With the word WRITE in the Control line of the entry\nin DEVS:DOSDrivers it can, from the next start on." },
 	[RO_DEVICE]     = { "its disk is write protected", "Without that protection it can be changed." },
 	[RO_NOWRITER]   = { "writing on HFS+ volumes is not installed", "The extra \"Writing on HFS+ Volumes\" of the install CD\nadds it, from the next start on." },
-	[RO_OTHERBUILD] = { "the extra that writes HFS+ is of another version", "Install the extras \"CD-ROM and Mac Volumes\" and\n\"Writing on HFS+ Volumes\" again from one CD." },
-	[RO_LOCKED]     = { "it is locked", "Once it is unlocked on the Mac it can be changed." },
+	[RO_OTHERBUILD] = { "the extra that writes HFS+ is of another version", "Install the extras \"CD and Macintosh Volumes\" and\n\"Writing on HFS+ Volumes\" again from one CD." },
+	[RO_LOCKED]     = { "it is locked", "Once it is unlocked on the Macintosh it can be changed." },
 	[RO_UNCLEAN]    = { "it was not unmounted cleanly", RO_CHECK },
 	[RO_FAULTS]     = { "it has faults, and it was not unmounted", RO_CHECK },
 	[RO_JOURNAL]    = { "its journal holds unfinished changes", RO_CHECK },
-	[RO_NOJOURNAL]  = { "its journal is not set up yet", "The Mac does that when it mounts the volume." },
+	[RO_NOJOURNAL]  = { "its journal is not set up yet", "The Macintosh does that when it mounts the volume." },
 	[RO_VERSION]    = { "its format is of an unknown version", "Its files can be read and copied." },
 	[RO_NUMBERS]    = { "its file numbers are used up", "Its files can be copied to a newly made volume." },
 	[RO_HEADER]     = { "its volume header is damaged", RO_CHECK },

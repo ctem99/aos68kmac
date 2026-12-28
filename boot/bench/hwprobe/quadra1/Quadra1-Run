@@ -47,4 +47,4 @@ Echo >>S:Probe/Progress.txt "all done " NOLINE
 C:Date >>S:Probe/Progress.txt
 C:Wait 5
 C:HWProbe >NIL: ECHO [quadra1] all done
-Echo "All done. Switch the Mac off and on, then go on with the sheet."
+Echo "All done. Switch the Macintosh off and on, then go on with the sheet."

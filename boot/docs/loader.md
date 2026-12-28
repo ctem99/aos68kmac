@@ -8,7 +8,7 @@ Stage 1, gate, stage 2, other Macs, Mac disk driver, restart, expected serial ou
 |---|---|---|
 | ROM | Loads the driver partition (the disk driver, macdrv/macdrv.S) and runs the boot blocks of the Apple_HFS partition through it; when they return, goes on to the next startup device | Mac ROM (SuperMario StartBoot.a, SCSIBoot.a) |
 | stage 1 | Boot blocks: NewPtr, READ CAPACITY(10) of the boot drive (2048-byte CD blocks served as 512), SCSI READ(10) of the payload (SCSI Manager, EMILE method); when that fails, stage 2 alone from the invisible file "Loader" of the HFS volume through the boot drive's driver; JSR to stage 2, return to the ROM when it returns | stage1.S |
-| gate | 68000 code, first in stage 2: the model (Gestalt or the ROM checksum), CPU, MMU and ROM checksum from low memory, the ROM header and Gestalt. Supported family: 32-bit addressing set (PRAM, restart) when needed, then stage 2 goes on. Any other Mac or emulator: message on the screen, Mac profile when asked, return to the ROM ("Other Macs") | gate.c, stage2.S |
+| gate | 68000 code, first in stage 2: the model (Gestalt or the ROM checksum), CPU, MMU and ROM checksum from low memory, the ROM header and Gestalt. Supported family: 32-bit addressing set (PRAM, restart) when needed, then stage 2 goes on. Any other Mac or emulator: message on the screen, Macintosh profile when asked, return to the ROM ("Other Macs") | gate.c, stage2.S |
 | stage 2 | Serial banner and machine facts, PTEST identity checks, physical RAM chunks (PTESTR per page, HWINFO[24..40]), memory layout and boot tables (memmap.h), CLUT, then takeover: interrupts off, VIA1/VIA2 quiet, GLUE A/UX mapping, caches and MMU off, copy into the block, chip RAM, $C00000 memory and Picasso96 board memory cleared ("Memory at the first start"), MMU on, jump $F800D2 | stage2.c, stage2.S, memmap.h |
 | stage 2, further displays | After the main screen's mode is set: each other slot (0, 9-$E) with an enabled video sResource, at most four. The card's own driver is opened (_Open with an SEBlock, as the Mac ROM does for its startup screen) and set to the monitor's resolution at the deepest of 32 and 16 bits, or 8 bits where the colour chip is known; its interrupt is turned off, the picture cleared to black, and the record put into HWX[20], [21], [24..63]. A display that fails is left out with a log line; with 24-bit addressing none is opened. Nothing is written to PRAM or to a card | s2video.c, boards.h |
 | stage 2, chip set display | With Chip Set Display: Second (bootmenu.md "Chip Set Display") and V (ADB $09) not held: the first further display becomes the screen the cartridge draws on (HWINFO[3..7], [43]; HWX[21]), and the main one, cleared to black, takes its record at HWX[24] with BRF_SWAPPED, in the mode it is in. Parameter RAM is not written | s2video.c, boards.h |
@@ -35,8 +35,8 @@ Keys:
 
 | Key | Held | Effect |
 |---|---|---|
-| P | at the Mac startup or during stage 2's 3 s countdown | Mac profile (diagnostics.md "Machine reports") |
-| F | the same | Full Check, Mac part (diagnostics.md "Full check") |
+| P | at the Mac startup or during stage 2's 3 s countdown | Macintosh profile (diagnostics.md "Machine reports") |
+| F | the same | Full Check, Macintosh part (diagnostics.md "Full check") |
 | D | the same | hardware test (diagnostics.md "Hardware test") |
 | M | at the Mac startup only: read once, at the start of stage 2, not in the countdown; goes before P, D and F | the Mac's next startup disk (Mac OS); neither the disk nor the startup disk chosen in PRAM is written, and the next startup without the key is AmigaOS again |
 
@@ -70,7 +70,7 @@ Without that picture stage 2 paints black bands near the top of the screen as it
 | 1 | screen found |
 | 2 | checks passed |
 | 3 | takeover |
-| a fourth, below them | Mac profile written (diagnostics.md "Machine reports") |
+| a fourth, below them | Macintosh profile written (diagnostics.md "Machine reports") |
 
 A failed precondition (less than 8 MB of RAM, a memory map without identity-mapped RAM, a damaged payload) shows a message box
 ("Not started: Kickstart (...)"). The Mac then starts from its next disk; the serial output states the reason.
@@ -109,7 +109,7 @@ Checked in qemu with the Quadra 800's ROM (2026-12-26), one start each:
 | Drives | Default startup device | Result |
 |---|---|---|
 | one startup disk at ID 0, 1, 2, 3, 4, 5, 6 | ID 0 (blank parameter RAM) | started from; the Workbench picture the same in every pixel, the snapshot of HWProbe written to it |
-| one at ID 0 to 6, a second three IDs on | the first | settings saved from the Early Startup Control on the first and read back at the next start, the second's Mac part unchanged |
+| one at ID 0 to 6, a second three IDs on | the first | settings saved from the Early Startup Control on the first and read back at the next start, the second's Macintosh part unchanged |
 | startup disks at 0 and 3 | ID 0; ID 3 | 0; 3 |
 | startup disks at 2 and 5 | ID 0 (none there); ID 2 | 5; 2 |
 | two copies of one disk at 1 and 4 | ID 4 | 4, the other's partition not mounted |
@@ -166,7 +166,7 @@ up. On a machine outside the supported family it draws, in Kickstart's topaz 8, 
     Startup continues with the next disk.
 
 - A third line, "The ROM differs from its checksum.", appears where the ROM in memory does not match its checksum (an emulator that patches the ROM).
-- With P held at the Mac startup or the report table's flag set, the Mac profile is written before the message (diagnostics.md "Machine reports"; 68000
+- With P held at the Mac startup or the report table's flag set, the Macintosh profile is written before the message (diagnostics.md "Machine reports"; 68000
   code as well).
 - The message stays 5 s, or until a key or the mouse button goes down (KeyMap, MBState). Then the boot blocks return to the ROM. The ROM gives up this
   disk (no System file on its HFS volume) and starts from the next startup device, as with a disk that does not start.
@@ -208,7 +208,7 @@ Status for test beds, in ApplScratch; the takeover clears it with chip RAM:
 | 4 | message |
 | 5 | Kickstart not read |
 | 6 | returned |
-| 7 | returned with the Mac profile |
+| 7 | returned with the Macintosh profile |
 | 8 | precondition failed |
 | 9 | takeover |
 | 10 | M held |
@@ -232,7 +232,7 @@ follows addresses that lead nowhere. The first start after the Mac's therefore c
 ## Disk driver
 
 macdrv/macdrv.S (out/macdrv.bin, 1456 bytes): the driver in the driver partition. The Mac ROM loads it from the startup disk and from every other disk
-whose map names it. The ROM, stage 2's Mac profile and Mac OS read and write the disk's Apple_HFS partitions through it.
+whose map names it. The ROM, stage 2's Macintosh profile and Mac OS read and write the disk's Apple_HFS partitions through it.
 
 Apple_HFS partition: made by hfswrite.py (mkimage.py hfs_volume: the report files, "Loader", the save states' slot files). The libhfs of hfsutils leaves
 each fork's first allocation block in the catalog records (filStBlk, filRStBlk). hfswrite.py leaves both zero, since fsck_hfs otherwise reports the new

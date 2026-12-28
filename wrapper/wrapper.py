@@ -75,7 +75,7 @@ wrapper.py drive makes the hard drive that the installer CD makes, without its r
   --volume, --aros, --work, --mac, --unformatted   the partitions in the order of their numbers, each as often as wanted: a volume image, copied file by file; the system of AROS; an empty
                 AmigaDOS volume; an empty HFS volume; a partition that AmigaOS asks to be formatted. Without one: a Work partition. --none: no partition
   --sizes       their MB, divided by commas; an empty place or left out: the installer's proposal (twice the files plus 100 MB, the empty ones the rest)
-  --names       the names of the volumes, divided by "/"; an empty place: the image's own, Work, Mac
+  --names       the names of the volumes, divided by "/"; an empty place: the image's own, Work, Macintosh
   --extras      the additions of the volumes that have a startup (S/Startup-Sequence), by their names in ../boot/extras.py, divided by commas, or ALL, RECOMMENDED
                 (the choice at the start) or NONE, also when left out: the essential ones are always installed, and an addition brings the one it needs. One list is
                 for each of these volumes; several, divided by "/", are for one each
@@ -213,8 +213,8 @@ def parts(d):
 
 def mac_rom(path, model='q800'):
     """what the Mac ROM at path is, refused unless it is the model's"""
-    d = read(path, 'Mac ROM')
-    if len(d) < 8: raise Refused('Not accepted: %s (%d bytes, not a Mac ROM)' % (path, len(d)))
+    d = read(path, 'Macintosh ROM')
+    if len(d) < 8: raise Refused('Not accepted: %s (%d bytes, not a Macintosh ROM)' % (path, len(d)))
     stored = struct.unpack_from('>I', d, 0)[0]
     summed = sum(struct.unpack_from('>%dH' % ((len(d) - 4) // 2), d, 4)) & 0xFFFFFFFF
     m = MODELS[model]
@@ -521,7 +521,7 @@ def build(a):
                         print('Picasso96 of the volume with this Mac.card:', flush=True)
                         with open(os.path.join(pd, 'p96', 'Mac.card'), 'rb') as f: vol.replace(volumes.CARD, f.read())
                         display = 'the Picasso96 of the volume with Mac.card'
-                    elif opened.exists(volumes.RTG): print('Note: Picasso96 on %s has no Mac.card: the Mac display needs --p96' % a.hdf, flush=True)
+                    elif opened.exists(volumes.RTG): print('Note: Picasso96 on %s has no Mac.card: the Macintosh display needs --p96' % a.hdf, flush=True)
                     if kickstarts.images(kicks):
                         print('Kickstarts:', flush=True)
                         kickstarts.install(vol, kicks)
@@ -554,7 +554,7 @@ def build(a):
     finally:
         shutil.rmtree(work, ignore_errors=True)
         if beside: shutil.rmtree(beside, ignore_errors=True)
-    print('Image: %s, %d blocks (%d MB); %s; %s; Mac model %s' % (
+    print('Image: %s, %d blocks (%d MB); %s; %s; Macintosh model %s' % (
         out, lay['total'], -(-lay['total'] // layout.MB), ks_what,
         'Picasso96 2.0 with Mac.card' if p96 is not None else display if a.hdf else 'empty partitions' if given else 'no Workbench partition (no --hdf)', MODELS[a.mac]['name']))
     name = os.path.basename(out)
@@ -745,10 +745,10 @@ def main(argv=None):
     b.add_argument('--work', type=int, metavar='MB', help='the size of the empty partition Work (default: the rest; 0: none)')
     b.add_argument('--p96', help='Picasso96 2.0: its LhA archive or a drawer of its files')
     b.add_argument('--kickstarts', nargs='+', default=[], metavar='FILE', help='Kickstart files for Devs/Kickstarts: ROM images, .RTB files, rom.key, drawers or LhA archives of them')
-    b.add_argument('--media', nargs='+', default=[], metavar='IMAGE', help='floppy images and one CD image that start on the Mac as they are, with empty partitions (or beside --hdf); .cue and .ccd are taken')
-    b.add_argument('--hfs-mb', type=int, default=HFS_MB, metavar='MB', help='the size of the Mac volume on the image in MB (default %(default)s): room for systems in drawers '
+    b.add_argument('--media', nargs='+', default=[], metavar='IMAGE', help='floppy images and one CD image that start on the Macintosh as they are, with empty partitions (or beside --hdf); .cue and .ccd are taken')
+    b.add_argument('--hfs-mb', type=int, default=HFS_MB, metavar='MB', help='the size of the Macintosh volume on the image in MB (default %(default)s): room for systems in drawers '
                    'and for files copied there from Mac OS')
-    b.add_argument('--mac-rom', help='the Mac ROM: prints the qemu command that runs the image')
+    b.add_argument('--mac-rom', help='the Macintosh ROM: prints the qemu command that runs the image')
     b.add_argument('--qemu', help='the qemu program in that command (default: %s)' % QEMU)
     b.add_argument('--replace-media', action='store_true', help='with --media: replaces the floppy disk and the CD that exist beside the image')
     b.add_argument('--script', action='store_true', help='with --mac-rom: writes the command as a script beside the image')
@@ -756,7 +756,7 @@ def main(argv=None):
     b.add_argument('--replace', action='store_true', help='replaces the image file, and the script of --script, when it exists')
     b.add_argument('--format', choices=formats.ENDINGS, default='.hda', help="the ending of the image's name in a drawer (default %(default)s)")
     b.add_argument('--scsi-id', type=int, choices=SCSI_IDS, help="the SCSI ID of the hard drive, in the image's name in a drawer and in the qemu command (default: the one in the name, else 0)")
-    b.add_argument('--mac', default='q800', help='the Mac model: %s' % ', '.join(MODELS))
+    b.add_argument('--mac', default='q800', help='the Macintosh model: %s' % ', '.join(MODELS))
     b.add_argument('--parts', default=PARTS, help='the compiled parts (default %(default)s)')
     b.add_argument('--make-parts', action='store_true', help='make RELEASE=1 parts first, where the compiler is')
     q = sub.add_parser('qemu', help='shows or runs the qemu command of an image or an installer CD')
@@ -766,12 +766,12 @@ def main(argv=None):
     q.add_argument('--disk-mb', type=int, default=DISK_MB, help='with --cd: its size in MB when it is made (default %(default)s)')
     q.add_argument('--floppy', help='a floppy image for DF0:')
     q.add_argument('--scsi-id', type=int, choices=SCSI_IDS, help='the SCSI ID of the hard drive (default: the one in its name, else 0)')
-    q.add_argument('--mac-rom', required=True, help='the Mac ROM')
+    q.add_argument('--mac-rom', required=True, help='the Macintosh ROM')
     q.add_argument('--qemu', help='the qemu program (default: the one found)')
     q.add_argument('--script', action='store_true', help='writes the command as a script beside the image')
     q.add_argument('--replace', action='store_true', help='with --script: replaces a script with another content')
     q.add_argument('--start', action='store_true', help='starts it')
-    q.add_argument('--mac', default='q800', help='the Mac model: %s' % ', '.join(MODELS))
+    q.add_argument('--mac', default='q800', help='the Macintosh model: %s' % ', '.join(MODELS))
     l = sub.add_parser('list', formatter_class=Help, help='lists the Kickstarts in a file, and the modules of one')
     e = sub.add_parser('export', help='writes a Kickstart to a file, without building an image')
     c = sub.add_parser('edit', formatter_class=Help, help='changes a Kickstart, without building an image')
