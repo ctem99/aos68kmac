@@ -795,7 +795,8 @@ table", at address 0 as on a 68000.
   of its own. Ticks nest in it at IPL 3 and dispatch nothing; one that finds an interrupt due above the interrupted program's IPL, or a frame begun with
   another copper list, asks for the way out, taken before the render's next line. The tick the render was begun in ends there and
   dispatches as any other: the handler has the program's stack and frame, and may switch tasks or never return. A later tick goes on with
-  the render, a VERTB handler's program an instruction further at least (vb_gone): below level 3 with nothing due, after 8 lines all the same, and at level 3 or above after 320 lines.
+  the render: below level 3 with nothing due, after 8 lines all the same, and at level 3 or above after 320 lines. Before that the program has a tick's
+  time behind each level 3 handler (l3_seen), and one that polls the beam below level 3 sees it go on for up to 320 lines in each render (rnd_go, rnd_see).
 
   | Shared with the program's code meanwhile | Rule |
   |---|---|
@@ -826,14 +827,15 @@ table", at address 0 as on a 68000.
   | hires HAM8 | VERTB served | 119 | 499 |
   | | COPER served | 117 | 499 |
   | hires HAM8, sound and a timer besides | AUD0 each 2.89 ms, 3,464 due | 269 | 3,464 |
-  | | CIA-B timer A each 1.0 ms, 10,000 due | 909 | 9,957 |
+  | | CIA-B timer A each 1.0 ms, 10,000 due | 909 | 9,983 |
 
   With the module (started from the Mac ROM) VERTB 187 before and 499 now with hires HAM8. The program's own loop ran 1.8 times as far beside hires pictures.
+  A count of COPER at line $22, or of VERTB, seen by the main loop beside the hires picture drawn whole, of 400: more than 20 lines late 280 and 318 before, 0 now; 3 and 5 lines at most.
   In play (WHDLoad, the default settings): of 500 vertical blanks of Alien Breed 3D II 125 came while the one before still waited, now 0 to 2; Shadow of the
   Beast III was given 466 to 471 of 500, now 500. The ticks it loses, 20 % before and 19 % now, are WHDLoad's own stretches of 1 to 5 ms at IPL 7: they come in right behind
   its MOVE to SR that ends one.
-  Cost (HWProbe SPEED, qemu -icount): a whole frame 0.5 to 0.8 % (hires, 16 colours: 47.51 to 47.76 ms; with a copper gradient 1.4 %), an unchanged one 1 to 10 us
-  of 215 to 389, of which 7 to 9 in a tick that falls into it, a tick 0.2 to 0.6 us of 25.9. The time a render is left does not count as its own.
+  Cost (HWProbe SPEED, qemu -icount): a whole frame 0.8 to 1.4 % (hires, 16 colours: 47.29 to 47.72 ms), an unchanged one 1 to 12 us of 222 to 427,
+  most of it in a tick that falls into it, a tick 0.8 us of 26.1. The time a render is left does not count as its own.
 - An interrupt that waits behind a handler is taken at the handler's RTE, as on the chips (cart/vecs.c wait_for, wait_take). A tick or
   a trapped write dispatches only a bit whose level lies above the interrupted code's IPL. For the others a real interrupt is asked
   for: VIA2 interrupts at level 2 of the CPU, the flag of its timer 1 stands always (wait_init: free-running, so that a read of
