@@ -61,8 +61,9 @@ static void bootlog_proc(void)
 	dos = (void *)exec_a1(-552, dosname, 36);
 	if (!dos) return;
 	for (n = 0; n < 90; n++) {
-		u32 pos = blog_pos;
+		u32 pos;
 		lib1(dos, -198, 100);                             /* 2 s */
+		pos = blog_pos;                                   /* now, not before the wait: the ring goes round meanwhile */
 		if (pos != done) done = write_log(dos, done, pos);
 		if (!wb && exec_a1(-294, wbname, 0)) wb = n;
 		if (wb && n >= wb + 5 && done == blog_pos) break;
