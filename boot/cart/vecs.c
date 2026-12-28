@@ -905,6 +905,7 @@ static volatile u8 rnd_want;                 /* the way out is asked for */
 static u8 rnd_ipl, rnd_lo;                   /* the IPL of the code it stands over; the first INTREQ bit above that */
 static u8 rnd_left;                          /* it was left already */
 static int rnd_y;                            /* the line it is left at */
+static u16 rnd_see;                          /* lines it has waited for a beam poll */
 static u32 rnd_sp;
 static u32 rnd_gen, rnd_rows0;               /* c2p_gen, rnd_rows as it began */
 /* the copper's DMA is off: nothing of the list in ci is carried out, whose memory need not hold one any more. Brian the Lion turns
@@ -1174,7 +1175,9 @@ static const u8 lev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5 };
 static const u8 alev[14] = { 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6 };
 static u16 irq_due(void) { return (u16)(intreq & intena & 0x3fff); }     /* INTREQ's bits that can be dispatched */
 /* The tick at code of level ipl, while a render is left (lines: as render_ok's): it goes on now. Below level 3 and with nothing due, or after 8 lines all the
- * same, so that interrupts without end do not stop it; else after 320 lines */
+ * same, so that interrupts without end do not stop it; else after 320 lines. A program that polls the beam below level 3 (beam_rd) sees it go on
+ * for up to a frame in each render (rnd_see): left for its interrupts alone it sees the same few lines in every frame, and a wait for another
+ * one has no end */
 static __attribute__((noinline, optimize("Os"))) int rnd_go(int ipl, u32 lines, u32 pc)
 {
 	rnd_ipl = (u8)ipl;
@@ -1182,7 +1185,10 @@ static __attribute__((noinline, optimize("Os"))) int rnd_go(int ipl, u32 lines, 
 	if (!rnd_on) return 1;
 	icr_out(ipl);
 	render_wait = (u16)(render_wait + lines);
-	return (render_wait > 320 || (ipl < 3 && (render_wait > 8 || !(intena & 0x4000) || !(irq_due() >> rnd_lo)))) && vb_gone(pc);
+	if (!(render_wait > 320 || (ipl < 3 && (render_wait > 8 || !(intena & 0x4000) || !(irq_due() >> rnd_lo)))) || !vb_gone(pc)) return 0;
+	if (!beam_rd || !beam_pc || rnd_see > 320) return 1;
+	beam_rd = 0; rnd_see = (u16)(rnd_see + lines);
+	return 0;
 }
 static void rnd_co(void);
 /* The tick's start, at pc of code at level ipl: a blit whose time is over is finished, unless the program has not run on since its
@@ -1729,7 +1735,7 @@ static __attribute__((noinline, optimize("Os"))) void rnd_run(int ipl)
 	in_render = 1;
 	if (rnd_on) { rnd_want = 0; co_sw(&rnd_sp); }
 	else {
-		dt = 0; v0 = vbl_n; polled = (u8)(vbr_virt0 && beam_rd);
+		dt = 0; rnd_see = 0; v0 = vbl_n; polled = (u8)(vbr_virt0 && beam_rd);
 		render_due = 0; render_late = 0; beam_rd = 0;
 		rnd_go(ipl, 0, 0); rnd_on = 1; rnd_want = 0;
 		co_new(&rnd_sp, rnd_co, (u32)istack + CO_RND);
