@@ -133,10 +133,52 @@ static int volume(u32 v)                /* the first HFS partition of an Apple p
 	vols[v].off = vol_off; vols[v].blocks = W(blk + 1024) == 0x4244 ? vol_blocks : 0;
 	return vols[v].blocks;
 }
+/* the started Mac OS kept as a file, and taken from it instead of a start: the pages of the Mac's RAM, low memory and chip cells that are not
+ * empty, the task's kept registers (they lie on its stack) and this program's own state of the Mac. It fits the same ROM, System and settings, the same
+ * addresses of the Mac's RAM and of this program (its drivers are called from the Mac's memory): head[] */
+#define IMG "SYS:MacImage"
+static u32 img_h[16];
+static void img_head(u32 *h)
+{
+	u32 i, c = 0;
+	for (i = 0; i < 16; i++) h[i] = 0;
+	for (i = 0; i < ROM_SIZE; i += 1024) c = (c << 1 | c >> 31) + L(rom_copy + i);
+	h[0] = 0x4D414331; h[1] = ram_base; h[2] = ram_size; h[3] = (u32)drv_disk; h[4] = c; h[5] = vols[0].blocks;
+}
+static u32 img_pages(void) { return (rom_copy - ram_base) >> 12; }                /* RAM with the picture, low memory */
+static u32 dw(s32 lvo, u32 fh, u32 a, u32 n) { return lc(DOSBase, lvo, 0, fh, a, n, 0, 0, 0, 0); }
+static void img_save(void)
+{
+	u32 fh = lc(DOSBase, -30, 0, (u32)IMG, 1006, 0, 0, 0, 0, 0), i, k, n = 0, a;
+	if (!fh) return;
+	img_head(img_h); img_h[6] = L(MT + 54); img_h[7] = mp_usp; img_h[8] = mp_srh; img_h[9] = B(io_cells + 0x1C00) << 8 | B(io_cells + 0x1A00);
+	dw(-48, fh, (u32)img_h, 64);
+	for (i = 0; i < img_pages(); i++) {
+		a = ram_base + (i << 12);
+		for (k = 0; k < 4096 && !L(a + k); k += 4) ;
+		if (k < 4096) { dw(-48, fh, (u32)&i, 4); dw(-48, fh, a, 4096); n++; }
+	}
+	i = ~0u; dw(-48, fh, (u32)&i, 4); dw(-48, fh, io_cells, IO_SIZE / 2);
+	lc(DOSBase, -36, 0, fh, 0, 0, 0, 0, 0, 0);
+	mlog("image: %d pages kept, Ticks %d\n", n, L(mp_low + 0x16A));
+}
+static int img_load(void)
+{
+	u32 fh = lc(DOSBase, -30, 0, (u32)IMG, 1005, 0, 0, 0, 0, 0), h[16], i, n = 0;
+	if (!fh) return 0;
+	img_head(h);
+	if (dw(-42, fh, (u32)img_h, 64) != 64) i = 99; else for (i = 0; i < 6 && img_h[i] == h[i]; i++) ;
+	if (i < 6 || i == 99) { mlog("image: of another start (%d: %x, %x)\n", i, img_h[i & 7], h[i & 7]); lc(DOSBase, -36, 0, fh, 0, 0, 0, 0, 0, 0); return 0; }
+	while (dw(-42, fh, (u32)&i, 4) == 4 && i < img_pages()) { dw(-42, fh, ram_base + (i << 12), 4096); n++; }
+	dw(-42, fh, io_cells, IO_SIZE / 2);
+	lc(DOSBase, -36, 0, fh, 0, 0, 0, 0, 0, 0);
+	mlog("image: %d pages taken, Ticks %d\n", n, L(mp_low + 0x16A));
+	return 1;
+}
 static void tick(void) { tr->tr_node.io_Command = TR_ADDREQUEST; tr->tr_time.tv_secs = 0; tr->tr_time.tv_micro = 16667; exec(-462, 0, 0, 0, (u32)tr); }
 int mp_main(const char *arg, u32 len)
 {
-	u32 unit = 1, unit2 = 0, secs = 0, i, n = 0, mem = 0, memsz = 0, sig, top; struct Screen *scr = 0; u32 more = 0;
+	u32 unit = 1, unit2 = 0, secs = 0, i, n = 0, mem = 0, memsz = 0, sig, top; struct Screen *scr = 0; u32 more = 0, keep = 0, img;
 	(void)len;
 	SysBase = *(void **)4;
 	while (*arg == ' ') arg++;
@@ -145,6 +187,8 @@ int mp_main(const char *arg, u32 len)
 	for (; *arg >= '0' && *arg <= '9'; arg++) secs = secs * 10 + *arg - '0';
 	while (*arg == ' ') arg++;
 	for (; *arg >= '0' && *arg <= '9'; arg++) unit2 = unit2 * 10 + *arg - '0';
+	while (*arg == ' ') arg++;
+	for (; *arg >= '0' && *arg <= '9'; arg++) keep = keep * 10 + *arg - '0';                 /* the image is kept after so many seconds */
 	me = (struct Task *)FindTask(0); my_req = 1u << lc(SysBase, -330, -1, 0, 0, 0, 0, 0, 0, 0);
 	DOSBase = (void *)exec(-552, 36, 0, 0, (u32)"dos.library"); IntuitionBase = (void *)exec(-552, 37, 0, 0, (u32)"intuition.library");
 	port = (void *)exec(-666, 0, 0, 0, 0); tr = (void *)exec(-654, sizeof *tr, 0, (u32)port, 0); dk[0] = (void *)exec(-654, sizeof **dk, 0, (u32)port, 0); dk[1] = (void *)exec(-654, sizeof **dk, 0, (u32)port, 0);
@@ -170,9 +214,11 @@ int mp_main(const char *arg, u32 len)
 	B(MT + 8) = 1; B(MT + 9) = -2; L(MT + 10) = (u32)"Mac OS";
 	L(MT + 18) = 0x3FFFF; L(MT + 50) = (u32)mp_trap;
 	L(MT + 54) = (u32)(stack0 + 1024); L(MT + 58) = ram_base; L(MT + 62) = ram_base + ram_size; L(MT + 66) = (u32)mp_switch; L(MT + 70) = (u32)mp_launch;
+	img = img_load();
 	lflush();
 	lc(SysBase, -282, 0, 0, 0, 0, 0, MT, (u32)mac_entry, 0);
 	B(MT + 14) |= 0xC0;                /* TF_SWITCH, TF_LAUNCH: AddTask clears them; the task has a lower priority and has not run yet */
+	if (img) { L(MT + 54) = img_h[6]; mp_usp = img_h[7]; mp_srh = img_h[8]; mp_go = 1; }
 	mlog("switches %d; vars low %x regs %x ring %x mac %x task %x\n", mp_nsw, mp_low, (u32)mp_regs, (u32)mp_ring, (u32)&mp_mac, MT); lflush();
 	tick();
 	for (;;) {
@@ -188,6 +234,7 @@ int mp_main(const char *arg, u32 len)
 			exec(-474, 0, 0, 0, (u32)tr); tick(); n++;
 			mp_pend = mp_go;                   /* taken when exec launches the task again, right after this (trap.c launch_c) */
 			if (n % 60 == 0) mac_time++;
+			if (!img && keep && n >= keep * 60 && !mp_host && !(mp_srh & 7)) { keep = 0; img_save(); }
 			if (scr && n % 8 == 0) {
 				PLANEPTR p = scr->RastPort.BitMap->Planes[0]; u32 b = scr->RastPort.BitMap->BytesPerRow, y;
 				for (y = 0; y < fb_h; y++) exec(-624, fb_bpr, 0, fb_base + y * fb_bpr, (u32)p + y * b);
