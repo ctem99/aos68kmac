@@ -409,6 +409,5 @@ aicr_d1:
 	andi.b	#0x1F, %d1
 	rts
 aros_blob_end:
-	.if	aros_blob_end - aros_blob > AROS_ROOM
-	.error	"the code for the AROS ROM is larger than arosfix.h AROS_ROOM"
-	.endif
+	.globl	aros_room
+	.set	aros_room, AROS_ROOM		/* compared by stage2.ld */

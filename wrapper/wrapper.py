@@ -149,12 +149,10 @@ BOOT = os.path.join(ROOT, 'boot')
 sys.path[:0] = [LIB] * PACKED + [os.path.join(ROOT, 'wrapper'), BOOT]
 sys.modules.setdefault('wrapper', sys.modules[__name__])        # the modules that import this file get the running program
 import amivol               # amitools
-import formats, hosttool, kickstarts, layout, media, romedit, volumes
+import aros, formats, hosttool, kickstarts, layout, media, romedit, volumes
 from hosttool import Refused, read
 
 PARTS = os.path.join(BOOT, 'out', 'release')
-AROS_DIR = os.path.join(BOOT, 'rom', 'aros')
-KS_SIZE = 0x80000
 # Mac models: qemu machine, the ROM's stored checksum (its first long: the sum of its words from offset 4;
 # the checksum of the Mac ROM), the RAM of the qemu command in MB (boot/qemu.py MEM)
 MODELS = {'q800': dict(name='Quadra 800', machine='q800', rom_checksum=0xF1ACAD13, ram=64)}
@@ -184,14 +182,9 @@ def module(name, path):
 
 # ---- the Kickstart
 def kickstart(path):
-    """(the ROM image for the payload, its name): a Kickstart (512 KB), or the AROS ROM with its extension image (1 MB)"""
-    if path is None:
-        rom = read(os.path.join(AROS_DIR, 'aros-rom.bin'), 'the AROS ROM')
-        ext = read(os.path.join(AROS_DIR, 'aros-ext.bin'), "the AROS ROM's extension image")
-        if len(rom) != KS_SIZE or len(ext) != KS_SIZE:
-            raise Refused('Not accepted: %s (the AROS ROM and its extension image are 512 KB each)' % AROS_DIR)
-        return rom + ext, 'the AROS ROM (no --kickstart; %s, its licence in LICENSE and NOTICE.md there)' % AROS_DIR
-    return kickstarts.base(path, aros=True)
+    """(the ROM image for the payload, its name): a Kickstart (512 KB), or with aros.WORD the AROS ROM of the package kept, with its extension image (1 MB)"""
+    if path is None: raise Refused('Not given: a Kickstart. A ROM file, or %s for the AROS ROM (%s)' % (aros.WORD, aros.HOW))
+    return aros.rom() if path == aros.WORD else kickstarts.base(path)
 
 
 # ---- the Workbench volume
@@ -348,8 +341,8 @@ def target(to, scsi_id=None, ending='.hda'):
 
 
 def first_mb(parts=PARTS):
-    """the MB at which the first partition starts, with the AROS ROM; 28 without the compiled parts (measured)"""
-    try: return -(-mac_part(parts, kickstart(None)[0])[1]['total'] // layout.MB)
+    """the MB at which the first partition starts, with the AROS ROM; 28 without it or without the compiled parts (measured)"""
+    try: return -(-mac_part(parts, kickstart(aros.WORD)[0])[1]['total'] // layout.MB)
     except (Refused, OSError, ValueError): return 28
 
 
@@ -445,6 +438,9 @@ def use(out, drive=DRIVE_ID):
 
 
 def build(a):
+    if a.aros:
+        if a.hdf: raise Refused('Not accepted: --aros with --hdf (one volume)')
+        a.hdf, a.kickstart = aros.system(), a.kickstart or aros.WORD
     out = target(a.to, a.scsi_id, a.format)
     drive = drive_id(a.scsi_id, out)
     given = media.Media(a.media)
@@ -459,6 +455,7 @@ def build(a):
     if not HFS_MB <= a.hfs_mb <= HFS_MOST: raise Refused('Not accepted: --hfs-mb %d (%d to %d)' % (a.hfs_mb, HFS_MB, HFS_MOST))
     ks, ks_what = kickstart(a.kickstart)
     found = volumes.look(a.hdf) if a.hdf else None
+    if found and found.aros and not kickstarts.version(ks).aros: raise Refused('Not accepted: %s with this Kickstart (%s)' % (a.hdf, volumes.AROS_ONLY))
     if a.mac_rom: mac_rom(a.mac_rom, a.mac)
     kicks = kickstarts.collect(a.kickstarts)
     kickstarts.report(kicks)
@@ -733,7 +730,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest='cmd', required=True, metavar='COMMAND')
     for name, (_, text) in OTHERS.items(): sub.add_parser(name, help=text)
     b = sub.add_parser('build', help='makes an image with one volume')
-    b.add_argument('--kickstart', help='the Kickstart it starts from (512 KB); without it the AROS ROM')
+    b.add_argument('--kickstart', help='the Kickstart it starts from (512 KB), or AROS: the AROS ROM (wrapper.py aros); not needed with --aros')
+    b.add_argument('--aros', action='store_true', help='the system of AROS (wrapper.py aros) as the volume')
     b.add_argument('--hdf', help='a volume image (FFS or OFS) for the Workbench partition; without it the hard drive has no Workbench partition')
     b.add_argument('--size', type=int, metavar='MB', help='the size of the hard drive in MB of 1,048,576 bytes (default with --workbench or --work: %d). '
                    'With one of the three the volume is copied file by file into a partition of its own size; without them it keeps its size and is the only partition' % DRIVE_MB)

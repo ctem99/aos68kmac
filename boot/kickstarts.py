@@ -61,16 +61,16 @@ def rom_text(d):
 EXEC_MIN = 36                                      # kickfile/kickfile.c
 
 
-def base(path, aros=False):
+def base(path):
     """(data, name) of the Kickstart at path as the image takes it: 512 KB, plain. Decided by what is in the file, by the rules
     of the Kickstart file module (kickfile/kickfile.c Shape, Needs), never by its release: an image of 512 KB, or of 256 KB, then twice, alone or in a
-    larger file; with its bytes swapped; encrypted with a rom.key in its drawer. Each is adapted (adapted). aros: the AROS ROM is what the image has without a --kickstart"""
+    larger file; with its bytes swapped; encrypted with a rom.key in its drawer. Each is adapted (adapted). The AROS ROM, two images, is taken from its package (aros.py)"""
     st = os.stat(path) if os.path.isfile(path) else None
-    return _base(path, aros, st and (st.st_size, st.st_mtime_ns))
+    return _base(path, st and (st.st_size, st.st_mtime_ns))
 
 
 @functools.lru_cache(4)
-def _base(path, aros, _):
+def _base(path, _):
     import fontgen
     d = read(path, 'Kickstart')
     no = lambda why: Refused('Not accepted: %s (%s)' % (path, why))
@@ -79,8 +79,7 @@ def _base(path, aros, _):
         if not key: raise no('an encrypted ROM file, AMIROMTYPE1, without a rom.key in its drawer')
         d = decrypted(d, read(key, 'rom.key'))
         if not is_head(d) and not is_head(swapped(d[:16])): raise no('no Kickstart with this rom.key: %s' % key)
-    if d[0x18:0x20] == b'AROS ROM':
-        raise no('the AROS ROM %d.%d%s' % (version(d) + (': it is taken when --kickstart is left out' if aros else '',)))
+    if version(d).aros: raise no('the AROS ROM, one of its two images; both are taken from an AROS package: "wrapper.py aros"')
     d = shape(d, no)
     why = lacks(d)
     if why: raise no('%s: %s' % (rom_text(d), why))
@@ -166,9 +165,16 @@ def decrypted(d, key):
     return (int.from_bytes(body, 'big') ^ int.from_bytes((key * (n // max(len(key), 1) + 1))[:n], 'big')).to_bytes(n, 'big')
 
 
+class Version(tuple):
+    """(version, revision); aros: of the AROS ROM"""
+    aros = False
+
+
 def version(d):
-    """(version, revision) in the header of a ROM image, bytes 12 to 15"""
-    return struct.unpack_from('>HH', d, 12)
+    """the Version in the header of a ROM image, bytes 12 to 15"""
+    v = Version(struct.unpack_from('>HH', d, 12))
+    v.aros = d[0x18:0x20] == b'AROS ROM'
+    return v
 
 
 def swapped(d):
