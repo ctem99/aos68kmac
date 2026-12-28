@@ -14,10 +14,10 @@ boot/runs/
 *.ppm
 *.log
 __pycache__/
-# the window's settings, beside aosmac.py (aos68kmac/README.md)
-aos68kmac/*-settings/
-# AROS as aosmac.py aros loads it, beside aosmac.py
-aos68kmac/AROS/
+# the window's settings, beside wrapper.py (wrapper/README.md)
+wrapper/*-settings/
+# AROS as wrapper.py aros loads it, beside wrapper.py
+wrapper/AROS/
 .DS_Store
 # agent worktrees and local Claude files; the adapted design rules are tracked
 .claude/*

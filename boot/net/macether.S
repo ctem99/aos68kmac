@@ -30,6 +30,7 @@ safe_rd:
 	move.l	%d0, safe_fault
 	moveq	#0, %d0
 	rts
+	.long	0x42455252			/* cart/vecs.c TRAP_MARK: an address with nothing behind it gives the access fault */
 trap_code:
 	cmp.l	#2, (%sp)
 	bne.s	9f

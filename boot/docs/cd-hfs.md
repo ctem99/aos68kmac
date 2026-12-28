@@ -271,7 +271,7 @@ and TD_GETGEOMETRY (diskimage.device's ICD0:).
 | ISO 9660 (be_iso.c) | L:MacFileSystem.iso | 7,796 | 7,452 |
 
 - Form: one hunk with RELOC32 each (macfs.ld, p96/elf2hunk.py). cdfs/install.py takes them from beside the handler's file (mkcd.py and
-  aosmac.py with it).
+  wrapper.py with it).
 - Loading: the volume search (vfs.c vol_mount) looks at the medium first (HFS+: the volume header's signature; ISO 9660: "CD001" at sector 16)
   and asks the server for the back end only for a volume of its type. The server LoadSegs the file then (handler.c be_get, on its process
   port, which no unit's packets use).

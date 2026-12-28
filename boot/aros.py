@@ -7,7 +7,7 @@ the snapshots have none (2026-12-28). A build is not there every night. LISTING 
 of one build stands here.
 
 The package: a zip with aros-amiga-m68k.iso, LICENSE and ACKNOWLEDGEMENTS. The CD image has the ROM (boot/amiga/aros-rom.bin and aros-ext.bin) and the system.
-The drawer (drawer()) lies beside aosmac.py and has the package as it was downloaded and, in READY, what images are made from: the two ROM files, the system as
+The drawer (drawer()) lies beside wrapper.py and has the package as it was downloaded and, in READY, what images are made from: the two ROM files, the system as
 a volume image, the two texts, and STATE. All of it is replaced in one step, or stays as it was.
 
 ROM: stage 2 changes AROS's code at places that it finds by their words (arosfix.h); places() makes the same search, and a ROM without one of them is refused."""
@@ -108,7 +108,7 @@ def _reason(e):
 
 def _open(url):
     try:
-        r = urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'aosmac'}), timeout=WAIT)
+        r = urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'aos68kmac'}), timeout=WAIT)
     except (OSError, ValueError) as e:             # URLError, HTTPError and SSLError are OSErrors
         raise Refused('Not loaded: %s (%s)' % (url, 'HTTP status %d' % e.code if isinstance(e, urllib.error.HTTPError) else _reason(e)))
     if not r.geturl().startswith('https://'):
@@ -158,9 +158,9 @@ def latest():
 
 # ---- the package kept
 def drawer():
-    """where it is kept: beside aosmac.py, or what $AOSMAC_AROS names"""
-    import aosmac
-    return os.environ.get('AOSMAC_AROS') or os.path.join(aosmac.HERE, 'AROS')
+    """where it is kept: beside wrapper.py, or what $AOSMAC_AROS names"""
+    import wrapper
+    return os.environ.get('AOSMAC_AROS') or os.path.join(wrapper.HERE, 'AROS')
 
 
 class Kept:
@@ -184,7 +184,7 @@ def kept():
     except (OSError, ValueError, KeyError, TypeError): return None
 
 
-HOW = 'aosmac.py aros --download loads ROM and system from the AROS project'
+HOW = 'wrapper.py aros --download loads ROM and system from the AROS project'
 
 
 def need():
@@ -342,7 +342,7 @@ def command(argv, prog):
     for l in lines(k): print(l, flush=True)
     if not (a.file or a.download or a.developer or a.offline):
         r = latest()
-        for l in ['Latest release: %s' % ('the one kept' if k and k.name == r.name else 'aosmac.py aros --download loads it')] + r.lines(): print(l)
+        for l in ['Latest release: %s' % ('the one kept' if k and k.name == r.name else 'wrapper.py aros --download loads it')] + r.lines(): print(l)
     return 0
 
 

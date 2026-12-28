@@ -2802,6 +2802,37 @@ extern u32 m68k_regs[];                 /* m68k.c: d0-d7, a0-a6 of the program *
 #define EXC_ROOM 60                     /* cart.S */
 extern u32 m68k_sp, trace_give(u32 frame, u32 at);  /* m68k.c, chip.c */
 extern int tracing; extern void trace_off(u32 frame);       /* chip.c */
+/* An access fault that comes to exec's handler, at an address with nothing behind it: done without an exception (chip.c nothing_take).
+ * A handler of a program's own in the vector gets the fault (WHDLoad, MMU tools). A trap code of its own (tc_TrapCode) does not: the
+ * machine raises none there, and the run-time code of a compiler ends the program with it. But the one with TRAP_MARK in the long before
+ * it, which probes for bus errors: HWProbe (bench/hwprobe/rt.S), macether.device (net/macether.S).
+ * Development builds: an access in user mode below a call from the cartridge (its devices call the system: devices/romdev.c ex) stays an
+ * exception, recorded; in handlers exc_report has seen it before (the frame on istack) */
+#define TRAP_MARK 0x42455252u                 /* "BERR" */
+extern int nothing_take(u32 frame);
+extern u32 nothing_c;
+static COLD __attribute__((noinline)) int nothing_there(u32 frame)
+{
+	u32 eb = *(volatile u32 *)4, t, tc;
+	if (crash_loop_n) return 0;
+	if (!(*(volatile u16 *)frame & 0x2000)) {
+#ifndef RELEASE
+		u32 sp, i;
+		__asm__ volatile("move.l %%usp, %0" : "=a"(sp));
+		for (i = 0; i < 48; i++, sp += 2) if (!(sp & 1) && ram_addr(sp) && *(volatile u32 *)sp - MM_BLOCK < MM_CUSTOM_CELLS - MM_BLOCK) return 0;
+#endif
+		if (ram_addr(eb) && (t = *(volatile u32 *)(eb + 0x114)) && ram_addr(t)) {
+			tc = *(volatile u32 *)(t + 50);
+			if (!(tc & 1) && ram_addr(tc) && ram_addr(tc - 4) && *(volatile u32 *)(tc - 4) == TRAP_MARK) return 0;
+		}
+	}
+	if (nothing_c < 16) {                        /* before it: the serial port is behind DTT0 */
+		logf_("[mmu] nothing at \010: pc \010 ssw \004 task ", *(volatile u32 *)(frame + 0x14), *(volatile u32 *)(frame + 2), *(volatile u16 *)(frame + 0x0C));
+		if (ram_addr(eb)) put_name(*(volatile u32 *)(eb + 0x114));
+		puts_("\n");
+	}
+	return nothing_take(frame);
+}
 __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 {
 	u16 sr, fv = *(volatile u16 *)(frame + 6);
@@ -2829,6 +2860,7 @@ did:
 		}
 		if (c >= 0) return (u32)c;
 	}
+	if (v == 2 && h == vbr_exec_tab[2] && nothing_there(frame)) return 0;
 	/* exec Supervisor() raises a privilege violation on purpose at "ori.w #$2000,sr" (007C 2000) */
 	if (v == 8 && ram_addr(pc) && *(volatile u32 *)pc == 0x007C2000) return h;
 	/* A handler that cannot run: its first instruction raises the handler's own exception (the access fault's at an address with
@@ -3079,6 +3111,18 @@ static COLD void mi_unmapped(void)
 		}
 	}
 }
+/* exec's header of its $C00000 memory lies at $C00000 itself (coldstart.asm). In a list of memory headers one there means the internal
+ * expansion of an A500, which an ECS Agnus shows as chip RAM at $80000 too: programs look for it and play samples out of it
+ * (QuadraComposer "Fake Chipmem"). No machine with a 68040 has that memory, and here Paula finds nothing at $80000. So the header moves
+ * into a piece of its own memory; exec goes by mh_Lower and mh_Upper, wherever a header lies */
+static COLD void move_ext_header(u32 h)
+{
+	u32 r[6] = { 32, 0, h, 0, 0, 0 }, n = lvo_call(*(volatile u32 *)4, -186, r), i, s, p;      /* Allocate */
+	if (!n) return;
+	for (i = 0; i < 32; i += 4) { u32 v = *(volatile u32 *)(h + i); __asm__ volatile("" : "+d"(v)); *(volatile u32 *)(n + i) = v; }
+	s = *(volatile u32 *)h; p = *(volatile u32 *)(h + 4);
+	*(volatile u32 *)(s + 4) = n; *(volatile u32 *)p = n;
+}
 static COLD void add_fast_ram(void)
 {
 	const struct mm_rec *r = MREC;
@@ -3104,6 +3148,7 @@ static COLD void add_fast_ram(void)
 	for (n = *(volatile u32 *)(eb + 322); n && *(volatile u32 *)n; n = *(volatile u32 *)n) {   /* MemList */
 		u32 lo = *(volatile u32 *)(n + 20), hi = *(volatile u32 *)(n + 24);                /* mh_Lower, mh_Upper */
 		res_add(n < lo ? n : lo, hi);
+		if (n == EXT_LO) move_ext_header(n);
 	}
 	if (fd_reserve) fd_reserve(ram_mapped, res_add);      /* floppy images kept across a ColdReboot */
 	for (k = 0; k < fr_n; k++) {

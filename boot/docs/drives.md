@@ -195,7 +195,7 @@ disk, with the partition as a second disk.
   | Command | Size of the HFS partition |
   |---|---|
   | `make out/HD00_512-hfs<N>.hda` (mkimage.py --hfs-mb N) | N MB, 4 to 1000; below 24 MB without the slot files |
-  | `aosmac.py build --hfs-mb N` | N MB, 24 to 1000, in an image from given files |
+  | `wrapper.py build --hfs-mb N` | N MB, 24 to 1000, in an image from given files |
 
   1000 MB is the largest size tried, not a limit of HFS.
 - Without the folder filesystem (a startup disk without module 2, or the handler not started): C:SystemFolder (amiga/sysfolder.c,
