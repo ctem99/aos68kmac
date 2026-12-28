@@ -185,10 +185,9 @@ table", at address 0 as on a 68000.
   the program the vertical blank woke has changed its copper list: the CPU waits in STOP (exec's idle loop; the word
   before the stacked PC is $4E72) or as many lines have gone by since VERTB was taken as the last frame's display
   starts below the top (on an Amiga the copper reads the plane pointers there); a frame whose wait passed undrawn
-  (code at level 3 or above to its end) lets the next one draw without it. A tick that finds the program still at the
-  instruction VERTB interrupted leaves the picture to the next tick (vb_pc): drawn between the handler's RTE and the program's next
-  instruction, a picture that lasts into the next blank lets two handlers follow each other, and a program that waits for its count of
-  blanks to equal 1 misses it. Agony, on the way to its title: 5 of 180 passes stood, 0 of 270 since. The renderer reads the copper list when
+  (code at level 3 or above to its end) lets the next one draw without it. The first tick behind a level 3 handler leaves
+  the picture to the next tick (l3_seen): drawn right behind the handler's RTE, a picture that lasts into the next blank lets two handlers
+  follow each other, and a program that waits for its count of blanks to equal 1 misses it. Agony, on the way to its title: 5 of 180 passes stood, 0 of 270 since. The renderer reads the copper list when
   it draws: drawn at the first tick after VERTB it caught graphics' ScrollVPort writing the plane pointer moves one
   by one ($F86162-$F86208 in 40.063, $F868DA-$F86980 in 40.068 A1200, $FA5E32-$FA5ED8 in A4000) and showed some planes moved and the others not, a frame whose lines no scroll
   reuse could match, and the frame after it again; which frames that hit depended on the memory layout (HWProbe
@@ -327,7 +326,7 @@ table", at address 0 as on a 68000.
   whole frame, as one in the vertical blank does. A handler that comes late counts from the line of its COPER, or from line 0 for
   VERTB, by the VIA clock since it was entered. Writes that follow one another within 89 us are a burst and count from the line of its
   first, until a register comes again: a trapped write takes about 20 us, many times an Amiga's, so a palette loaded by a handler
-  would come over a hundred lines. While a full redraw takes longer than a frame the interrupts of that time are lost, and the last
+  would come over a hundred lines. A write of the program's main code whose line a redraw hides is no evidence, and the last
   known lines stand.
   No rows are moved for such a frame ("Scrolling" below), and it is no idle one. Without the module every write holds for the
   whole frame.
@@ -383,8 +382,8 @@ table", at address 0 as on a 68000.
   - COP2LC keeps what the list wrote, as COP1LC does; a list read again in the same frame begins with the value before it (cop_2).
     Past the frame too: the long field's list of a laced view ends with a MOVE of the short field's list to COP2LC.
   - A frame that begins in a render (cart/vecs.c ci_turn): no list can be read into the room the render draws from. The acting moves are those of
-    the kept list with the frame's COP1LC and COP2LC; an interlaced picture's list that is not kept is read into the other list's room; any other
-    has none made until the render's end. With the last list's moves made again, two lists that name each other ran in the wrong field from then on.
+    the kept list with the frame's COP1LC and COP2LC; for one that is not kept the render is left before its next line and the tick reads it into the other
+    list's room (cop_read). A list has no such room beside one of more than half of it, or without M bits: no move until the render's end. With the last list's moves made again, two lists that name each other ran in the wrong field from then on.
   - A write or a read of COPJMP1 and COPJMP2 by the CPU (hard_a: "any register which responds to either a read or a write, (for example
     copjmp2)"; hard_2 starts the copper with a read) starts the list at COP1LC or COP2LC on the beam's line, and the old list's moves to
     come are not made (Worms' ends with the bitplane DMA off; its loader starts another list and writes DMACON behind it). The line is the
@@ -460,10 +459,10 @@ table", at address 0 as on a 68000.
   behind it are not made. A graphics.library can rely on it: one's vertical blank server sets COP2LC behind the first
   list's end marker, at zeros (MOVE to $000); until 2026-12-24 the reading went on through what lies behind, a DMACON move
   found there cleared DMAEN, and the chip set display stayed grey.
-  A list that a program has freed: a long render holds VERTB back, graphics' server then leaves COP2LC
+  A list that a program has freed: graphics' vertical blank server, entered late (a program in Disable), leaves COP2LC
   as it was ("too far?", VERTB taken later than line 21), and it can name an interlaced view's list that the program has freed since. Its first words are a
   free chunk's header, at which the copper halts. The picture stays for such a frame, not twice in a row; after an interlaced picture for every
-  frame whose VERTB came that late or that began in a render (Interlace, below).
+  frame whose VERTB came that late or that began in a render without a VERTB interrupt (Interlace, below).
   A frame that starts with another COP1LC reads the new list in the tick. bench/copdma checks it.
   A MOVE to COP1LC or COP2LC in the list is kept with them too and sets the register at its line.
   Turrican 2 starts its display through a list of MOVE COP1LC, MOVE COLOR00 and the end; read again at once, every
@@ -598,7 +597,7 @@ table", at address 0 as on a 68000.
   | State kept for each field | signatures, page list and M bits, line records, sprite pages, rows shown (fld_v); exchanged when the field changes |
   | Beginning and end of LACE | screen filled, both fields drawn anew |
   | LOF standing (lof_w): LACE off at the frame's end, whatever the list set further up, or LOF written back by VPOSW in every frame | as without LACE: all fields lie on the same rows |
-  | Frame left undrawn, the next one due in its place, two in a row at most | begun in a render; VERTB taken later than line 21; the field drawn last again |
+  | Frame left undrawn, the next one due in its place, two in a row at most | begun in a render with VERTB's interrupt off; VERTB taken later than line 21; the field drawn last again |
   | 8-bit screen, fields with colours of their own | fixed colour table (fld_clut); with the same colours the CLUT. A palette change that reaches the two fields one after the other: CLUT |
   | Border colours | rows of both fields from the list of the frame drawn (chips/chips.c bd_draw) |
   Measured (HWProbe SPEED, hires 16 colours, qemu -icount, two runs a build, 2026-12-26; before: both fields drawn in each render from one list):
@@ -797,7 +796,53 @@ table", at address 0 as on a 68000.
   an event near, are some 55 instructions more. An interrupt whose handler lasts longer than the time to the next one leaves
   the interrupted program some instructions: every third tick in a row that finds it at one place, each behind a tick that
   dispatched an interrupt, gives it 80 us, or the regular period (ev_due). Paula's channel interrupts are events of the same
-  kind (cart/paula.c paula_next; next entry); nothing is dispatched inside a redraw.
+  kind (cart/paula.c paula_next; next entry), and an interrupt due in a render has it left (next entry but one).
+- Interrupts while a frame is drawn (cart/vecs.c "A render beside the program", rnd_go, rnd_park, rnd_co; cart/cart.S co_new, co_sw). The vertical blank
+  "causes an interrupt at line 0" ([HRM] hard_7), whatever the display DMA fetches. A render runs as a coroutine on a part of the handlers' stack
+  of its own. Ticks nest in it at IPL 3 and dispatch nothing; one that finds an interrupt due above the interrupted program's IPL, or a frame begun with
+  another copper list, asks for the way out, taken before the render's next line. The tick the render was begun in ends there and
+  dispatches as any other: the handler has the program's stack and frame, and may switch tasks or never return. A later tick goes on with
+  the render: below level 3 with nothing due, after 8 lines all the same, and at level 3 or above after 320 lines. Before that the program has a tick's
+  time behind each level 3 handler (l3_seen), and one that polls the beam below level 3 sees it go on for up to 320 lines in each render (rnd_go, rnd_see).
+
+  | Shared with the program's code meanwhile | Rule |
+  |---|---|
+  | registers, palette, sprites, the CPU's writes at their line | copies from the render's start; a later write counts for the next frame |
+  | display registers as the copper leaves them | in the cells before the first way out (rnd_keep); a later write of the CPU stands |
+  | copper list drawn | keeps its place; a list read meanwhile goes into the room of the other list kept (cl_rd, cl_pick); with a list over half the room, or without M bits, it makes no move until the render is through |
+  | memory drawn from | a page written behind the look at it has its M bit set again; the next render draws its lines |
+  | CLXDAT read | the lines drawn have this frame's hits, the others those of the frame drawn before (chips/chips.c cx_old) |
+  | CIA timers | counted in the render while INTENA lets PORTS or EXTER through, else owed until its end (cia_count) |
+  | per-line tables, save state, screen gone to a graphics card | exchanged after the render; a save, a load and such a screen end it, and the next one draws the frame whole |
+
+  | Way out | Place |
+  |---|---|
+  | beginning | between two lines of the frame scan; none in a frame with the CPU's writes among the copper's moves |
+  | picture | before each line |
+  | none | copper list, signatures, rows moved by a scroll, end |
+
+  Bit 6 of the diagnostic cell D_RND_BAND keeps a render to its end (A/B). The render counters (D_RENDERS, D_RND_ROWS, D_RND_CLK) count a render when it is through.
+
+  Measured with a program of its own handlers (qemu, -icount shift=5, 640 x 480 in 8 bits, 500 frames of CIA-A's TOD, every frame drawn whole), without the chips' module:
+
+  | Picture | Interrupt | Before | Now |
+  |---|---|---|---|
+  | hires, 4 planes | VERTB served | 258 | 501 |
+  | | its line, mean | 126 | 1.5 |
+  | hires, 4 planes, two lists in turn | COPER at line $90 served | 269 | 500 |
+  | | lines late, mean | 108 | 1.4 |
+  | hires HAM8 | VERTB served | 119 | 499 |
+  | | COPER served | 117 | 499 |
+  | hires HAM8, sound and a timer besides | AUD0 each 2.89 ms, 3,464 due | 269 | 3,464 |
+  | | CIA-B timer A each 1.0 ms, 10,000 due | 909 | 9,983 |
+
+  With the module (started from the Mac ROM) VERTB 187 before and 499 now with hires HAM8. The program's own loop ran 1.8 times as far beside hires pictures.
+  A count of COPER at line $22, or of VERTB, seen by the main loop beside the hires picture drawn whole, of 400: more than 20 lines late 280 and 318 before, 0 now; 3 and 5 lines at most.
+  In play (WHDLoad, the default settings): of 500 vertical blanks of Alien Breed 3D II 125 came while the one before still waited, now 0 to 2; Shadow of the
+  Beast III was given 466 to 471 of 500, now 500. The ticks it loses, 20 % before and 19 % now, are WHDLoad's own stretches of 1 to 5 ms at IPL 7: they come in right behind
+  its MOVE to SR that ends one.
+  Cost (HWProbe SPEED, qemu -icount): a whole frame 0.8 to 1.4 % (hires, 16 colours: 47.29 to 47.72 ms), an unchanged one 1 to 12 us of 222 to 427,
+  most of it in a tick that falls into it, a tick 0.8 us of 26.1. The time a render is left does not count as its own.
 - An interrupt that waits behind a handler is taken at the handler's RTE, as on the chips (cart/vecs.c wait_for, wait_take). A tick or
   a trapped write dispatches only a bit whose level lies above the interrupted code's IPL. For the others a real interrupt is asked
   for: VIA2 interrupts at level 2 of the CPU, the flag of its timer 1 stands always (wait_init: free-running, so that a read of
@@ -1366,8 +1411,8 @@ The handlers' 16 KB stack (cart/vbr.c istack, cart.S ISTACKM) is checked in ever
   holds the pattern, found from the last mark down, 1 KB at a time, at the 1 s check (a scan of all 16 KB every
   second moved the speed set's Paula mixer value by 9 %). In qemu: 1628 bytes after traps and wb_bench, 1688 after
   serial, a tenth of the stack.
-- The 2,048 bytes above the canary are the stack of a long blit's rows (cart.S CO_STACK; "The rows of a long blit" above), 516 of them
-  in the blits measured. The handlers have the rest: 2,076 bytes at the deepest with blits, ticks and a program's handlers together.
+- The 2,048 bytes above the canary are the stack of a long blit's rows (vecs.h CO_BLIT; "The rows of a long blit" above), 516 of them
+  in the blits measured. The 6,144 bytes above those are a render's, with the ticks nested in it (CO_RND): 2,412 at the deepest. The handlers have the rest, 8,128 bytes: 2,076 bytes at the deepest with blits, ticks and a program's handlers together.
 - ISTACKM slots (development builds): each handler that keeps the interrupted sp in a long of its own (l6_sp,
   acc_sp, trace_sp, scc_sp, al_sp, exc_sp) sets a bit from before it saves sp there to after it pushed it onto istack; an entry
   that finds the bit set counts in cart.S ist_reent (D_ISTACKM_REENT), and the 1 s check logs "[istack] slots
@@ -1588,7 +1633,7 @@ the Mac's boot disk, from which it loads after a reboot too.
   That tick takes them whatever code it finds, the cartridge's too: a program's page written before the copy is in the
   baseline and in no state. Only the ticks nested in the render of that first tick leave it to the tick they are in.
 - The clocks during a long stretch. The copy takes 2.3 s (Turrican 2 in qemu, 7,947 pages, 601 of them not zero) and the program
-  stands still meanwhile, but time does not: the copy, and a file's sums and transfers, run as a render does, at IPL 3 with ticks
+  stands still meanwhile, but time does not: the copy, and a file's sums and transfers, run at IPL 3 with ticks
   that count the CIAs, the beam, Paula and the drives and dispatch nothing (savestate.c sv_open); the CIAs' timers take what is owed
   in the ticks after it, as after a render (cia_owed). In a save the pages and the chips are taken at IPL 6, so that both are of one moment, and so is
   one transfer of the disk; what goes over the round of VIA1 timer 2 there, 84 ms, is counted at every page (sv_look) and given to the
