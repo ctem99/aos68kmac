@@ -641,7 +641,10 @@ table", at address 0 as on a 68000.
   one Mac pixel a lores pixel, as before, such a game was half as wide as it should be.
 - CLXDAT bit 0 (bitplane collision) from every shown line, also the lines a frame does not draw: with no plane
   enabled in CLXCON every shown line sets it; else each line is kept for it (Collisions on demand) and looked at
-  when CLXDAT is read, until one matches. A frame that draws no line (M bits) thus still sets it.
+  when CLXDAT is read, until one matches. A frame that draws no line (M bits) thus still sets it. A pixel of the
+  open window behind the fetch is 0 and counts; lines without bitplane fetch, and the window before the line's first BPL1DAT, do not (vAmigaTS
+  Denise/Sprites/collision sprcollbrd1 and sprcollbrd2, six photographs of an A500, an A500+ and an A1200; WinUAE drawing.cpp, bpl1dat_trigger). A line
+  whose window lies beside the Mac's picture has its collisions once the program has read CLXDAT; before that nothing is spent on it.
 - Two playfields with a scroll of their own (BPLCON1 PF1H and PF2H differ): the rows of the even planes are shifted by longs
   into line with the odd ones (cart/vecs.c pl_shift), and one conversion makes the line; no second conversion and no merge of
   the two pixel by pixel. The shifted rows stand in the renderer's line of 24-bit pixels, which is not in use yet. With a
@@ -656,15 +659,22 @@ table", at address 0 as on a 68000.
   drawing.cpp sprites_hidden). Before, the window was narrowed by the delay: with DDFSTRT $38 and scroll 15 (Cannon
   Fodder in play, DIW $3081/$10C1, BPLCON1 $00FF) 15 pixels were cut off at the left, and a third of the 48-pixel side panel of
   sprites 2-7 at H $80, $90 and $A0 with them, and a scroll moved the window instead of the pixels. A window wider than the
-  screen, or open to the line's end, is still limited to the fetch, now by the place without a delay (whole words of delay
-  kept at its right). On a screen of 640 pixels or more every lores window is doubled, one wider than half the screen cropped evenly, as hires
+  screen, or open to the line's end, is shown whole too: colour 0 of the playfield and sprites behind the fetch, as far as the
+  screen has room. Its place and scale go by the fetched part (whole words of delay and the wait for the fetch grid kept at its right), so that
+  a scroll does not move the picture; what lies behind that and right of the screen is not made. Under a variable beam, and without the module,
+  the window ends with the fetched part. On a screen of 640 pixels or more every lores window is doubled, one wider than half the screen cropped evenly, as hires
   overscan is (games batches 2 and 3); before, Project-X (334 pixels) and Agony's title (343) stood 1:1 on half the screen. Lines with blank pixels are
   reused by Scrolling in place only. Check: test windows ("scrolled window", "overscan window").
-- Display window edges (cart/vecs.c vecs_render): a horizontal stop at or below the start, or past 455, is not met
-  after the start on the line (the counter runs from 2 to 455 lores pixels; the window flip-flop set where it equals
-  the start, cleared where it equals the stop: Minimig Denise.v, WinUAE drawing.cpp calchdiw), so the window runs
-  to the line's end, and on the lines after its first also from 2 up to the stop (past 455: the whole line), shown
-  where that part lies in fetched pixels (the closed part between as colour 0). A screen wider than its display
+- Display window edges (chips/chips.c dw_scan): a flip-flop, set where the horizontal counter, 2 to 455 lores pixels on a line, equals
+  the start, cleared where it equals the stop, the start first at one place, and left as it is at a line's end (Minimig rtl/denise.v
+  307-318, WinUAE drawing.cpp do_hstrt_aga, do_hstop_aga). A stop at or below the start, or past 455, is not met after the start: the
+  window runs to the line's end and on the next line from 2 up to the stop (past 455: the whole line), the vertical window's first line
+  included. A start of 0, 1 or past 455 opens nothing, but on OCS: Denise's counter is not set back on the first lines of a frame there and meets
+  each value, so that DIWSTRT $2801 with DIWSTOP $30FF is open from line to line (Minimig rtl/agnus.v 512; vAmigaTS Agnus/DIW/OLDDIW diw10).
+  DIWSTRT, DIWSTOP and DIWHIGH count from the colour clock behind their move's (`ev_clk`; vAmigaTS Denise/DIW/DIWH minmax3).
+  dw_scan follows the flip-flop through the lines of a scanned frame and notes each window that differs from that of the line before
+  (dw_run, 640 at most); vecs_render lays a line out by it. A line has one closed part, the widest; it is colour 0 without sprites. Cost: 0.08 ms
+  a scanned frame of 300 moves. Without the module a line has its own registers' window, open to its end. A screen wider than its display
   gets such a stop: Intuition's DIWSTOP past $1FF, its H8 cleared by DIWHIGH (HWProbe SPEED's scrolling screens:
   DIWSTRT $2C81, DIWSTOP $390A, DIWHIGH $0100). The " diw " of the "[vecs] frame" line also shows DIWHIGH's cell, the
   "[vecs] aga line" DIWSTRT/DIWSTOP of the first shown line.
@@ -1349,6 +1359,10 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   Mac column, the pixels cropped at the left and those shown; dw_end, when the frame is drawn, works out the picture's move for the next one.
   Cost (HWProbe SPEED as below, two runs before, two after): a frame that goes through its lines about 0.1 ms more, some nine instructions
   a line (lores 32 colours unchanged with the rolling band 3.07 -> 3.16 ms, a scrolled frame 8.50 -> 8.61); an idle frame the same (220 us a render).
+- The window's flip-flop (dw_scan, the pixels behind the fetch): an unchanged frame 0-2 us, a scrolled one 0.12-0.18 ms of 16.2 to 22.7
+  (lores 32 colours 16.31 -> 16.46, hires 16 16.20 -> 16.32, HAM8 22.68 -> 22.92; lores 256 colours 20.60 -> 21.07), a full redraw at most 1.3 %
+  (lores 256 colours 59.41 -> 60.18; HWProbe SPEED as below, two runs before, two after, alike). The rows a scroll keeps are as many as before (46 of 48 frames reused). A frame scanned again
+  0.08 ms for a list of 300 moves.
 - The border's cost (HWProbe SPEED in qemu, 32 ns an instruction, 640x480 at 8 bits; three runs before, two after): an unchanged frame
   0-2 us, one step of the timer (219 us a render before and after on lores 32 colours, 280 on hires 16); a scrolled frame, whose
   copper list is new, 0.05 ms of 8.5; a full redraw 0.1-0.2 ms (lores 32 colours 34.09 -> 34.21 ms, HAM8 74.96 -> 75.12); with
