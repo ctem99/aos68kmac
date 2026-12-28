@@ -98,7 +98,7 @@ Both files: the same bytes on a BlueSCSI and in qemu. SCSI ID in the file name: 
   | `Volume Image...` | a further volume image, added to the list |
   | `Add Image...` | further partitions, one per volume image, added to the list |
   | `Work (empty, for data)` | empty AmigaDOS volume |
-  | `Macintosh (HFS, for data)` | empty HFS volume |
+  | `Macintosh (HFS)` | empty HFS volume |
   | `Not formatted` | partition without a volume |
 
   `Boot`: mark of the partition that AmigaOS starts from. Gadgets: `New Partition`, `Delete Partition` (the partition selected, its number in bold),

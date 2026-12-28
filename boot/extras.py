@@ -123,7 +123,7 @@ def table(build, amiga, p96_files=None):
     driver = 'Devs/Printers/ImagewriterII'
     no_stack = ('Beside', 'No TCP/IP with it: Internet (AmiTCP) or another stack is missing', 'AmiTCP')
     return [
-        ('Graphics', 'Macintosh Graphics (Picasso96)', 'Workbench and programs in up to 16 million colors',
+        ('Graphics', 'Macintosh Graphics', 'Picasso96: Workbench and programs in up to 16 million colors',
          lambda v: p96.install(v, card=b('p96', 'Mac.card'), p96=p96_files and p96_files.get),
          [('Mark', 'Libs/Picasso96/Mac.card'),
           ('Version', 'Classes/DataTypes/picture.datatype', str(p96.PDT_OLD), str(p96.PDT_KEEP))]),
@@ -137,7 +137,7 @@ def table(build, amiga, p96_files=None):
         ('HWProbe', 'Hardware Check', 'HWProbe: report of the Macintosh\'s hardware; part of the Full Check',
          lambda v: probe.install(v, a('hwp', 'HWProbe')),
          [('Mark', 'C/HWProbe'), ('Line', probe.LINE)]),
-        ('MacDisks', 'CD-ROM and Macintosh Volumes', 'Reading of CDs and of the Macintosh volumes on the hard drives',
+        ('MacDisks', 'CD and Macintosh Volumes', 'Reading of CDs and of the Macintosh volumes on the hard drives',
          lambda v: cdfs.install(v, b('macfs', 'MacFileSystem')),
          [('Mark', 'L/MacFileSystem'), ('With', 'HFSPlusWrite')] + mount('CD0', 'MAC0', 'MAC1', 'MAC2', 'MAC3')),
         ('DiskImages', 'Disk Image Files', 'ADF, HDF and ISO files as drives',

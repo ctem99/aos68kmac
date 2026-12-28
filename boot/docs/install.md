@@ -112,11 +112,11 @@ The port's additions to an AmigaDOS volume, each once on the CD, installed on th
 
 | Drawer | Title in the installer | Group, level | KB | Writes | Host script |
 |---|---|---|---|---|---|
-| Graphics | Macintosh Graphics (Picasso96): Picasso96 2.0 with Mac.card | Workbench, recommended | 368 | LIBS:Picasso96, LIBS:Picasso96API.library, DEVS:Monitors/Mac, Mac2 to Mac5 (further displays: p96.md), SYS:Classes/DataTypes/picture.datatype (see Version), ENVARC:Picasso96, ENVARC:Sys/screenmode.prefs (640x480, 256 colours) | p96/install.py |
+| Graphics | Macintosh Graphics: Picasso96 2.0 with Mac.card | Workbench, recommended | 368 | LIBS:Picasso96, LIBS:Picasso96API.library, DEVS:Monitors/Mac, Mac2 to Mac5 (further displays: p96.md), SYS:Classes/DataTypes/picture.datatype (see Version), ENVARC:Picasso96, ENVARC:Sys/screenmode.prefs (640x480, 256 colours) | p96/install.py |
 | Monitor | Macintosh Monitor Sizes: the chip set's monitor driver for the Mac displays | Essentials, essential | 9 | DEVS:Monitors/MacChipset | monitor/install.py |
 | Tools | Macintosh Tools: ShutDown, Floppy, LoadRecords | Essentials, essential | 65 | C:, SYS:Shut Down, SYS:Tools/Floppy; a line in S:Startup-Sequence | amiga/install.py |
 | HWProbe | Hardware Check | Workbench, recommended | 340 | C:HWProbe; a line in S:User-Startup | bench/hwprobe/install.py |
-| MacDisks | CD-ROM and Macintosh Volumes | Essentials, essential | 116 | L:MacFileSystem and its two back ends, DEVS:DOSDrivers/CD0, MAC0-MAC3 | cdfs/install.py |
+| MacDisks | CD and Macintosh Volumes | Essentials, essential | 116 | L:MacFileSystem and its two back ends, DEVS:DOSDrivers/CD0, MAC0-MAC3 | cdfs/install.py |
 | DiskImages | Disk Image Files: diskimage.device 52.35; needs MacDisks | Workbench, recommended | 283 | DEVS:, DEVS:DiskImage, LIBS:, C:, DEVS:DOSDrivers/IDF0, ICD0 | diskimage/install.py |
 | DiskImageGui | Disk Image Window: DiskImageGUI, the window for the drives of DiskImages (devices.md "Disk image files"); needs DiskImages and the volume's ReAction or ClassAct classes (its lines Files) | Workbench, optional | 85 | SYS:System/DiskImageGUI, LOCALE:Catalogs, ENVARC:DiskImage; LIBS:screennotify.library, SYS:Classes/Images/titlebar.image and png.image where the volume has none | diskimage/install.py install_gui |
 | MacFloppy | Macintosh Floppy Drive: PC and Mac disks in the Mac's own floppy drive (floppy.md "The Mac's floppy drive"); needs MacDisks | Workbench, recommended | 34 | DEVS:macfloppy.device, C:EjectFloppy, SYS:Tools/EjectFloppy, DEVS:DOSDrivers/PCFD, MACFD | macfloppy/install.py |
@@ -272,7 +272,7 @@ Continue, which goes back to the first page.
     leaves it unused.
   - List: every partition of all drives, with a number that it keeps on all pages. The mark in the list is the boot partition: it becomes the first
     one of its drive. With several drives that have a Workbench partition the page names the one that is to be the Mac's startup disk.
-  - Contents of the selected partition, in the list beside it: Work (empty, for data), Macintosh (HFS, empty, for data) or a volume of the CD, as often as
+  - Contents of the selected partition, in the list beside it: Work (empty, for data), Macintosh (HFS) or a volume of the CD, as often as
     wanted.
   - Gadgets: New Partition, Delete Partition, Use Entire Drive (equal parts), Name, Size, Fit Sizes. A size that is too small or too large is told in
     its line and below. Fit Sizes corrects it: what is too much is taken from Work and Macintosh, then from the other partitions, from the selected one last.

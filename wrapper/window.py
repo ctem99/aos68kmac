@@ -54,7 +54,7 @@ TEXT = {
     'takes.kickstarts': 'Accepted: Kickstart images, .RTB files, rom.key, drawers and LhA archives of them', 'takes.image': 'disk image, raw or compressed (.gz, .zip, .xz)',
     'p96.is': 'Picasso96 2.0, %d files',
     # the partitions, in the installer's words (boot/amiga/installer.c)
-    'volume': 'Volume Image...', 'work': 'Work (empty, for data)', 'mac': 'Macintosh (HFS, for data)', 'unformatted': 'Not formatted', 'addimage': 'Add Image...',
+    'volume': 'Volume Image...', 'work': 'Work (empty, for data)', 'mac': 'Macintosh (HFS)', 'unformatted': 'Not formatted', 'addimage': 'Add Image...',
     'volume.file': 'Volume image', 'volume.is': '%s (%s)', 'part.text': 'Partition %d: %s\n%s', 'part.none': 'not formatted',
     'bar.mac': 'Macintosh part', 'bar.free': 'Unused', 'bar.lost': 'Above 4 GB, not for AmigaOS', 'bar.mb': '%d MB', 'bar.part': '%d %s',
     'part.files': '%d MB in use', 'part.empty': 'empty', 'part.mac': 'Macintosh volume, empty', 'left': '%d MB unused', 'nosize': 'not a number of MB', 'unread': 'Volume image: not read', 'part': 'partition %d (%s)',

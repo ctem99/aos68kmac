@@ -218,9 +218,9 @@ Installation: installer CD, image tool, `InstallExtras`. Document: boot/docs/ins
 | Extra | Group | Selection |
 |---|---|---|
 | Macintosh Tools | Essentials | essential |
-| CD-ROM and Macintosh Volumes | Essentials | essential |
+| CD and Macintosh Volumes | Essentials | essential |
 | Macintosh Monitor Sizes | Essentials | essential |
-| Macintosh Graphics (Picasso96) | Workbench | recommended |
+| Macintosh Graphics | Workbench | recommended |
 | Disk Image Files | Workbench | recommended |
 | Disk Image Window | Workbench | optional |
 | Hardware Check | Workbench | recommended |

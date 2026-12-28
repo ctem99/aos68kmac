@@ -75,7 +75,7 @@ wrapper.py drive makes the hard drive that the installer CD makes, without its r
   --volume, --aros, --work, --mac, --unformatted   the partitions in the order of their numbers, each as often as wanted: a volume image, copied file by file; the system of AROS; an empty
                 AmigaDOS volume; an empty HFS volume; a partition that AmigaOS asks to be formatted. Without one: a Work partition. --none: no partition
   --sizes       their MB, divided by commas; an empty place or left out: the installer's proposal (twice the files plus 100 MB, the empty ones the rest)
-  --names       the names of the volumes, divided by "/"; an empty place: the image's own, Work, Mac
+  --names       the names of the volumes, divided by "/"; an empty place: the image's own, Work, Macintosh
   --extras      the additions of the volumes that have a startup (S/Startup-Sequence), by their names in ../boot/extras.py, divided by commas, or ALL, RECOMMENDED
                 (the choice at the start) or NONE, also when left out: the essential ones are always installed, and an addition brings the one it needs. One list is
                 for each of these volumes; several, divided by "/", are for one each

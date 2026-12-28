@@ -50,7 +50,7 @@ FFS volume of the CD's files, with their names, protection bits and contents.
 Added: the line `Stack 65536` at the start of S:Startup-Sequence. Without it Wanderer has 8192 bytes of stack and writes below them while it draws its icons, into the stack of the
 command that started it, which then returns to an invalid address (builds of 2026-11-18 and 2026-12-28).
 
-Extras offered: Macintosh Tools, CD-ROM and Macintosh Volumes, Hardware Check, Macintosh Floppy Drive, Writing on HFS+ Volumes, Ethernet, BlueSCSI Wi-Fi, BlueSCSI Shared Folder, Kickstart Files.
+Extras offered: Macintosh Tools, CD and Macintosh Volumes, Hardware Check, Macintosh Floppy Drive, Writing on HFS+ Volumes, Ethernet, BlueSCSI Wi-Fi, BlueSCSI Shared Folder, Kickstart Files.
 Extras not offered, with the reason: ../extras.py AROS.
 
 | Condition | Result |
