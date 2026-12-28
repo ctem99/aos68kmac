@@ -6054,9 +6054,6 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		LLAP(RP_LLAY);
 		if (!lf) {
 			/* without bitplanes: drawn for the border's sprites, or a playfield that the copper writes (sprite.c, its end) */
-			/* a line without data: its pixels are 0 where the window is open, which it is on some of any line (vAmigaTS
-			 * Denise/Sprites/collision sprcoll8, photographs of two A500) */
-			if (look && co && (int)y >= vb && co->cx_zero(r, cxr ? cxr + y : &spr_clx) && !cxr) look = b0 = 0;
 			if (!pass || !sp_r.on || (int)y < vb || !(npl = co->sp_line((int)y, sm, e, r, dmac, vw))) continue;
 			goto relay;
 		}
@@ -6204,7 +6201,6 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		if (look) {
 			if (cxr) { spr_clxp = cxr + y; b0 = 1; }       /* on every line, each for itself */
 			if (!(r[0x098 >> 1] & 0x0FC0) && !(chip_aga && (r[0x10E >> 1] & 0xC0))) *spr_clxp |= 1;
-			if (cut > 0 && co) co->cx_zero(r, spr_clxp);           /* the open window before the fetch */
 			if (*spr_clxp & 1) { b0 = 0; if (!cxr) look = 0; }     /* found: no more looking this frame */
 		}
 		if ((out && sp) || (!out && sm)) rnd_sprlines++;

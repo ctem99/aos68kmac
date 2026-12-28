@@ -616,11 +616,10 @@ table", at address 0 as on a 68000.
   one Mac pixel a lores pixel, as before, such a game was half as wide as it should be.
 - CLXDAT bit 0 (bitplane collision) from every shown line, also the lines a frame does not draw: with no plane
   enabled in CLXCON every shown line sets it; else each line is kept for it (Collisions on demand) and looked at
-  when CLXDAT is read, until one matches. A frame that draws no line (M bits) thus still sets it. A pixel without plane data
-  counts as 0: a line without bitplane fetch, and the open window before the fetch, set the bit when CLXCON and CLXCON2 ask no
-  enabled plane for a 1 (chips/chips.c cx_zero; Minimig rtl/denise.v 356-363 and denise_collision.v; vAmigaTS
-  Denise/Sprites/collision sprcoll8 and sprcoll8d, photographs of an A500 with OCS and with ECS). A line whose window lies beside the
-  Mac's picture has its collisions once the program has read CLXDAT; before that nothing is spent on it.
+  when CLXDAT is read, until one matches. A frame that draws no line (M bits) thus still sets it. A pixel of the
+  open window behind the fetch is 0 and counts; lines without bitplane fetch, and the window before the line's first BPL1DAT, do not (vAmigaTS
+  Denise/Sprites/collision sprcollbrd1 and sprcollbrd2, six photographs of an A500, an A500+ and an A1200; WinUAE drawing.cpp, bpl1dat_trigger). A line
+  whose window lies beside the Mac's picture has its collisions once the program has read CLXDAT; before that nothing is spent on it.
 - Two playfields with a scroll of their own (BPLCON1 PF1H and PF2H differ): the rows of the even planes are shifted by longs
   into line with the odd ones (cart/vecs.c pl_shift), and one conversion makes the line; no second conversion and no merge of
   the two pixel by pixel. The shifted rows stand in the renderer's line of 24-bit pixels, which is not in use yet. With a
