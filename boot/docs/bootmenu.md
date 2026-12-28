@@ -168,7 +168,7 @@ drives record (drives.md "Drives record"). The resolution is one header for stag
 | MIDI Clock | per port the clock stage 2 measured on the TRxC pin (0.5, 1 or 2 MHz), else None |
 | Paula Serial | the printer port when only it has a MIDI interface, else the modem port |
 | Paula | the highest level within the CPU budget ("Paula levels" below) |
-| Display Updates | By Render Time: every frame, every second frame while the renders take long ("Display Updates Automatic") |
+| Display Updates | By Render Time: every frame, 2 of 3 or 2 of 5 while the renders take long ("Display Updates Automatic") |
 
 Default of the box Ports: Game Pad Port 2, Second Keys None.
 
@@ -318,30 +318,42 @@ Hardware Options ▸ Display Updates:
 
 Set by stage 2 (bootcfg.c cfg_hwinfo and auto_apply) and the menu's AutoResolve.
 
-- The cartridge (cart/vecs.c render_cur; diag.h D_RENDER_DIV holds 3, D_RENDER_CUR the divisor in effect) takes the mean render time of
+- The cartridge (cart/vecs.c render_cur; diag.h D_RENDER_DIV holds 3, D_RENDER_CUR the rate in effect: 1 every frame, 2 every second, 3 two of 3, 5 two of 5) takes the mean render time of
   every 8 renders (rnd_clk, VIA clocks):
 
   | Mean render time | Drawn |
   |---|---|
-  | above 7800 VIA clocks (about half a frame of 15692 VIA clocks, 9.96 ms) | every second frame |
+  | above 11770 VIA clocks (three quarters of a frame of 15692 VIA clocks, 15.0 ms) | 2 of 5 |
+  | above 7800 (about half, 9.96 ms) | 2 of 3, or 2 of 5 as before |
   | below 3900 (a quarter, 4.98 ms) | every frame |
-  | between the two | as before |
+  | between the last two | as before, 2 of 3 in place of 2 of 5 |
 
   It starts at every frame. The program's frames, VERTB and the beam stay at 50 Hz, as with Every Second Frame.
+- The gaps between two renders are 1 and 2 frames in turn (2 of 3) or 2 and 3 (2 of 5): an even gap does not come twice in a row, also when a render's own length makes it (frame_end).
+  In an even rhythm one of two pictures that change with each frame is never drawn. Once in 8 renders the order turns, for three pictures in turn.
+  Every Frame and Every Second Frame are kept to as they are named. Pictures drawn of 130 renders (qemu, started from the Mac ROM):
+
+  | Pictures in turn | Render | Before | Now |
+  |---|---|---|---|
+  | two, COLOR01 and a sprite, hires | 25.0 ms | 96, 34 | 63, 67 |
+  | the same, 84 lines | 10.6 ms | | 69, 61 |
+  | three, hires | 25.0 ms | 21, 37, 72 | 47, 44, 39 |
+
 - Measured (qemu -icount; HWProbe SPEED, tests/ref/40.063/speed.txt; test dispauto, 2026-12-17). An unchanged frame takes 208-361 us per render in
   every SPEED mode (1-2 % of a frame), so a still screen stays at every frame. A full frame takes 26.4 ms (hires 16 colours) to 137.6 ms
-  (hires HAM8), every one longer than a frame, so a screen that changes whole each frame goes to every second frame within 8 renders.
-- Hires HAM8 (dispauto):
+  (hires HAM8), every one longer than a frame, so a screen that changes whole each frame goes to 2 of 5 within 8 renders.
+- Hires HAM8 (dispauto, 2026-12-28):
 
   | Load | Drawn | Render | Renderer's share of the time | Program's frames in beam frames |
   |---|---|---|---|---|
-  | unchanged | | 362 us | | |
-  | 6 rows filled each frame | every frame | 19.2 ms | 941 per mille | 50 in 51 |
-  | the same, Automatic | every second frame | 22.4 ms | 578 per mille | 50 in 50 |
-  | moved each frame | either | 143 ms (longer than two frames) | 1000 per mille | |
+  | unchanged | every frame | 0.4 ms | 20 per mille | 50 in 50 |
+  | 6 rows filled each frame | every frame | 14.1 ms | 714 per mille | 50 in 50 |
+  | the same, Automatic | 2 of 3 | 14.1 ms | 482 per mille | 50 in 50 |
+  | moved each frame | every frame | 65 ms (longer than three frames) | 748 per mille | 50 in 101 |
+  | the same, Automatic | 2 of 5 | 86 ms | 733 per mille | 50 in 100 |
 
-- The gap between the two values is the hysteresis: a render at every second frame takes at least as long as one at every frame (it draws two
-  frames' changes), so a steady load that went to every second frame stays there, and one that came back stays at every frame. In dispauto no phase
+- The gap between 3900 and 7800 is the hysteresis: a render of fewer frames takes at least as long as one of every frame (it draws the
+  changes of all of them), so a steady load stays at the rate it went to, and one that came back stays at every frame. In dispauto no phase
   switched in its 50 frames.
 - A program record's Display Updates (Every Frame, Every Second Frame; "Program records" below) holds while the program runs; Automatic comes back
   after it. HWProbe SPEED sets the cell to 1 and 2 for its share values.

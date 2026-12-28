@@ -2025,7 +2025,7 @@ const char *const str_tab[S__COUNT] = {
 	[S_DX_RND_LPARTS] = "Line loop parts clocked (make RNDLAPS=1)",
 	[S_DX_NETLOG] = "Network console: on, DaynaPORT ID, frames, bus held, bytes lost, failed",
 	[S_DX_S_LINK] = "on the Wi-Fi link", [S_DX_SL_DROP] = "Wi-Fi link: bytes received while unit 0 was closed",
-	[S_DX_RENDER_CUR] = "Render divisor in effect",
+	[S_DX_RENDER_CUR] = "Render rate in effect (3: 2 of 3, 5: 2 of 5)",
 	[S_DX_NTSC] = "Agnus NTSC",
 	[S_DX_ADB_LOST] = "Transactions given up (no interrupt)", [S_DX_ADB_DROP] = "Lost interrupt test (1 sending, 2 reading)",
 	[K_SP_MACMODE] = "MACMODE", [S_SP_H_MACMODE] = "Renderer, modes of the Mac display's size",
