@@ -17,7 +17,12 @@ replaces under the same name, and scsi.device (the A600/A1200/A4000 IDE driver; 
 card.resource and carddisk.device (PCMCIA), for hardware a Mac does not have: opening one of these three fails
 as it does on an Amiga without that hardware (nothing of the port opens them; the self test build,
 DEVFLAGS=-DDEV_SELFTEST, reports card.resource and carddisk.device as not found). Their whole pages become fast
-RAM (memory.md "Kickstart pages given to fast RAM").
+RAM (memory.md "Kickstart pages given to fast RAM"). The same step gives the requesters of Intuition 39 and 40 a stack of 3072 bytes for 2400
+(p96.md "Stack").
+
+A request that a program sends again while it waits in a device of the cartridge keeps its one place and is answered once (cart/devices/romdev.c
+dev_waits): audio.device ADCMD_ALLOCATE, CMD_WRITE and ADCMD_WAITCYCLE, serial.device's reads, writes and breaks, TD_ADDCHANGEINT of trackdisk.device
+and macscsi.device.
 
 Kickstart's register writes rewritten at load time (cart/vecs.c vecs_early, before exec goes on; found again
 rewritten at a ColdReboot, the checksum refitted): its CIA reads to read-clear stubs (ICR) and the cells' alias pages ("The CIAs'
