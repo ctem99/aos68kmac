@@ -362,6 +362,15 @@ COLD u32 macaudio_close(u32 base, struct ioa *io)
 	return 0;
 }
 
+/* the request plays, or waits for a channel, its turn or a cycle's end */
+static SMALL int waits(struct ioa *io)
+{
+	int c;
+	if (dev_waits(allocq, io)) return 1;
+	for (c = 0; c < 4; c++) if (ch[c].cur == io || dev_waits(ch[c].qh, io) || dev_waits(ch[c].waith, io)) return 1;
+	return 0;
+}
+
 SMALL void macaudio_begin(u32 base, struct ioa *io)
 {
 	u16 cmd = io->r.cmd;
@@ -373,7 +382,9 @@ SMALL void macaudio_begin(u32 base, struct ioa *io)
 	io->r.m.n.type = 5;                              /* NT_MESSAGE */
 	dev_enter();
 	u = io->r.unit & 15;
-	if (cmd == ADCMD_ALLOCATE) {
+	if ((cmd == ADCMD_ALLOCATE || cmd == CMD_WRITE || cmd == ADCMD_WAITCYCLE) && waits(io))
+		io->r.flags &= ~IOF_QUICK;               /* sent again: it stays in its one place */
+	else if (cmd == ADCMD_ALLOCATE) {
 		if (try_alloc(io)) dev_finish(&io->r);
 		else if (io->r.flags & ADIOF_NOWAIT) { io->r.unit = 0; io->r.error = ADIOERR_ALLOCFAILED; dev_finish(&io->r); }
 		else { io->r.flags &= ~IOF_QUICK; NEXT(io) = allocq; allocq = io; }
