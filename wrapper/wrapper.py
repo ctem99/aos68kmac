@@ -146,8 +146,8 @@ LIB = os.path.join(HERE, 'lib')                    # in the packed tool (../tool
 PACKED = os.path.isdir(LIB)
 ROOT = LIB if PACKED else os.path.dirname(HERE)
 BOOT = os.path.join(ROOT, 'boot')
-sys.path[:0] = [LIB] * PACKED + [os.path.join(ROOT, 'aos68kmac'), BOOT]
-sys.modules.setdefault('aosmac', sys.modules[__name__])        # the modules that import this file get the running program
+sys.path[:0] = [LIB] * PACKED + [os.path.join(ROOT, 'wrapper'), BOOT]
+sys.modules.setdefault('wrapper', sys.modules[__name__])        # the modules that import this file get the running program
 import amivol               # amitools
 import formats, hosttool, kickstarts, layout, media, romedit, volumes
 from hosttool import Refused, read

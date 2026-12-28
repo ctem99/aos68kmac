@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import hosttool, layout                            # and the path of wrapper.py and formats.py
 import amivol
-import aosmac as A
+import wrapper as A
 import extras, formats, hostdrives, kickstarts, media, mkimage as MK
 import mkcd as CD
 import volumes

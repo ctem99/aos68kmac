@@ -4,7 +4,7 @@ Standard library only; a volume image is opened through amivol.py (amitools) whe
 import argparse, errno, os, re, shutil, signal, struct, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.append(os.path.join(os.path.dirname(HERE), 'aos68kmac'))          # lzh.py, the LhA reader
+sys.path.append(os.path.join(os.path.dirname(HERE), 'wrapper'))          # lzh.py, the LhA reader
 B = 512
 HUNK_HEADER = b'\x00\x00\x03\xf3'
 ICON_MAGIC = b'\xe3\x10'

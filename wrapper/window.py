@@ -13,7 +13,7 @@ import json, os, queue, re, shutil, signal, struct, subprocess, sys, tempfile, t
 import tkinter as tk
 import tkinter.font
 from tkinter import filedialog, messagebox, ttk
-import aosmac as A
+import wrapper as A
 import blockcopy, formats, hostdrives, hosttool, kickstarts, kickwin, layout, media, mkcd as CD, mkdisk as D, volumes
 from hosttool import Refused
 
@@ -127,7 +127,7 @@ def label(text): return text.rstrip(':')
 
 def fields(model):
     """per key: label, how it is chosen (file, folder or both), the tool's function that says what the file is or refuses it, the text shown while it is
-    empty, the path it has before one is chosen (used when it exists); label and text by the kind of image. model(): the key of aosmac.MODELS chosen"""
+    empty, the path it has before one is chosen (used when it exists); label and text by the kind of image. model(): the key of wrapper.MODELS chosen"""
     x, takes = TEXT, lambda t: lambda kind: TEXT['takes'] % (t() if callable(t) else t)
     either = lambda text, without: lambda kind: x['takes.default'] % (text, without) if kind == 'drive' else x['takes'] % text
     same = lambda text: lambda kind: text

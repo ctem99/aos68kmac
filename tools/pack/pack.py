@@ -60,7 +60,7 @@ def own_modules():
         found.add(path)
         for name in imports(read(path), ''):
             if name.split('.')[0] == 'amitools': amitools.add(name)
-            here = [p for p in ('%s/%s.py' % (d, name) for d in ('aos68kmac', 'boot')) if os.path.isfile(os.path.join(ROOT, p))]
+            here = [p for p in ('%s/%s.py' % (d, name) for d in ('wrapper', 'boot')) if os.path.isfile(os.path.join(ROOT, p))]
             if name not in WITHOUT: todo += here[:1]
     return found - {'wrapper/wrapper.py', 'boot/hostpaths.py'}, amitools
 
