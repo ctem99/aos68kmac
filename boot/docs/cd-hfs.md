@@ -355,7 +355,7 @@ FileSystem = L:MacFileSystem, Device, Unit, GlobVec = -1, Control = options:
 
 ### Volumes that take no changes
 
-At the first change refused since the mount a requester "Mac Volume" names the volume, the reason and the remedy. Reasons: macfs/macfs.h RO_;
+At the first change refused since the mount a requester "Macintosh Volume" names the volume, the reason and the remedy. Reasons: macfs/macfs.h RO_;
 texts: macfs/vfs.c ro_text.
 
 | Reason | Remedy |
@@ -380,7 +380,7 @@ texts: macfs/vfs.c ro_text.
 - No requester: for a CD; for a volume that is only read from; before Workbench's screen is there; for a program that wants no requesters
   (pr_WindowPtr -1: Copy NOREQ, scripts of the startup; Workbench, which sets the protection of a file ".backdrop" on every volume it shows). Such
   a refusal does not count as the first.
-- DOS shows the requester "Volume ... is write protected" for the same change, with Retry and Cancel. The requester "Mac Volume" opens a second
+- DOS shows the requester "Volume ... is write protected" for the same change, with Retry and Cancel. The requester "Macintosh Volume" opens a second
   later in the same corner and lies over it. A disk mounted in that second makes DOS open its requester anew, which then lies on top.
 - Run in qemu (2026-12-26, release build): eight of the reasons (no WRITE, not installed, another version, locked, not unmounted cleanly, faults,
   journal, a failed write), each shown once with its text read from the screen, none at a second change. Another volume was read while each stood,

@@ -15,7 +15,7 @@ B, MB = 512, 2048                                  # bytes of a block, blocks of
 EMPTY_MB = 2                                       # the smallest empty partition (installer.c EMPTY_MB)
 LIMIT_MB = 4095                                    # the end of the last partition (installer.c room_mb)
 LEAST_DRIVE, MOST_DRIVE = 32, 65536                # MB of a drive: the installer takes none below 32
-WORK, MAC = 'Work', 'Mac'
+WORK, MAC = 'Work', 'Macintosh'
 CHUNK = 1 << 20
 MAC_FIRST = 1                                      # MB before the volumes of a drive with Mac volumes only (installer.c head_blocks)
 MAPPED = 63                                        # the most entries of a drive's partition map (installer.c room_for_one)
@@ -113,7 +113,7 @@ def check(parts, drive, first):
     """refuses sizes that cannot be built"""
     if not LEAST_DRIVE <= drive <= MOST_DRIVE: raise Refused('Not accepted: hard drive of %d MB (%d to %d MB are taken)' % (drive, LEAST_DRIVE, MOST_DRIVE))
     for p, why in zip(parts, wrong(parts, drive, first)):
-        if why: raise Refused('Not accepted: %s, %d MB (%s; hard drive of %d MB, %d MB of them the Mac part)' % (p.name, p.mb, why, drive, first))
+        if why: raise Refused('Not accepted: %s, %d MB (%s; hard drive of %d MB, %d MB of them the Macintosh part)' % (p.name, p.mb, why, drive, first))
 
 
 def names(parts):

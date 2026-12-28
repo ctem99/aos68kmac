@@ -9,8 +9,8 @@ from hosttool import Refused
 VERSION, STARTUP, RTG, CARD = 'Libs/version.library', 'S/Startup-Sequence', 'Libs/Picasso96/rtg.library', 'Libs/Picasso96/Mac.card'
 OWN_ROM = 46                   # a system from this version on asks for a Kickstart of its own version
 # drawers that only a startup file makes work: the words by which one does
-STARTED = (('Devs/Monitors', rb'monitors|loadmondrvs', 'the Mac display and the chip set monitors are not added at startup'),
-           ('Devs/DOSDrivers', rb'dosdrivers', 'the CD-ROM drive and the Mac volumes are not mounted at startup'))
+STARTED = (('Devs/Monitors', rb'monitors|loadmondrvs', 'the Macintosh display and the chip set monitors are not added at startup'),
+           ('Devs/DOSDrivers', rb'dosdrivers', 'the CD-ROM drive and the Macintosh volumes are not mounted at startup'))
 # the package's README.txt: "None of the programs on this disk are expected to operate under any version of AmigaOS at this time"
 AROS_ONLY = 'AROS starts with the AROS ROM alone'
 NAME_MAX = 27                  # of a volume's name, with room for "_2" (amiga/installer.c give_name)

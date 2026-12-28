@@ -165,8 +165,8 @@ def text_file(size, slots, top):
 
 
 REPORTS = [  # (kind, name, bytes, slots, text head or None for a binary file)
-    (1, 'Mac profile.txt', 65536, 1, 'Mac profile (level 1: Mac ROM, before AmigaOS starts)\n\n'
-        'Not collected: Mac profile (P not held at the Mac startup)\n'),
+    (1, 'Mac profile.txt', 65536, 1, 'Macintosh profile (level 1: Macintosh ROM, before AmigaOS starts)\n\n'
+        'Not collected: Macintosh profile (P not held at the Macintosh startup)\n'),
     (2, 'Mac profile.bin', 32768, 1, None),
     (3, 'Crash report.txt', 8 * 8192, 8, ''),
     (4, 'Crash report.bin', 8 * 8192, 8, None),
@@ -174,11 +174,11 @@ REPORTS = [  # (kind, name, bytes, slots, text head or None for a binary file)
         'Not run: diagnostics (Early Startup Control, Hardware Diagnostic...)\n'),
     (6, 'Diagnostics.bin', 65536, 1, None),
     (7, 'Snapshot.txt', 524288, 1, 'Snapshot (level 3: HWProbe under AmigaOS)\n\nNot taken: snapshot (HWProbe SNAPSHOT)\n'),
-    (8, 'Full check.txt', 65536, 2, ['Full check, Mac part (before AmigaOS starts)\n\n'
-        'Not run: Mac part (F not held at the Mac startup)\n',
+    (8, 'Full check.txt', 65536, 2, ['Full check, Macintosh part (before AmigaOS starts)\n\n'
+        'Not run: Macintosh part (F not held at the Macintosh startup)\n',
         'Full check, AmigaOS part (HWProbe VALIDATE)\n\nNot run: AmigaOS part (HWProbe VALIDATE)\n']),
-    (9, 'Hardware test.txt', 65536, 1, 'Hardware test (Mac hardware, without AmigaOS)\n\n'
-        'Not run: hardware test (D not held at the Mac startup)\n'),
+    (9, 'Hardware test.txt', 65536, 1, 'Hardware test (Macintosh hardware, without AmigaOS)\n\n'
+        'Not run: hardware test (D not held at the Macintosh startup)\n'),
 ]
 
 

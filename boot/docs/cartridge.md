@@ -1223,7 +1223,7 @@ every tick it cost a program without Akiko 1,050 ns of a tick's 24,000 and 500 n
   (READ CD, 2352 bytes) into a ring (Akiko 16 sectors, one a tick; cd.device 64, 16 at once) and the mixer adds them to Paula's
   sound (cart/devices/audio.c mix; the player is found through the handoff page's CDDA_SLOT). A track at full scale is as loud as
   two of Paula's voices of a side at full volume (MAME's mixture). The position told to the program is the sector the mixer is at.
-  Hardware Options, CD Audio: Automatic (Mac Sound) or CD-ROM Drive, which puts the drive's own PLAY AUDIO first, heard at its
+  Hardware Options, CD Audio: Automatic (Macintosh Sound) or CD-ROM Drive, which puts the drive's own PLAY AUDIO first, heard at its
   output only (HWINFO[17] bit 5). A way the drive refuses is followed by the other; when it refuses both, the play runs silent: position,
   subcode and end are counted. A pause ends up to 25 ms late, by what the sound chip's FIFO holds. A real drive's seek, and what the
   transfer costs on a real Mac, are not measured. Legends' music, 258 s in qemu, is its disc's track 2 (envelope and samples compared).
