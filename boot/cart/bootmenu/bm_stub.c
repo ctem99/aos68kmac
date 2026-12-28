@@ -103,6 +103,7 @@ extern volatile UWORD t2_last;
 extern unsigned int rec_key(char *k, unsigned int anchor, unsigned int task, unsigned int args);   /* vbr.c */
 extern int spr_cqn;                                       /* sprite.c */
 extern void spr_late(void);
+extern void blit_all(void);
 extern void crash_super(void (*fn)(void));                /* crash.c */
 static ULONG *load(int index, ULONG *size, const char **why);
 
@@ -190,6 +191,7 @@ static const struct bm_calls calls = {
 	sav_c2p, sav_follow, &chip_mask, &chip_ntsc, custom_write, &spr_cqn, spr_late, istack, &mb_set, &mb_xr,
 	&ch_cart,
 	&in_render, &t2_last, rec_key,
+	blit_all,
 };
 
 static ULONG sum(const ULONG *l, ULONG n)
