@@ -27,7 +27,7 @@
 #define T_R_SCSI     "SCSI error"
 #define T_H_LEAVE    "Macintosh ROM left"
 #define T_LEFT_ROM   "Interrupts masked, own vector table, MMU off, data cache off."
-#define T_RESTART    "Done. A key or the mouse button restarts the Macintosh."
+#define T_RESTART    "A key or the mouse button restarts the Macintosh."
 /* section headings */
 #define T_H_MACHINE  "Machine"
 #define T_H_CLOCK    "Clock and parameter RAM"

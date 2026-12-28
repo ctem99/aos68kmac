@@ -306,4 +306,4 @@ A boot # that keeps counting up: exec restarts repeatedly; reason in the [exc] /
 | Build | `make shutdown`: out/ShutDown (with O=, in that directory: out/release/ShutDown for "make RELEASE=1 parts") |
 | Installation | `python3 -I amiga/install.py <hdf> [--build <dir>]`: on a Workbench volume as C:ShutDown and as the Workbench tool "Shut Down" in the root drawer |
 | Function | flushes and inhibits every disk filesystem, then switches the Mac off through VIA2 port B bit 2 (soft power, as Linux via_shutdown and qemu's q800) |
-| Mac without soft power | a plain screen with "The Macintosh is ready to be switched off." after 2 s |
+| Mac without soft power | a plain screen with "The Macintosh can be switched off." after 2 s |

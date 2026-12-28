@@ -97,7 +97,7 @@ Both files: the same bytes on a BlueSCSI and in qemu. SCSI ID in the file name: 
   | a volume image of the list | copy of the volume; the volume names the partition |
   | `Volume Image...` | a further volume image, added to the list |
   | `Add Image...` | further partitions, one per volume image, added to the list |
-  | `Work (empty, for data)` | empty AmigaDOS volume |
+  | `Work (empty)` | empty AmigaDOS volume |
   | `Macintosh (HFS)` | empty HFS volume |
   | `Not formatted` | partition without a volume |
 
@@ -177,10 +177,10 @@ Output: a Kickstart as a file on the host. Window: `Kickstart Export...`. Comman
 | Window | Option | Result |
 |---|---|---|
 | `As in the file` | none | the Kickstart of the file, decrypted, in byte order |
-| `As a disk image starts from it (decrypted, in byte order, with the changes of this port)` | `--adapted` | with the changes of this port |
+| `As in a disk image (decrypted, in byte order, with the changes of this port)` | `--adapted` | with the changes of this port |
 | `Size:` | `--size` | 256 KB, 512 KB or 1024 KB; default: size in the file |
-| `Bytes of each word swapped, for an EPROM programmer` | `--swap` | bytes of each word swapped |
-| `Two files for two chips: the first word of each long (_hi) and the second (_lo)` | `--pair` | _hi: first word of each long; _lo: second word |
+| `Bytes of each word swapped` | `--swap` | bytes of each word swapped |
+| `Two files: first word of each long (_hi), second word (_lo)` | `--pair` | _hi: first word of each long; _lo: second word |
 
 The source is not written to. Replacement of an existing file: requester; on the command line `--replace`.
 

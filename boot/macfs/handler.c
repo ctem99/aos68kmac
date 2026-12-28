@@ -546,7 +546,7 @@ static int quiet(const struct DosPacket *dp)
  * a time; a volume whose turn it was not, or that was asked for before Workbench or quietly, is explained at its next refused change. */
 static void explain(struct mvol *mv)
 {
-	static const char form[] = "The volume %s cannot be changed:\n%s.\n\n%s";
+	static const char form[] = "Not writable: %s\n(%s)\n\n%s";
 	const struct rotext *t = &ro_text[mv->v.why];
 	struct ask *a;
 	u32 tag[17], *g = tag;
@@ -557,7 +557,7 @@ static void explain(struct mvol *mv)
 	a->es.es_StructSize = sizeof a->es;
 	a->es.es_Title = "Macintosh Volume";
 	a->es.es_TextFormat = (UBYTE *)form;
-	a->es.es_GadgetFormat = "OK";
+	a->es.es_GadgetFormat = "Continue";
 	asked = a;
 	*g++ = NP_Entry; *g++ = (u32)ask_main;
 	*g++ = NP_Name; *g++ = (u32)"MacFileSystem requester";

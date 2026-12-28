@@ -20,15 +20,15 @@ from hosttool import Refused
 NAME = 'aos68kmac'
 TEXT = {
     # the kinds of image: their entry and what it is
-    'drive': 'Preinstalled Hard Drive', 'drive.what': 'Hard drive with partitions from volume images, for data and for the Macintosh, made on this computer',
-    'cd': 'Installer CD', 'cd.what': 'ISO image with the installer and its Workbench partitions',
+    'drive': 'Preinstalled Hard Drive', 'drive.what': 'Partitions: volume images, data, Macintosh',
+    'cd': 'Installer CD', 'cd.what': 'Contents: installer, Workbench partitions',
     # labels
     'tab.volumes': 'Volumes', 'tab.media': 'Floppies and CD', 'tab.partitions': 'Partitions', 'tab.compat': 'Compatibility', 'tab.kicks': 'Kickstarts', 'tab.target': 'Destination', 'tab.emulator': 'QEMU',
     'tab.copy': 'Copy', 'marked': '%s !',
     'model': 'Macintosh model:', 'volumes': 'Volume images', 'image': 'Image file',
-    'kickstarts': 'DEVS:Kickstarts', 'kickstart': 'Kickstart:', 'p96': 'Picasso96:', 'archives': 'Additions, archives:',
+    'kickstarts': 'DEVS:Kickstarts', 'kickstart': 'Kickstart:', 'p96': 'Picasso96:', 'archives': 'Addition archives:',
     'macrom': 'Macintosh ROM:', 'program': 'QEMU program:', 'drawer': 'Drawer:', 'name': 'Name:', 'id': 'SCSI ID:', 'format': 'Format:', 'empty': 'Empty hard drive (MB):',
-    'drive.mb': 'Hard drive (MB):', 'compat': 'Additions for this Macintosh (* recommended)',
+    'drive.mb': 'Hard drive (MB):', 'compat': 'Additions (* recommended)',
     'column.boot': 'Boot', 'column.contents': 'Contents', 'column.volume': 'Name', 'column.size': 'Size (MB)',
     'column.file': 'File', 'column.name': 'Name', 'column.what': 'Kickstart', 'column.volume.is': 'Volume', 'image.name': 'Name:',
     # where it goes
@@ -40,32 +40,32 @@ TEXT = {
     'replace': 'Replace', 'end': 'End Build', 'endcopy': 'End Copy', 'cancel': 'Cancel', 'about': 'About %s', 'quit': 'Quit', 'copy': 'Copy',
     # what a field takes, as long as it is empty
     'takes': 'Accepted: %s', 'takes.default': 'Accepted: %s. Default: %s', 'noadditions': 'none, without %s', 'graphics': 'Macintosh Graphics', 'archived': 'Internet (AmiTCP), Macintosh MIDI Ports, Kermit File Transfer, Disk Image Files, Disk Image Window and AHI Sound',
-    'takes.p96': 'Picasso96 2.0, LhA archive or drawer', 'takes.kickstart': 'Kickstart image', 'takes.kickstart.drive': 'Accepted: Kickstart image; %s: the ROM of AROS (below)', 'takes.macrom': 'ROM image of the %s', 'takes.qemu': '%s with the machine %s',
+    'takes.p96': 'Picasso96 2.0, LhA archive or drawer', 'takes.kickstart': 'Kickstart image', 'takes.kickstart.drive': 'Accepted: Kickstart image, or %s for the AROS ROM', 'takes.macrom': 'ROM image of the %s', 'takes.qemu': '%s with machine %s',
     # AROS (../boot/aros.py)
-    'aros': 'AROS', 'aros.none': 'Not there: AROS for 68k Amigas, ROM and system. Accepted: its latest release, by download from the AROS project; its package, AROS-...-amiga-m68k-boot-iso.zip',
-    'aros.is': '%s. Package: %s', 'aros.latest': 'Latest Release...', 'aros.package': 'Package...', 'aros.use': 'Use for Image', 'aros.developer': 'Drawer Developer (for programmers, about 300 MB)',
-    'aros.asked': 'Latest release: being looked for', 'aros.same': '%s\nThe latest release: %s', 'aros.ask': '%s\n\nROM and system are loaded into %s.', 'aros.ask.newer': '%s\n\nIt takes the place of the one there: %s, in %s.',
-    'aros.download': 'Download', 'aros.busy': 'AROS: being loaded', 'aros.taking': 'AROS: being read', 'aros.stopped': 'Not loaded: AROS (ended)', 'aros.cd': 'Not accepted: AROS for an installer CD (the installer gives the hard drive the Kickstart of the CD)',
+    'aros': 'AROS', 'aros.none': 'Not loaded: AROS (ROM and system). Accepted: latest release (download from the AROS project), or package AROS-...-amiga-m68k-boot-iso.zip',
+    'aros.is': '%s. Package: %s', 'aros.latest': 'Latest Release...', 'aros.package': 'Package...', 'aros.use': 'Use for Image', 'aros.developer': 'Developer drawer (about 300 MB)',
+    'aros.asked': 'Latest release: being read', 'aros.same': '%s\nLatest release: %s', 'aros.ask': '%s\n\nDestination: %s', 'aros.ask.newer': '%s\n\nReplaced: %s, in %s',
+    'aros.download': 'Download', 'aros.busy': 'AROS: being loaded', 'aros.taking': 'AROS: being read', 'aros.stopped': 'Not loaded: AROS (ended)', 'aros.cd': 'Not accepted: AROS for an installer CD (the hard drive gets the Kickstart of the CD)',
     'takes.volumes': 'Accepted: volume images (FFS or OFS)', 'media': 'Floppy and CD images', 'column.media.is': 'Contents',
-    'takes.media': 'Accepted: floppy images of 880 KB, raw or compressed, and one CD image (2048-byte or raw sectors, alone or by its .cue or .ccd). '
-                   'The first floppy image is in DF0: when the Macintosh starts; all lie on the partition Floppies, from which they are changed. A CD gets a boot floppy disk where its files have one',
-    'media.drive': 'Not accepted: Floppy and CD images on a hard drive (the files that start them are made beside an image file)',
-    'media.packed': 'Not accepted: Floppy and CD images with a compressed image file (the hard drive that they start with is not compressed)', 'plan.own': "\nInstaller's own Workbench: from %s",
+    'takes.media': 'Accepted: floppy images of 880 KB, raw or compressed; one CD image, 2048-byte or raw sectors, alone or by its .cue or .ccd. '
+                   'The first floppy image is in DF0: at startup; all are on the partition Floppies, from which they are changed. A CD gets a boot floppy disk where its files have one',
+    'media.drive': 'Not accepted: floppy and CD images on a hard drive (their start files lie beside an image file)',
+    'media.packed': 'Not accepted: floppy and CD images with a compressed image file (their hard drive is not compressed)', 'plan.own': '\nWorkbench of the installer: from %s',
     'takes.kickstarts': 'Accepted: Kickstart images, .RTB files, rom.key, drawers and LhA archives of them', 'takes.image': 'disk image, raw or compressed (.gz, .zip, .xz)',
     'p96.is': 'Picasso96 2.0, %d files',
     # the partitions, in the installer's words (boot/amiga/installer.c)
-    'volume': 'Volume Image...', 'work': 'Work (empty, for data)', 'mac': 'Macintosh (HFS)', 'unformatted': 'Not formatted', 'addimage': 'Add Image...',
+    'volume': 'Volume Image...', 'work': 'Work (empty)', 'mac': 'Macintosh (HFS)', 'unformatted': 'Not formatted', 'addimage': 'Add Image...',
     'volume.file': 'Volume image', 'volume.is': '%s (%s)', 'part.text': 'Partition %d: %s\n%s', 'part.none': 'not formatted',
     'bar.mac': 'Macintosh part', 'bar.free': 'Unused', 'bar.lost': 'Above 4 GB, not for AmigaOS', 'bar.mb': '%d MB', 'bar.part': '%d %s',
     'part.files': '%d MB in use', 'part.empty': 'empty', 'part.mac': 'Macintosh, empty', 'left': '%d MB unused', 'nosize': 'not a number of MB', 'unread': 'Volume image: not read', 'part': 'partition %d (%s)',
-    'boots': '%s. Boot partition: %s',  'macwrites': 'The volumes with a startup write to the Macintosh volumes.',
+    'boots': '%s. Boot partition: %s',  'macwrites': 'Macintosh volumes: writable from the volumes with a startup',
     # the additions
-    'allparts': 'All Volumes', 'star': '%s *', 'needs': '%s. Needs: %s', 'always': '%s. Always installed', 'lacks': '%s. %s', 'is.in': '%s. On the volume already',
+    'allparts': 'All Volumes', 'star': '%s *', 'needs': '%s. Needs: %s', 'always': '%s. Always installed', 'lacks': '%s. %s', 'is.in': '%s. Installed',
     'nowb': 'No volume with a startup', 'numbered': '%d %s',
     # the hard drives
-    'nodrives': 'No hard drive that can be written to is attached', 'nosources': 'No disk that can be read is attached', 'choose': 'Hard drive: to be selected in the list',
+    'nodrives': 'Not found: a hard drive that can be written to', 'nosources': 'Not found: a disk that can be read', 'choose': 'Not selected: hard drive',
     'erased': '%s (%s): %s bytes, %s. Erased: %s', 'novolumes': 'all blocks, no volume known to macOS', 'readfrom': '%s (%s): %s bytes, %s. Volumes: %s', 'novolume': 'none known to macOS',
-    'confirm': 'To be typed: the identifier, as in the list', 'mounted': 'mounted image', 'incomplete': '%s, incomplete',
+    'confirm': 'Accepted: identifier as in the list', 'mounted': 'mounted image', 'incomplete': '%s, incomplete',
     'plan.drive': '%s (%s): partitions of %d MB. Everything on the hard drive is erased.', 'unconfirmed': 'Not given: Identifier',
     # Copy
     'copy.isfile': 'Image of %s bytes%s', 'copy.ours': ', partitions fitted to a larger hard drive', 'copy.small': 'Not accepted: %s (%s bytes; the source has %s)', 'copy.blocks': 'Not accepted: %s (blocks of %d bytes, not 512)', 'copy.ready': 'From: %s\nTo: %s',
@@ -74,43 +74,43 @@ TEXT = {
     'export': 'Kickstart Export', 'editor': 'Kickstart Editor', 'export.open': 'Kickstart Export...', 'editor.open': 'Kickstart Editor...', 'kick.file': 'File:',
     'takes.sources': 'Kickstart file, volume image (DEVS:Kickstarts) or disk image, raw or compressed (.gz, .zip, .xz)', 'nodrawer.file': 'Not found: %s (drawer of the file)', 'file.written': 'Written: %s',
     'ask.file': '%s\n\nThe file exists. It is to be replaced.',
-    'export.form': 'Contents', 'export.asis': 'As in the file', 'export.adapted': 'As a disk image starts from it (decrypted, in byte order, with the changes of this port)', 'export.size': 'Size:',
-    'export.size.None': 'As it is', 'export.size.256': '256 KB', 'export.size.512': '512 KB', 'export.size.1024': '1024 KB', 'export.swap': 'Bytes of each word swapped, for an EPROM programmer',
-    'export.pair': 'Two files for two chips: the first word of each long (_hi) and the second (_lo)', 'export.name': 'Kickstart-%d.%d.rom', 'export.plan': 'To: %s, %s bytes.', 'export.do': 'Export', 'export.writing': 'Being written',
-    'edit.open': 'Open...', 'edit.used': 'Open Selected Kickstart', 'edit.undo': 'Undo', 'edit.redo': 'Redo', 'edit.undo.done': 'Undone: %s', 'edit.redo.done': 'Made again: %s', 'edit.close': 'Close',
-    'edit.discard': 'Discard Changes', 'ask.unsaved': 'The image has %s. What is not saved is lost.',
+    'export.form': 'Contents', 'export.asis': 'As in the file', 'export.adapted': 'As in a disk image (decrypted, in byte order, with the changes of this port)', 'export.size': 'Size:',
+    'export.size.None': 'As in the file', 'export.size.256': '256 KB', 'export.size.512': '512 KB', 'export.size.1024': '1024 KB', 'export.swap': 'Bytes of each word swapped',
+    'export.pair': 'Two files: first word of each long (_hi), second word (_lo)', 'export.name': 'Kickstart-%d.%d.rom', 'export.plan': 'To: %s, %s bytes', 'export.do': 'Export', 'export.writing': 'Being written',
+    'edit.open': 'Open...', 'edit.used': 'Open Selected Kickstart', 'edit.undo': 'Undo', 'edit.redo': 'Redo', 'edit.undo.done': 'Undone: %s', 'edit.redo.done': 'Redone: %s', 'edit.close': 'Close',
+    'edit.discard': 'Discard Changes', 'ask.unsaved': 'Not saved: %s. What is not saved is lost.',
     'edit.header': '$%06X: version %d.%d, start address $%06X', 'edit.right': 'checksum right', 'edit.wrong': 'checksum wrong', 'edit.nosum': 'no checksum', 'edit.unsaved': ', not saved',
     'edit.tab.modules': 'Modules', 'edit.tab.bytes': 'Bytes', 'edit.tab.compare': 'Comparison', 'edit.tab.changes': 'Changes',
     'edit.column.module': 'Module', 'edit.column.address': 'Address', 'edit.column.bytes': 'Bytes', 'edit.column.version': 'Version', 'edit.column.type': 'Type', 'edit.column.priority': 'Priority',
     'edit.column.flags': 'Flags', 'edit.column.state': 'State', 'edit.column.id': 'ID string', 'edit.piece': '(no RomTag)', 'edit.free': '(free)', 'edit.state.on': 'On', 'edit.state.off': 'Off',
     'edit.off': 'Switch Off', 'edit.on': 'Switch On', 'edit.extract': 'Extract...', 'edit.replace': 'Replace...', 'edit.move': 'Move', 'edit.remove': 'Remove', 'edit.add': 'Add...', 'edit.tobytes': 'Show Bytes',
-    'edit.target': 'Address for Move, Replace and Add:', 'edit.whole': 'Whole piece, with all modules in it', 'edit.raw': 'Raw bytes, no load file', 'edit.fields': 'RomTag',
+    'edit.target': 'Address for Move, Replace and Add:', 'edit.whole': 'Whole piece with all its modules', 'edit.raw': 'Raw bytes', 'edit.fields': 'RomTag',
     'edit.name.field': 'Name:', 'edit.id.field': 'ID string:', 'edit.version.field': 'Version:', 'edit.type.field': 'Type:', 'edit.priority.field': 'Priority:', 'edit.change': 'Change',
-    'edit.version.header': 'Version of the image:', 'edit.sethead': 'Set Version', 'edit.shares': 'In one piece with: %s', 'edit.fixed': 'Not movable (the places of its addresses are not known)',
-    'edit.same': 'Not changed: the fields hold what the image has',
+    'edit.version.header': 'Image version:', 'edit.sethead': 'Set Version', 'edit.shares': 'In one piece with: %s', 'edit.fixed': 'Not movable (its relocations are not known)',
+    'edit.same': 'Not changed: RomTag (fields as in the image)',
     'edit.extracted': 'Written: %s (load file)', 'edit.extracted.raw': 'Written: %s (raw bytes, linked for $%06X)',
     'edit.address': 'Address:', 'edit.show': 'Show', 'edit.previous': 'Previous', 'edit.next': 'Next', 'edit.search.for': 'Search for:', 'edit.astext': 'Text', 'edit.ashex': 'Hexadecimal', 'edit.search': 'Search',
     'edit.found': 'Next Match', 'edit.hits': 'Found: %s (%s)', 'edit.nohit': 'Not found: %s', 'edit.outside': 'Not shown: $%06X (outside the image)', 'edit.spot': '$%06X: %s (from $%06X, %s)',
-    'edit.spot.module': 'module', 'edit.spot.piece': 'piece without a RomTag', 'edit.spot.free': 'free', 'edit.spot.footer': 'footer with size and checksum', 'edit.spot.unknown': 'of no module known',
-    'edit.bytes': 'Bytes from the address', 'edit.hex': 'Hexadecimal:', 'edit.text': 'Text:', 'edit.length': 'Not changed: the bytes (%s of text for %s)',
+    'edit.spot.module': 'module', 'edit.spot.piece': 'piece without a RomTag', 'edit.spot.free': 'free', 'edit.spot.footer': 'footer', 'edit.spot.unknown': 'in no known module',
+    'edit.bytes': 'Bytes from the address', 'edit.hex': 'Hexadecimal:', 'edit.text': 'Text:', 'edit.length': 'Not changed: bytes (%s of text for %s)',
     'edit.with': 'Compared with:', 'edit.compare': 'Compare With...', 'edit.column.what': 'Difference', 'edit.column.here': 'Image', 'edit.column.there': 'Compared file', 'edit.absent': 'none',
-    'edit.modules.differ': '%s different', 'edit.runs.differ': '%s of different bytes', 'edit.first': 'Listed: the first %d runs', 'edit.equal': 'No difference', 'edit.only.here': 'only in the image', 'edit.only.there': 'only in the compared file',
+    'edit.modules.differ': '%s different', 'edit.runs.differ': '%s of different bytes', 'edit.first': 'Shown: first %d runs', 'edit.equal': 'No difference', 'edit.only.here': 'only in the image', 'edit.only.there': 'only in the compared file',
     'edit.differs.id': 'ID string', 'edit.differs.version': 'version', 'edit.differs.type': 'type', 'edit.differs.priority': 'priority', 'edit.differs.flags': 'flags', 'edit.differs.on': 'state', 'edit.differs.address': 'address',
     'edit.differs.size': 'size', 'edit.differs.contents': 'contents',
     'edit.savelist': 'Save List...', 'edit.apply': 'Apply List...', 'edit.undone': '%s (undone)',
-    'edit.limit': 'A saved image has a checksum of its own. When it is opened again, its modules can no longer be moved or extracted as load files, as the places of their addresses are found by the checksum of the original. '
-                  'The original file and the list of changes keep both.',
+    'edit.limit': 'Saved image, opened again: its modules cannot be moved or extracted as load files, as relocations are found by the checksum of the original. '
+                  'Original file with the list of changes: both remain possible.',
     'edit.save': 'Save As...', 'edit.name': '%s-edited.rom', 'edit.use': 'Use for Image', 'edit.list': 'Add to DEVS:Kickstarts', 'edit.first.saved': '%s...',
-    'edit.in.use': 'Kickstart of the image to be built: %s', 'edit.in.list': 'In the list of DEVS:Kickstarts: %s',
+    'edit.in.use': 'Used for the image: %s', 'edit.in.list': 'Added to DEVS:Kickstarts: %s',
     'count.byte.one': '%s byte', 'count.byte.many': '%s bytes', 'count.change.one': '%s change', 'count.change.many': '%s changes', 'count.place.one': '%s place', 'count.place.many': '%s places',
     'count.module.one': '%s module', 'count.module.many': '%s modules', 'count.run.one': '%s run', 'count.run.many': '%s runs', 'count.character.one': '%s character', 'count.character.many': '%s characters',
     # states and messages
     'reading': 'Being read', 'measuring': 'Size: being calculated', 'plan': '%s\nSize: %d MB%s. Free: %d MB.%s', 'before': ' before compression', 'exists': ' The file exists.',
-    'missing': 'Not given: %s', 'bad': 'Not accepted: %s', 'nodrawer': 'Not found: %s (drawer of the image)', 'notaname': 'Not accepted: %s (a file name without a drawer is taken)',
-    'notcopied': 'Not copied: %s', 'notopened': 'Not opened: the window (%s)', 'notread': 'Not read: %s',
+    'missing': 'Not given: %s', 'bad': 'Not accepted: %s', 'nodrawer': 'Not found: %s (drawer of the image)', 'notaname': 'Not accepted: %s (a file name without a drawer is needed)',
+    'notcopied': 'Not copied: %s', 'notopened': 'Not opened: window (%s)', 'notread': 'Not read: %s',
     'building': 'Being built: %s', 'ending': 'Being ended: %s', 'written': 'Written: %s (%d MB)', 'ended': 'Not written: %s (build ended)', 'failed': 'Not written: %s (exit %d)',
-    'nostart': 'Not started: %s (%s)', 'started': 'Started: QEMU, by the command above. The command is in the script %s.', 'notrunning': 'Not running: QEMU (exit %d: %s)',
-    'nomessage': 'no message', 'notbuilt': 'not made yet: Build', 'notmb': 'Not accepted: "%s" (hard drive size, a whole number of MB)', 'notkept': 'Not saved: %s (%s)', 'notshown': 'Not opened: %s (%s)',
+    'nostart': 'Not started: %s (%s)', 'started': 'Started: QEMU. Script with the command: %s', 'notrunning': 'Not running: QEMU (exit %d: %s)',
+    'nomessage': 'no message', 'notbuilt': 'not built', 'notmb': 'Not accepted: "%s" (size of the hard drive: a whole number of MB)', 'notkept': 'Not saved: %s (%s)', 'notshown': 'Not opened: %s (%s)',
     'ask.replace': '%s\n\nThe file exists. It is to be replaced when the new image is complete.', 'ask.script': '%s\n\nThe file exists. It is to be replaced by the script that starts this image.',
     'ask.end': 'The image is not complete. No image is written when the build is ended.', 'ask.enddrive': '%s\n\nThe hard drive is not complete. It is left incomplete when the operation is ended.',
     'about.text': 'Preinstalled hard drives and installer CDs of AmigaOS for 68k Macintosh computers',
@@ -789,6 +789,7 @@ class Additions:
                 m.bind('<Enter>', lambda _, a=a: self.tell(a.key))
                 m.bind('<FocusIn>', lambda _, a=a: self.tell(a.key))
                 self.marks[a.key] = m
+        self.win.root.after_idle(lambda: (self.win.root.update_idletasks(), self.win.least()))      # more marks need a higher window
 
     def show(self):
         if not hasattr(self, 'list'): return
