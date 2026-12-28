@@ -30,6 +30,9 @@ CFLAGS += $(if $(filter 1,$(KEYLOG)),-DKEYLOG)
 # make BLITCHECK=1 O=out/blitcheck: test build that runs every blit a fast path takes also through the general loop
 # and compares the two (cart/chip.c blit_check; test blitcheck)
 CFLAGS += $(if $(filter 1,$(BLITCHECK)),-DBLITCHECK)
+# make MACPROG=1 O=out/macprog: the cartridge with what Macintosh Software Support needs of it (macprog/; cart.S TRAPALL,
+# vbr.c MMU_KEEP); "make macprog" builds the program. In no other build, image or archive
+CFLAGS += $(if $(filter 1,$(MACPROG)),-DMACPROG)
 # make RNDLAPS=1: test build whose renderer clocks its line loop's parts as well (cart/diag.h D_RND_LPARTS; HWProbe SPEED
 # prints them; about 1.8 us a lap in qemu, three to ten a line; run as docs/diagnostics.md "Speed set" says, then make)
 RNDLAPS ?=
@@ -1060,3 +1063,8 @@ clean:
 # build dependencies (deps.mk): each compile's flag record and the headers it read
 include deps.mk
 -include $(sort $(wildcard $(O)/*.d $(O)/hwtest/*.d $(O)/folderfs/*.d $(O)/toolboxfs/*.d out/*.d out/hwp/*.d out/fdhw/*.d))
+
+# Macintosh Software Support (macprog/), made only when asked for
+macprog:
+	$(MAKE) -C macprog
+.PHONY: macprog

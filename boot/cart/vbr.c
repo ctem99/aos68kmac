@@ -264,6 +264,19 @@ static COLD int priv_near(u32 a, u32 d)
 	}
 	return 0;
 }
+#ifdef MACPROG
+/* MMU_KEEP in the 96 bytes before a MOVEC: the program says that it leaves the cartridge's tables to supervisor mode and to every other
+ * task, and gives user mode a copy of them in URP while a task of its own runs (tc_Launch, tc_Switch): ../macprog/low.S */
+#define MMU_KEEP 0x4D4D554Bu            /* "MMUK" */
+static COLD int mmu_kept(u32 a)
+{
+	u32 b;
+	for (b = a - 96; b < a; b += 2) if (vecs_prog_ram(b) && W32(b) == MMU_KEEP) return 1;
+	return 0;
+}
+#else
+#define mmu_kept(a) 0
+#endif
 /* the search around an address of a program's code; the number of MOVEC VBR and RESET rerouted */
 COLD int vbr_search(u32 at)
 {
@@ -291,6 +304,7 @@ COLD int vbr_search(u32 at)
 				if (!priv_near(a, NEAR_VBR)) continue;
 				r = 0xFFF; n++;
 			} else if ((u16)(r - 3) < 5 || (r & 0xFFE) == 0x806) {
+				if (mmu_kept(a)) continue;
 				if (!(mmu | (w & 1)) || !priv_near(a, NEAR_MMU)) continue;
 				if (!mmu) { mmu = 1; a = lo - 2; continue; }     /* reads in front of the write too */
 				r = r & 0x800 ? r + 0x7F6 : r | 0xFF0; m++;
