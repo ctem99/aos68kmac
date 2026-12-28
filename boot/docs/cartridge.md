@@ -323,7 +323,10 @@ table", at address 0 as on a 68000.
   line on, for the whole of that line. The picture is drawn in one go, mostly before the frame's own writes come: the list drawn has
   those of the frame before, for each register that was written at the same lines (8 at most between two frames) in two frames or more,
   and where that makes a difference. A write that comes once, or at another line in each frame, holds for the
-  whole frame, as one in the vertical blank does. A handler that comes late counts from the line of its COPER, or from line 0 for
+  whole frame, as one in the vertical blank does. Exception: a register written 16 times or more in the picture of 8 frames running, about
+  as often in each, shows the last frame's writes at their lines, wherever they are, until a frame without one (a loop that writes COLOR00
+  without a wait for the beam). A COPER handler's write on the line of the copper's INTREQ move comes behind the copper's moves of that
+  line: where the copper moves the same register there past the line's start, it shows from the next line on. A handler that comes late counts from the line of its COPER, or from line 0 for
   VERTB, by the VIA clock since it was entered. Writes that follow one another within 89 us are a burst and count from the line of its
   first, until a register comes again: a trapped write takes about 20 us, many times an Amiga's, so a palette loaded by a handler
   would come over a hundred lines. A write of the program's main code whose line a redraw hides is no evidence, and the last
@@ -1365,7 +1368,7 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   register's value before and after (cw_r, 640 in each of the last two frames that had any); cw_start finds the line for the first
   of a burst; cw_irq keeps when a level 3 handler is entered and for which line. A colour stands with all its bits under its
   number in the palette, its high and low write as one; cw_merge sets BPLCON3's bank and LOCT for it. cw_judge, once a frame,
-  compares the last frame's writes with those kept (cw_s). cw_merge puts the kept ones among the copper's moves in a list of its
+  compares the last frame's writes with those kept (cw_s) and counts the frames of a register written all through (cw_run). cw_merge puts the kept ones among the copper's moves in a list of its
   own (cw_l) and sets the registers and the palette of the frame's top; the copper's moves are gone through for what they leave
   (cw_copper) only when one of them goes to a register kept, or a list is made. cw_back, once the frame's setup is made, puts
   the registers and the palette back as the program left them. What reads the frame's moves in the module reads cw_ev, the list
