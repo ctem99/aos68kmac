@@ -1,12 +1,14 @@
 /* Hardware test: SCSI through the 53C96 directly (after the Mac ROM was left): the polled command of
  * cart/scsi.c esp_cmd_dir (Linux drivers/scsi/mac_esp.c and esp_scsi.h: registers every 16 bytes at
- * $50F10000, 16.5 MHz clock, conversion factor 4, selection timeout register 126 = 250 ms; PIO through
- * the 16-byte FIFO; select without ATN). Tests: register read-back (configuration 1-3, transfer count,
+ * $50F10000; conversion factor and selection timeout by the chip's clock, measured at the first set-up:
+ * ../espclk.h; PIO through the 16-byte FIFO; select without ATN). Tests: the clock and the registers
+ * set by it, register read-back (configuration 1-3, transfer count,
  * FIFO and its count), the bus scan with INQUIRY, the selection timeout of an absent ID timed on VIA1
  * timer 2, INQUIRY with parity checking on (configuration 1 bit 4; status bit 5 = parity error), the
  * READ(10) rate of the boot disk at 64 KB per command, and a write test of the scratch area (report.h:
  * written, read back, compared; the area belongs to the test). */
 #include "hwtest.h"
+#include "../espclk.h"
 
 #define ER(r)    R8(ESP + (r) * 16)
 #define EW(r, v) (R8(ESP + (r) * 16) = (u8)(v))
@@ -21,6 +23,7 @@ enum { C_NOP = 0x00, C_FLUSH = 0x01, C_RESET = 0x02, C_TI = 0x10, C_ICCS = 0x11,
 #define PH_MI 7
 
 static u8 cfg1 = 0x07;
+static struct espclk esp_clk;
 static u32 last_sel_clocks;
 static int esp_wait(u8 *st, u8 *ir)
 {
@@ -34,10 +37,7 @@ static int esp_wait(u8 *st, u8 *ir)
 void esp_init(void)
 {
 	u8 st, ir;
-	EW(CMD, C_RESET); EW(CMD, C_NOP);
-	EW(CFG1, cfg1); EW(CFACT, 4); EW(STP, 0); EW(SOFF, 0); EW(TIMEO, 126);
-	EW(CFG2, 0); EW(CFG3, 0); EW(TCLOW, 0); EW(TCMED, 0);
-	EW(CMD, C_FLUSH);
+	espclk_init((volatile u8 *)ESP, (volatile u8 *)VIA1, cfg1, &esp_clk);
 	if (ER(STATUS) & 0x80) esp_wait(&st, &ir);
 }
 
@@ -53,7 +53,7 @@ int esp_cmd(int id, const u8 *cdb, int clen, u8 *buf, u32 len, u32 *act, u8 *sta
 	if (!ready) { esp_init(); ready = 1; }
 	*status = 0xFF;
 	EW(CMD, C_FLUSH);
-	EW(BUSID, id & 7); EW(TIMEO, 126); EW(STP, 0); EW(SOFF, 0);
+	EW(BUSID, id & 7); EW(TIMEO, esp_clk.to); EW(STP, 0); EW(SOFF, 0);
 	for (i = 0; i < clen; i++) EW(FIFO, cdb[i]);
 	clk_start(&k);
 	EW(CMD, C_SEL);
@@ -136,6 +136,10 @@ void t_scsi(void)
 	u32 id, act, n = 0, absent = 8, i;
 	u8 st;
 	o_head(T_H_SCSI);
+	if (!esp_clk.set) esp_init();
+	if (esp_clk.khz) sfmt(m, sizeof m, T_V_SCSICLK, esp_clk.khz / 10u, esp_clk.via, esp_clk.ccf, esp_clk.to, esp_clk.cfg3);
+	else sfmt(m, sizeof m, T_V_SCSICLK0, esp_clk.via, esp_clk.ccf, esp_clk.to, esp_clk.cfg3);
+	o_item(esp_clk.khz ? ST_PASS : ST_CHECK, T_I_SCSICLK, m, T_E_SCSICLK);
 	{       /* registers: configuration 1-3 and the transfer counter written and read back; FIFO count */
 		u32 bad = 0;
 		u8 v;

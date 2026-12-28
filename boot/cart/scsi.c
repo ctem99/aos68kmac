@@ -1,11 +1,11 @@
 /* aos68kmac: macscsi.device - Amiga exec device for the Macintosh Quadra 53C96 (ESP) SCSI bus.
  *
  * Hardware (no interrupts; block data by blind transfer through the pseudo-DMA port, esp_blind):
- *  - Linux drivers/scsi/mac_esp.c: Quadra ESP registers at $50F10000, one register every 16 bytes,
- *    chip clock 16.5 MHz; PIO through the 16-byte FIFO as esp_scsi.c esp_send_pio_cmd():
+ *  - Linux drivers/scsi/mac_esp.c: Quadra ESP registers at $50F10000, one register every 16 bytes;
+ *    PIO through the 16-byte FIFO as esp_scsi.c esp_send_pio_cmd():
  *    data in = one byte per Transfer Information command, data out = up to 16 FIFO bytes per TI.
- *  - Register and command values: Linux drivers/scsi/esp_scsi.h. Clock conversion factor
- *    ccf = (MHz + 4) / 5 = 4; selection timeout register = 250 ms * 16.5 MHz / (8192 * 4) = 126.
+ *  - Register and command values: Linux drivers/scsi/esp_scsi.h. Clock conversion factor and selection
+ *    timeout: by the chip's clock, measured at the first set-up (../espclk.h).
  *  - qemu hw/scsi/esp.c (non-DMA): one data-in byte per TI; the last byte may still be in the FIFO
  *    when the status phase starts, so the FIFO is drained after every interrupt in data-in.
  * Selection is "select without ATN" (no IDENTIFY), so targets never disconnect mid-command.
@@ -32,6 +32,7 @@
  * ERTF_DIAGVALID and a DiagArea (DAC_CONFIGTIME) whose BootPoint calls dos.library's init. */
 #include "vecs.h"
 #include "../caps.h"
+#include "../espclk.h"
 
 typedef signed char s8;
 
@@ -81,6 +82,7 @@ static u32 call(u32 base, s32 lvo, u32 d0, u32 d1, u32 a0, u32 a1, u32 a2)
 
 /* ---------------- 53C96 ---------------- */
 static u32 esp_ok;
+static struct espclk esp_clk;         /* the chip's clock and the registers set by it (espclk.h) */
 
 static int esp_wait(u8 *st, u8 *ir)
 {
@@ -95,15 +97,7 @@ static int esp_wait(u8 *st, u8 *ir)
 static COLD void esp_init(void)
 {
 	u8 st, ir;
-	EW(CMD, C_RESET);
-	EW(CMD, C_NOP);
-	EW(CFG1, 0x07);            /* our ID 7, no parity */
-	EW(CFACT, 4);
-	EW(STP, 0); EW(SOFF, 0);   /* asynchronous */
-	EW(TIMEO, 126);
-	EW(CFG2, 0); EW(CFG3, 0);
-	EW(TCLOW, 0); EW(TCMED, 0);
-	EW(CMD, C_FLUSH);
+	espclk_init(ESP, (volatile u8 *)0x50F00000, 0x07, &esp_clk);      /* our ID 7, no parity */
 	if (ER(STATUS) & 0x80) esp_wait(&st, &ir);   /* drop anything pending */
 	esp_ok = 1;
 }
@@ -218,7 +212,7 @@ static int esp_cmd_dir(int id, const u8 *cdb, int clen, u8 *buf, u32 len, u32 *a
 	*status = 0xff;
 	EW(CMD, C_FLUSH);
 	EW(BUSID, id & 7);
-	EW(TIMEO, 126);
+	EW(TIMEO, esp_clk.to);
 	EW(STP, 0); EW(SOFF, 0);
 	for (i = 0; i < clen; i++) EW(FIFO, cdb[i]);
 	EW(CMD, C_SEL);
@@ -1169,6 +1163,8 @@ COLD void scsi_init(void)
 	L32(base + 24) = (u32)devid;
 	call(SYSBASE, -558, 0, 0, (u32)devb->sem, 0, 0);      /* InitSemaphore */
 	esp_init();
+	logf_("[scsi] chip clock: \017 kHz by \017 VIA clocks; conversion factor \017, timeout \017, configuration 3 \017\n",
+	      esp_clk.khz, esp_clk.via, esp_clk.ccf, esp_clk.to, esp_clk.cfg3);
 	{
 		struct unit *s = &devb->u[7];             /* no-drive stand-in for unit 7 */
 		s->id = -1; s->present = 1; s->type = 5; s->removable = 1; s->bsize = 2048; s->bshift = 11;
@@ -1707,7 +1703,7 @@ static COLD void serlink_find(void)
 /* diagnostic table part (diag.h) */
 #include "diag.h"
 static const struct dx_ent dx_scsi[] = { DX_V(D_ESP_OK, esp_ok, DG_SCSI), DX_V(D_NBOOTVOL, nbootvol, DG_SCSI),
-	DX_A(D_SERLINK, serlink, DG_SCSI),
+	DX_A(D_SERLINK, serlink, DG_SCSI), { D_ESP_CLK, 2, 5, (unsigned int)&esp_clk, 2, DG_SCSI },
 #ifndef RELEASE
 	DX_A(D_NETLOG, netlog, DG_SCSI),
 #endif

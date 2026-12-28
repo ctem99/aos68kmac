@@ -19,7 +19,7 @@ Loader:
 | s2video.c, s2video.h, boards.h | stage 2: opening and mode of the Mac's further displays; their records for Picasso96 and Hardware Options |
 | s2pad.c, pad/pad.h | stage 2: search for ADB game pads, switch to pad mode; pad types, hand-over to the cartridge |
 | s2boing.c | stage 2: countdown picture (docs/loader.md "Use") |
-| memmap.h, autocfg.h, bootcfg.h, caps.h, report.h, hwctx.h, sccclk.h | shared formats: memory layout, Automatic settings, settings block, capability table, report table, hardware test hand-over, TRxC clock measurement |
+| memmap.h, autocfg.h, bootcfg.h, caps.h, report.h, hwctx.h, sccclk.h, espclk.h | shared formats: memory layout, Automatic settings, settings block, capability table, report table, hardware test hand-over, TRxC clock measurement, SCSI chip clock measurement |
 | macdrv/ | Mac disk driver of the driver partition |
 | hwtest/ | hardware test and Macintosh part of the Full Check, without AmigaOS |
 

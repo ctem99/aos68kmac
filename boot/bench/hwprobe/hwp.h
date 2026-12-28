@@ -108,6 +108,7 @@ void spin_us(u32 us);                               /* busy wait on VIA1 timer 2
 const struct dx_ent *dx_find(int id);
 u32 dx_get(int id, int idx);                        /* value, 0 when absent */
 int dx_ok(void);
+void esp_clock(void);                              /* scsi.c: the 53C96's clock as the cartridge measured it */
 
 /* options of the command line */
 struct opt {

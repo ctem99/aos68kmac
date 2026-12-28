@@ -189,7 +189,7 @@ enum {
 	RO_READ,                        /* the medium could not be read */
 	RO_COUNT
 };
-struct rotext { const char *why, *help; };      /* why: completes "the volume cannot be changed: "; help: what lets it be changed, sentences */
+struct rotext { const char *why, *help; };      /* why: the reason, in the brackets of "Not writable: <volume> (<reason>)"; help: what lets it be changed, sentences */
 
 struct ofile {
 	struct node *n;
