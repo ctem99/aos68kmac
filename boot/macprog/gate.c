@@ -13,7 +13,7 @@ void gate_reset(void)
 	pram[0x0C] = 'N'; pram[0x0D] = 'u'; pram[0x0E] = 'M'; pram[0x0F] = 'c';
 	pram[8] = 0x13; pram[9] = 0x88; pram[0x0B] = 0x4C;
 	pram[0x8A] = 5;                   /* 32-bit addressing */
-	pram[0x78] = pram[0x79] = 0; pram[0x7A] = pram[0x7B] = 0xFF;
+	                               /* $78-$7B, the default startup drive: 0, any in the drive queue */
 }
 /* clock and parameter RAM: d1 the command, d2 the value; the answer in d1 (the command's form: "Guide to the Macintosh Family Hardware") */
 static void clock(u32 *r)
@@ -49,7 +49,7 @@ static void install(u32 *r)
 	disk_ref = ~i;
 	mlog("gate: disk driver, unit %d: %d\n", i, trap(t_DrvrInstall, (u32)drv_disk, disk_ref));
 	dce = ML(ML(tab + i * 4));
-	ML(dce) = (u32)drv_disk; MW(dce + 4) = W((u32)drv_disk) & ~0x40;
+	ML(dce) = (u32)drv_disk; MW(dce + 4) = (W((u32)drv_disk) & ~0x40) | 0x20;      /* a pointer, not a handle; open */
 	trap(t_NewPtrSysClear, 0, 32); q = trap_a0;       /* the drive queue's element, behind its four flag bytes */
 	ML(q) = 0x00080000;                /* not ejectable, in place */
 	MW(q + 4 + 4) = 1; MW(q + 4 + 10) = 0; MW(q + 4 + 12) = vol_blocks; MW(q + 4 + 14) = vol_blocks >> 16;
