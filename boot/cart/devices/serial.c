@@ -609,13 +609,11 @@ static void abort_all(struct unit *u)        /* dev_lock held */
 	u->rq_h = u->rq_t = u->wq_h = u->wq_t = 0;
 	if (io) { u->brk = 0; rtc_super(brk_off_sv, (u32)u); io->s.r.error = IOERR_ABORTED; dev_reply(io); }
 }
-/* A request sent again while it waits here stays in its one place: linked a second time it would follow itself, and drop() would go on
- * from its reply into the program's message list (QuadraComposer's MIDI task sends its read once more before it ends) */
+/* One sent again while it waits stays in its one place (romdev.c dev_waits): QuadraComposer's MIDI task sends its read once more before it ends */
 static void enqueue(struct ioser **h, struct ioser **t, struct ioser *io)
 {
-	struct ioser *q;
 	io->s.r.flags &= ~IOF_QUICK;
-	for (q = *h; q; q = NEXT(q)) if (q == io) return;
+	if (dev_waits(*h, io)) return;
 	NEXT(io) = 0;
 	if (*t) NEXT(*t) = io; else *h = io;
 	*t = io;
@@ -760,7 +758,8 @@ SMALL void macser_begin(u32 base, struct ioser *io)
 	case CMD_START: u->stopped = 0; u->txoff = 0; break;
 	case SDCMD_QUERY: query(u, io); break;
 	case SDCMD_BREAK:
-		if ((io->serflags & SERF_QUEUEDBRK) || u->brk) enqueue(&u->wq_h, &u->wq_t, io);
+		if (u->brk == io) io->s.r.flags &= ~IOF_QUICK;       /* sent again: its break is on */
+		else if ((io->serflags & SERF_QUEUEDBRK) || u->brk) enqueue(&u->wq_h, &u->wq_t, io);
 		else {
 			io->s.r.flags &= ~IOF_QUICK;
 			u->brk_left = brk_clocks(u->brktime);

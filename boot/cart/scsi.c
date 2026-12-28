@@ -959,8 +959,9 @@ static void perform(u32 io)
 	case 20: {                                        /* TD_ADDCHANGEINT: kept until TD_REMCHANGEINT/AbortIO */
 		int j;
 		Forbid();
-		for (j = 0; j < NCHGINT && u->chgint[j]; j++) ;
-		if (j < NCHGINT) { u->chgint[j] = io; u->notified = u->changenum; devb->nchg++; }
+		for (j = 0; j < NCHGINT && u->chgint[j] != io; j++) ;           /* sent again: it stays */
+		if (j == NCHGINT) for (j = 0; j < NCHGINT && u->chgint[j]; j++) ;
+		if (j < NCHGINT && !u->chgint[j]) { u->chgint[j] = io; u->notified = u->changenum; devb->nchg++; }
 		Permit();
 		if (j < NCHGINT) return;
 		err = -3;

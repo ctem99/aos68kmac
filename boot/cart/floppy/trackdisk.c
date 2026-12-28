@@ -266,6 +266,7 @@ void td_begin(u32 base, u32 io)
 	struct fdrive *f = &fd[t->num];
 	u16 cmd = IO_COMMAND(io);
 	int err = 0, ext = 0;
+	u32 n;
 	(void)base;
 	B8(io + 8) = 5;                                    /* NT_MESSAGE */
 	IO_ERROR(io) = 0;
@@ -318,7 +319,8 @@ void td_begin(u32 base, u32 io)
 	case 20:                                                 /* TD_ADDCHANGEINT: kept until TD_REMCHANGEINT */
 		IO_FLAGS(io) &= (u8)~IOF_QUICK;
 		forbid();
-		ex(-246, 0, 0, (u32)t->chglist, io);              /* AddTail */
+		for (n = L32((u32)t->chglist); L32(n) && n != io; n = L32(n)) ;
+		if (n != io) ex(-246, 0, 0, (u32)t->chglist, io); /* AddTail; one sent again is in the list already */
 		permit();
 		return;
 	case 21:                                                 /* TD_REMCHANGEINT */
