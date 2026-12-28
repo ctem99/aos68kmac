@@ -1,14 +1,16 @@
 /* this program's host process: a Mac OS in a task of its own beside AmigaOS's programs. The Mac's code runs on the CPU as it is, in user
  * mode (trap.c); this process does what needs AmigaOS: memory, disk, screen, the 60 Hz signal, the log. It never touches the
  * Mac's volume but by reading.
- * Usage: OpenMacProgram UNIT [SECONDS]: the unit of macscsi.device that holds the Mac volume. */
+ * Usage: OpenMacProgram UNIT [SECONDS [UNIT2]]: the units of macscsi.device that hold the Mac volumes. SYS:Layer, when it is there: blocks laid over the
+ * first volume. What the Mac OS writes goes into the layer in memory, the volumes are only read. */
 #include <exec/types.h>
 #include <intuition/intuition.h>
 #include <intuition/screens.h>
 #include <devices/timer.h>
 #include "macprog.h"
 #define RAM_MB 16
-u32 ram_base, ram_size, ram_blocks, fb_base, fb_w = 640, fb_h = 400, fb_bpr = 80, vol_off, vol_blocks;
+struct vol vols[2];
+u32 ram_base, ram_size, ram_blocks, fb_base, fb_w = 640, fb_h = 400, fb_bpr = 80;
 static void *SysBase, *DOSBase, *IntuitionBase;
 #define exec(o, d0, d1, a0, a1)  lc(SysBase, o, d0, d1, 0, 0, a0, a1, 0, 0)
 #define AllocMem(s, f)  exec(-198, s, f, 0, 0)
@@ -23,7 +25,7 @@ static u8 mact[92 + 8] __attribute__((aligned(4)));
 #define MT ((u32)mact)
 extern u32 trap_n[8], trap_last[8], mac_time, gate_n[64];
 static u32 my_req, stack0[8192];
-static struct { volatile u32 off, len, to; volatile s32 err; const char *volatile stop; } rq;
+static struct { volatile u32 vol, wr, off, len, to; volatile s32 err; const char *volatile stop; } rq;
 
 void *memcpy(void *d, const void *s, unsigned long n) { u8 *a = d; const u8 *b = s; while (n--) *a++ = *b++; return d; }
 /* the log: from both tasks into a buffer, out of it by the host process alone */
@@ -59,9 +61,9 @@ static void lflush(void)
 	}
 }
 /* the Mac task: bytes of the volume; the host process reads them */
-int host_read(u32 off, u32 len, u32 to)
+int host_disk(u32 vol, u32 wr, u32 off, u32 len, u32 to)
 {
-	rq.off = off; rq.len = len; rq.to = to;
+	rq.vol = vol; rq.wr = wr; rq.off = off; rq.len = len; rq.to = to;
 	Signal(me, my_req);
 	Wait(S_DONE);
 	return rq.err;
@@ -72,46 +74,84 @@ void mac_stop(const char *why)
 	Signal(me, my_req);
 	for (;;) Wait(S_DONE);
 }
+static u8 blk[2048] __attribute__((aligned(16)));
 static struct MsgPort *port;
 static struct timerequest *tr;
-static struct IOStdReq *dk;
-static u8 blk[2048] __attribute__((aligned(16)));
-static int rd(u32 off, u32 len, u32 to)
+static struct IOStdReq *dk[2];
+static int rd(u32 v, u32 off, u32 len, u32 to)
 {
-	dk->io_Command = 2; dk->io_Offset = off; dk->io_Length = len; dk->io_Data = (APTR)to;
-	return exec(-456, 0, 0, 0, (u32)dk);
+	struct IOStdReq *d = dk[v];
+	d->io_Command = 2; d->io_Offset = off; d->io_Length = len; d->io_Data = (APTR)to;
+	return exec(-456, 0, 0, 0, (u32)d);
 }
-static int volume(void)                /* the first HFS partition of an Apple partition map, or a bare volume */
+/* the layer: the blocks that differ from the volumes, by a hash of volume and block number */
+#define LH 4096
+static struct lb { struct lb *next; u32 key; u8 d[512]; } *lh[LH];
+u32 layer_n;
+static struct lb *lfind(u32 key) { struct lb *l; for (l = lh[key & (LH - 1)]; l && l->key != key; l = l->next) ; return l; }
+static void lput(u32 key, const u8 *d)
 {
-	u32 i, n = 1;
-	if (rd(0, 1024, (u32)blk)) return 0;
+	struct lb *l = lfind(key); u32 i;
+	if (!l) { if (!(l = (void *)AllocMem(sizeof *l, 1))) return; l->key = key; l->next = lh[key & (LH - 1)]; lh[key & (LH - 1)] = l; layer_n++; }
+	for (i = 0; i < 512; i += 4) L(l->d + i) = L(d + i);
+}
+static void lfree(void) { u32 i; struct lb *l, *n; for (i = 0; i < LH; i++) for (l = lh[i]; l; l = n) { n = l->next; FreeMem(l, sizeof *l); } }
+static int disk(void)
+{
+	u32 b = rq.off / 512, n = rq.len / 512, i, k; struct lb *l;
+	if (rq.wr) { for (i = 0; i < n; i++) lput(rq.vol << 28 | (b + i), (u8 *)rq.to + i * 512); return 0; }
+	if (rd(rq.vol, vols[rq.vol].off + rq.off, rq.len, rq.to)) return -36;
+	for (i = 0; i < n; i++) if ((l = lfind(rq.vol << 28 | (b + i)))) for (k = 0; k < 512; k += 4) L(rq.to + i * 512 + k) = L(l->d + k);
+	return 0;
+}
+static void layer_load(const char *name)
+{
+	u32 fh = lc(DOSBase, -30, 0, (u32)name, 1005, 0, 0, 0, 0, 0), h[2], i, *k;
+	if (!fh) return;
+	if (lc(DOSBase, -42, 0, fh, (u32)h, 8, 0, 0, 0, 0) == 8 && h[0] == 0x4C415952 && (k = (u32 *)AllocMem(h[1] * 4, 1))) {
+		lc(DOSBase, -42, 0, fh, (u32)k, h[1] * 4, 0, 0, 0, 0);
+		for (i = 0; i < h[1]; i++) { lc(DOSBase, -42, 0, fh, (u32)blk, 512, 0, 0, 0, 0); lput(k[i], blk); }
+		FreeMem(k, h[1] * 4);
+	}
+	lc(DOSBase, -36, 0, fh, 0, 0, 0, 0, 0, 0);
+	mlog("layer: %d blocks\n", layer_n);
+}
+static int volume(u32 v)                /* the first HFS partition of an Apple partition map, or a bare volume */
+{
+	u32 i, n = 1, vol_off = 0, vol_blocks = 0;
+	if (rd(v, 0, 1024, (u32)blk)) return 0;
 	if (W(blk + 512) == 0x504D) {
 		for (i = 1; i <= n; i++) {
-			if (rd(i * 512, 512, (u32)blk) || W(blk) != 0x504D) return 0;
+			if (rd(v, i * 512, 512, (u32)blk) || W(blk) != 0x504D) return 0;
 			n = L(blk + 4);
 			if (L(blk + 48) == 0x4170706C && L(blk + 52) == 0x655F4846) { vol_off = L(blk + 8) * 512; vol_blocks = L(blk + 12); break; }
 		}
 	} else { vol_off = 0; vol_blocks = 0; }
-	if (rd(vol_off, 2048, (u32)blk)) return 0;
+	if (rd(v, vol_off, 2048, (u32)blk)) return 0;
 	if (!vol_blocks) vol_blocks = W(blk + 1024 + 18) * (L(blk + 1024 + 20) / 512) + W(blk + 1024 + 28) + 2;   /* the volume header's block count and size */
 	mlog("volume at %x, %d blocks, boot blocks %x, volume header %x\n", vol_off, vol_blocks, W(blk), W(blk + 1024));
-	return W(blk + 1024) == 0x4244;
+	vols[v].off = vol_off; vols[v].blocks = W(blk + 1024) == 0x4244 ? vol_blocks : 0;
+	return vols[v].blocks;
 }
 static void tick(void) { tr->tr_node.io_Command = TR_ADDREQUEST; tr->tr_time.tv_secs = 0; tr->tr_time.tv_micro = 16667; exec(-462, 0, 0, 0, (u32)tr); }
 int mp_main(const char *arg, u32 len)
 {
-	u32 unit = 1, secs = 0, i, n = 0, mem = 0, memsz = 0, sig, top; struct Screen *scr = 0; u32 more = 0;
+	u32 unit = 1, unit2 = 0, secs = 0, i, n = 0, mem = 0, memsz = 0, sig, top; struct Screen *scr = 0; u32 more = 0;
 	(void)len;
 	SysBase = *(void **)4;
 	while (*arg == ' ') arg++;
 	for (i = 0; *arg >= '0' && *arg <= '9'; arg++) i = i * 10 + *arg - '0', unit = i;
 	while (*arg == ' ') arg++;
 	for (; *arg >= '0' && *arg <= '9'; arg++) secs = secs * 10 + *arg - '0';
+	while (*arg == ' ') arg++;
+	for (; *arg >= '0' && *arg <= '9'; arg++) unit2 = unit2 * 10 + *arg - '0';
 	me = (struct Task *)FindTask(0); my_req = 1u << lc(SysBase, -330, -1, 0, 0, 0, 0, 0, 0, 0);
 	DOSBase = (void *)exec(-552, 36, 0, 0, (u32)"dos.library"); IntuitionBase = (void *)exec(-552, 37, 0, 0, (u32)"intuition.library");
-	port = (void *)exec(-666, 0, 0, 0, 0); tr = (void *)exec(-654, sizeof *tr, 0, (u32)port, 0); dk = (void *)exec(-654, sizeof *dk, 0, (u32)port, 0);
+	port = (void *)exec(-666, 0, 0, 0, 0); tr = (void *)exec(-654, sizeof *tr, 0, (u32)port, 0); dk[0] = (void *)exec(-654, sizeof **dk, 0, (u32)port, 0); dk[1] = (void *)exec(-654, sizeof **dk, 0, (u32)port, 0);
 	if (lc(SysBase, -444, 0, 0, 0, 0, (u32)"timer.device", (u32)tr, 0, 0)) return 20;
-	if (lc(SysBase, -444, unit, 0, 0, 0, (u32)"macscsi.device", (u32)dk, 0, 0) || !volume()) { mlog("no Mac volume on unit %d\n", unit); lflush(); return 20; }
+	if (lc(SysBase, -444, unit, 0, 0, 0, (u32)"macscsi.device", (u32)dk[0], 0, 0) || !volume(0)) { mlog("no Mac volume on unit %d\n", unit); lflush(); return 20; }
+	if (unit2 && !lc(SysBase, -444, unit2, 0, 0, 0, (u32)"macscsi.device", (u32)dk[1], 0, 0)) volume(1);
+	layer_load("SYS:Layer");
 	/* one piece of memory: the Mac's RAM from a page's start, its low memory, the ROM's copy, the chips' cells, the map's tables */
 	ram_size = RAM_MB << 20; memsz = ram_size + LOW_SIZE + ROM_SIZE + IO_SIZE / 2 + 0x3000 + 0x40000;
 	if (!(mem = AllocMem(memsz, 0x10001))) { mlog("no memory\n"); lflush(); return 20; }
@@ -140,7 +180,7 @@ int mp_main(const char *arg, u32 len)
 		if (sig & CTRL_C) { mlog("ended by break\n"); break; }
 		if (sig & my_req) {
 			if (rq.stop) { mlog("stopped: %s\n", rq.stop); break; }
-			rq.err = rd(vol_off + rq.off, rq.len, rq.to) ? -36 : 0;
+			rq.err = disk();
 			gate_n[60]++; gate_n[61] += rq.len;
 			Signal(MT, S_DONE);
 		}
@@ -153,8 +193,8 @@ int mp_main(const char *arg, u32 len)
 				for (y = 0; y < fb_h; y++) exec(-624, fb_bpr, 0, fb_base + y * fb_bpr, (u32)p + y * b);
 			}
 			if (n % 120 == 0 && more++ < 400) {
-				mlog("%d s: A-lines %d at %x, switches %d, Ticks %d, SR %x, privileged %d gates %d other %d interrupts %d RTE %d; last %d at %x word %x; read %d in %d\n", n / 60, mp_nal, mp_ring[mp_ri / 4],
-				     mp_nsw, L(mp_low + 0x16A), mp_srh, trap_n[0], trap_n[1], trap_n[2], trap_n[3], trap_n[4], trap_last[0], trap_last[1], trap_last[2], gate_n[61], gate_n[60]);
+				mlog("%d s: A-lines %d at %x, switches %d, Ticks %d, SR %x, privileged %d gates %d other %d interrupts %d RTE %d; last %d at %x word %x; read %d in %d, layer %d\n", n / 60, mp_nal, mp_ring[mp_ri / 4],
+				     mp_nsw, L(mp_low + 0x16A), mp_srh, trap_n[0], trap_n[1], trap_n[2], trap_n[3], trap_n[4], trap_last[0], trap_last[1], trap_last[2], gate_n[61], gate_n[60], layer_n);
 			}
 			lflush();
 			if (secs && n / 60 >= secs) { mlog("time over\n"); break; }
@@ -163,7 +203,8 @@ int mp_main(const char *arg, u32 len)
 	mlog("vars: low %x regs %x ring %x fb %x\n", mp_low, (u32)mp_regs, (u32)mp_ring, fb_base);
 	lflush();
 	exec(-288, 0, 0, 0, MT);                                                     /* RemTask: it is not running, so the system's map is in place */
-	exec(-480, 0, 0, 0, (u32)tr); exec(-474, 0, 0, 0, (u32)tr); exec(-450, 0, 0, 0, (u32)tr); exec(-450, 0, 0, 0, (u32)dk);
+	exec(-480, 0, 0, 0, (u32)tr); exec(-474, 0, 0, 0, (u32)tr); exec(-450, 0, 0, 0, (u32)tr); exec(-450, 0, 0, 0, (u32)dk[0]); if (unit2) exec(-450, 0, 0, 0, (u32)dk[1]);
+	lfree();
 	if (scr) lc(IntuitionBase, -66, 0, 0, 0, 0, (u32)scr, 0, 0, 0);
 	FreeMem(mem, memsz);
 	return 0;

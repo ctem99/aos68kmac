@@ -50,10 +50,12 @@ static void install(u32 *r)
 	mlog("gate: disk driver, unit %d: %d\n", i, trap(t_DrvrInstall, (u32)drv_disk, disk_ref));
 	dce = ML(ML(tab + i * 4));
 	ML(dce) = (u32)drv_disk; MW(dce + 4) = (W((u32)drv_disk) & ~0x40) | 0x20;      /* a pointer, not a handle; open */
-	trap(t_NewPtrSysClear, 0, 32); q = trap_a0;       /* the drive queue's element, behind its four flag bytes */
-	ML(q) = 0x00080000;                /* not ejectable, in place */
-	MW(q + 4 + 4) = 1; MW(q + 4 + 10) = 0; MW(q + 4 + 12) = vol_blocks; MW(q + 4 + 14) = vol_blocks >> 16;
-	mlog("gate: drive 5, %d blocks: %d\n", vol_blocks, trap(t_AddDrive, q + 4, 5 << 16 | (disk_ref & 0xFFFF)));
+	for (i = 0; i < 2; i++) if (vols[i].blocks) {
+		trap(t_NewPtrSysClear, 0, 32); q = trap_a0;       /* the drive queue's element, behind its four flag bytes */
+		ML(q) = 0x00080000;                /* not ejectable, in place */
+		MW(q + 4 + 4) = 1; MW(q + 4 + 10) = 0; MW(q + 4 + 12) = vols[i].blocks; MW(q + 4 + 14) = vols[i].blocks >> 16;
+		mlog("gate: drive %d, %d blocks: %d\n", 5 + i, vols[i].blocks, trap(t_AddDrive, q + 4, (5 + i) << 16 | (disk_ref & 0xFFFF)));
+	}
 	r[0] = -43;
 }
 static u32 disk(u32 op, u32 pb, u32 dce)
@@ -63,8 +65,9 @@ static u32 disk(u32 op, u32 pb, u32 dce)
 	if (op == 0) return 0;
 	if (op == 1) {
 		off = ML(dce + 16); len = ML(pb + 36); to = ML(pb + 32);
-		if ((MB(pb + 7) & 0xFF) == 3) return -44;         /* a write: the layer of changes comes with its row */
-		e = host_read(off, len, ha(to));
+		c = MW(pb + 22) - 5;                               /* the drive */
+		if (c > 1 || !vols[c].blocks) return -56;
+		e = host_disk(c, (MB(pb + 7) & 0xFF) == 3, off, len, ha(to));
 		ML(pb + 40) = e ? 0 : len; if (!e) ML(dce + 16) = off + len;
 		return e;
 	}

@@ -44,8 +44,8 @@ int rom_prepare(u32 fb, u32 w, u32 h, u32 bpr);
 /* host.c */
 extern u32 ram_base, ram_size, ram_blocks, fb_base, fb_w, fb_h, fb_bpr;
 void mlog(const char *f, ...);
-int host_read(u32 off, u32 len, u32 to);
-extern u32 vol_off, vol_blocks;
+int host_disk(u32 vol, u32 wr, u32 off, u32 len, u32 to);
+extern struct vol { u32 off, blocks; } vols[2];
 void mac_stop(const char *why);
 
 /* trap.c: where supervisor mode and the gates find an address of the Mac's: low memory, the ROM and the chips lie elsewhere for them */
