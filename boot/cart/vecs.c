@@ -2934,7 +2934,11 @@ extern int tracing; extern void trace_off(u32 frame);       /* chip.c */
  * Development builds: an access in user mode below a call from the cartridge (its devices call the system: devices/romdev.c ex) stays an
  * exception, recorded; in handlers exc_report has seen it before (the frame on istack) */
 #define TRAP_MARK 0x42455252u                 /* "BERR" */
-#define TRAP_ALL 0x54524150u                  /* "TRAP": such faults and more are the task's own (cart.S TRAPALL) */
+#ifdef MACPROG
+#define TRAP_OWN(tc) (*(volatile u32 *)((tc) - 4) == 0x54524150u)     /* "TRAP": such faults and more are the task's own (cart.S TRAPALL) */
+#else
+#define TRAP_OWN(tc) 0
+#endif
 extern int nothing_take(u32 frame);
 extern u32 nothing_c;
 static COLD __attribute__((noinline)) int nothing_there(u32 frame)
@@ -2949,7 +2953,7 @@ static COLD __attribute__((noinline)) int nothing_there(u32 frame)
 #endif
 		if (ram_addr(eb) && (t = *(volatile u32 *)(eb + 0x114)) && ram_addr(t)) {
 			tc = *(volatile u32 *)(t + 50);
-			if (!(tc & 1) && ram_addr(tc) && ram_addr(tc - 4) && (*(volatile u32 *)(tc - 4) == TRAP_MARK || *(volatile u32 *)(tc - 4) == TRAP_ALL)) return 0;
+			if (!(tc & 1) && ram_addr(tc) && ram_addr(tc - 4) && (*(volatile u32 *)(tc - 4) == TRAP_MARK || TRAP_OWN(tc))) return 0;
 		}
 	}
 	if (nothing_c < 16) {                        /* before it: the serial port is behind DTT0 */

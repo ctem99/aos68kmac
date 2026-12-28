@@ -11,7 +11,7 @@
 #define RAM_MB 16
 struct vol vols[2];
 u32 ram_base, ram_size, ram_blocks, fb_base, fb_w = 640, fb_h = 400, fb_bpr = 80;
-static void *SysBase, *DOSBase, *IntuitionBase;
+static void *SysBase, *DOSBase, *IntuitionBase, *GfxBase;
 #define exec(o, d0, d1, a0, a1)  lc(SysBase, o, d0, d1, 0, 0, a0, a1, 0, 0)
 #define AllocMem(s, f)  exec(-198, s, f, 0, 0)
 #define FreeMem(p, s)   exec(-210, s, 0, 0, (u32)(p))
@@ -68,6 +68,11 @@ int host_disk(u32 vol, u32 wr, u32 off, u32 len, u32 to)
 	Wait(S_DONE);
 	return rq.err;
 }
+/* the Mac task has nothing to do until the next tick */
+volatile u8 mp_sleep;
+void host_idle(void) { mp_sleep = 1; if (in_t == in_h) Wait(S_DONE); mp_sleep = 0; }
+struct inp inq[64]; volatile u8 in_h, in_t, in_move; volatile u16 in_x, in_y;
+static void in_put(u32 key, u32 code) { if ((u8)(in_h - in_t) < 63) { inq[in_h & 63].key = key; inq[in_h & 63].code = code; in_h++; } }
 void mac_stop(const char *why)
 {
 	rq.stop = why;
@@ -175,10 +180,22 @@ static int img_load(void)
 	mlog("image: %d pages taken, Ticks %d\n", n, L(mp_low + 0x16A));
 	return 1;
 }
+/* graphics BltBitMapRastPort (-606): a0 bit map, a1 rast port, d0-d1 from, d2-d3 to, d4-d5 size, d6 minterm */
+static void blit(struct BitMap *b, struct RastPort *rp, u32 y, u32 h)
+{
+	register u32 d0 __asm__("d0") = 0, d1 __asm__("d1") = y, d2 __asm__("d2") = 0, d3 __asm__("d3") = y, d4 __asm__("d4") = fb_w, d5 __asm__("d5") = h, d6 __asm__("d6") = 0xC0;
+	register void *a0 __asm__("a0") = b, *a1 __asm__("a1") = rp, *a5 __asm__("a5") = GfxBase;
+	__asm__ volatile("move.l %%a6,-(%%sp)\n\tmove.l %%a5,%%a6\n\tjsr -606(%%a6)\n\tmove.l (%%sp)+,%%a6" : "+d"(d0), "+d"(d1), "+a"(a0), "+a"(a1) : "d"(d2), "d"(d3), "d"(d4), "d"(d5), "d"(d6), "a"(a5) : "cc", "memory");
+}
 static void tick(void) { tr->tr_node.io_Command = TR_ADDREQUEST; tr->tr_time.tv_secs = 0; tr->tr_time.tv_micro = 16667; exec(-462, 0, 0, 0, (u32)tr); }
+#ifdef SHARE
+/* make CDEF=-DSHARE: a counting task of the Mac task's priority; what it reaches in two seconds alone and beside it is the Mac's share */
+static volatile u32 cnt; static u8 ct[92] __attribute__((aligned(4))); static u32 cstk[512];
+static void count(void) { for (;;) cnt++; }
+#endif
 int mp_main(const char *arg, u32 len)
 {
-	u32 unit = 1, unit2 = 0, secs = 0, i, n = 0, mem = 0, memsz = 0, sig, top; struct Screen *scr = 0; u32 more = 0, keep = 0, img;
+	u32 unit = 1, unit2 = 0, secs = 0, i, n = 0, mem = 0, memsz = 0, sig, top; struct Screen *scr = 0; struct Window *win = 0; static struct BitMap bm; u8 *shadow = 0; u16 *none = 0; u32 more = 0, keep = 0, img;
 	(void)len;
 	SysBase = *(void **)4;
 	while (*arg == ' ') arg++;
@@ -190,7 +207,7 @@ int mp_main(const char *arg, u32 len)
 	while (*arg == ' ') arg++;
 	for (; *arg >= '0' && *arg <= '9'; arg++) keep = keep * 10 + *arg - '0';                 /* the image is kept after so many seconds */
 	me = (struct Task *)FindTask(0); my_req = 1u << lc(SysBase, -330, -1, 0, 0, 0, 0, 0, 0, 0);
-	DOSBase = (void *)exec(-552, 36, 0, 0, (u32)"dos.library"); IntuitionBase = (void *)exec(-552, 37, 0, 0, (u32)"intuition.library");
+	DOSBase = (void *)exec(-552, 36, 0, 0, (u32)"dos.library"); IntuitionBase = (void *)exec(-552, 37, 0, 0, (u32)"intuition.library"); GfxBase = (void *)exec(-552, 37, 0, 0, (u32)"graphics.library");
 	port = (void *)exec(-666, 0, 0, 0, 0); tr = (void *)exec(-654, sizeof *tr, 0, (u32)port, 0); dk[0] = (void *)exec(-654, sizeof **dk, 0, (u32)port, 0); dk[1] = (void *)exec(-654, sizeof **dk, 0, (u32)port, 0);
 	if (lc(SysBase, -444, 0, 0, 0, 0, (u32)"timer.device", (u32)tr, 0, 0)) return 20;
 	if (lc(SysBase, -444, unit, 0, 0, 0, (u32)"macscsi.device", (u32)dk[0], 0, 0) || !volume(0)) { mlog("no Mac volume on unit %d\n", unit); lflush(); return 20; }
@@ -210,11 +227,31 @@ int mp_main(const char *arg, u32 len)
 		struct TagItem t[] = { { SA_Width, 640 }, { SA_Height, 400 }, { SA_Depth, 1 }, { SA_DisplayID, 0x8004 }, { SA_Quiet, 1 }, { SA_ShowTitle, 0 }, { SA_Title, (u32)"Macintosh Software Support" }, { TAG_DONE, 0 } };
 		if (IntuitionBase) scr = (void *)lc(IntuitionBase, -612, 0, 0, 0, 0, 0, (u32)t, 0, 0);
 	}
+	if (scr) {
+		static struct TagItem w[] = { { WA_CustomScreen, 0 }, { WA_Left, 0 }, { WA_Top, 0 }, { WA_Width, 640 }, { WA_Height, 400 }, { WA_Backdrop, 1 }, { WA_Borderless, 1 },
+			{ WA_Activate, 1 }, { WA_RMBTrap, 1 }, { WA_ReportMouse, 1 }, { WA_IDCMP, IDCMP_RAWKEY | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE }, { TAG_DONE, 0 } };
+		w[0].ti_Data = (u32)scr;
+		win = (void *)lc(IntuitionBase, -606, 0, 0, 0, 0, 0, (u32)w, 0, 0);
+		lc(GfxBase, -288, 0, 15, 15, 15, (u32)&scr->ViewPort, 0, 0, 0); lc(GfxBase, -288, 1, 0, 0, 0, (u32)&scr->ViewPort, 0, 0, 0);    /* SetRGB4: a set bit is black */
+		/* the picture's own bit map in chip RAM, shown by the blitter call, so that a screen of a graphics card takes it as well */
+		bm.BytesPerRow = fb_bpr; bm.Rows = fb_h; bm.Flags = 0; bm.Depth = 1; bm.Planes[0] = shadow = (u8 *)AllocMem(fb_bpr * fb_h, 0x10002);
+		none = (u16 *)AllocMem(16, 0x10002);
+		if (win && none) lc(IntuitionBase, -270, 1, 16, 0, 0, (u32)win, (u32)none, 0, 0);                  /* SetPointer: the Mac draws its own */
+	}
 	mlog("ram %x size %x low %x rom %x screen %x; ROMBase copy %x\n", ram_base, ram_size, mp_low, rom_copy, (u32)scr, L(rom_copy));
 	B(MT + 8) = 1; B(MT + 9) = -2; L(MT + 10) = (u32)"Mac OS";
 	L(MT + 18) = 0x3FFFF; L(MT + 50) = (u32)mp_trap;
 	L(MT + 54) = (u32)(stack0 + 1024); L(MT + 58) = ram_base; L(MT + 62) = ram_base + ram_size; L(MT + 66) = (u32)mp_switch; L(MT + 70) = (u32)mp_launch;
 	img = img_load();
+#ifdef SHARE
+	{
+		u32 c0;
+		ct[8] = 1; ct[9] = -2; L((u32)ct + 10) = (u32)"count"; L((u32)ct + 54) = L((u32)ct + 62) = (u32)(cstk + 512); L((u32)ct + 58) = (u32)cstk;
+		lc(SysBase, -282, 0, 0, 0, 0, 0, (u32)ct, (u32)count, 0);
+		lc(DOSBase, -198, 0, 10, 0, 0, 0, 0, 0, 0); c0 = cnt; lc(DOSBase, -198, 0, 100, 0, 0, 0, 0, 0, 0);
+		mlog("share: alone %d in 2 s\n", cnt - c0); cnt = 0;
+	}
+#endif
 	lflush();
 	lc(SysBase, -282, 0, 0, 0, 0, 0, MT, (u32)mac_entry, 0);
 	B(MT + 14) |= 0xC0;                /* TF_SWITCH, TF_LAUNCH: AddTask clears them; the task has a lower priority and has not run yet */
@@ -235,13 +272,33 @@ int mp_main(const char *arg, u32 len)
 			mp_pend = mp_go;                   /* taken when exec launches the task again, right after this (trap.c launch_c) */
 			if (n % 60 == 0) mac_time++;
 			if (!img && keep && n >= keep * 60 && !mp_host && !(mp_srh & 7)) { keep = 0; img_save(); }
-			if (scr && n % 8 == 0) {
-				PLANEPTR p = scr->RastPort.BitMap->Planes[0]; u32 b = scr->RastPort.BitMap->BytesPerRow, y;
-				for (y = 0; y < fb_h; y++) exec(-624, fb_bpr, 0, fb_base + y * fb_bpr, (u32)p + y * b);
+			mp_polls = 0;
+			if (mp_sleep) Signal(MT, S_DONE);
+			if (win && n % 2 == 0) {                             /* the rows that have changed */
+				u32 y, y0 = fb_h, y1 = 0, k;
+				for (y = 0; y < fb_h; y++) {
+					u32 f = fb_base + y * fb_bpr, t = (u32)shadow + y * fb_bpr;
+					for (k = 0; k < fb_bpr && L(f + k) == L(t + k); k += 4) ;
+					if (k < fb_bpr) { for (; k < fb_bpr; k += 4) L(t + k) = L(f + k); if (y < y0) y0 = y; y1 = y + 1; }
+				}
+				if (y1 > y0) blit(&bm, win->RPort, y0, y1 - y0);
 			}
+			if (win) {
+				struct IntuiMessage *m;
+				while ((m = (void *)exec(-372, 0, 0, (u32)win->UserPort, 0))) {              /* GetMsg */
+					u32 c = m->Code;
+					if (m->Class == IDCMP_RAWKEY && !(m->Qualifier & 0x200)) in_put(1, c);
+					if (m->Class == IDCMP_MOUSEBUTTONS && (c & 0x7F) == 0x68) { in_put(2, c & 0x80); mlog("button %x at %d,%d\n", c, m->MouseX, m->MouseY); }
+					in_x = m->MouseX < 0 ? 0 : m->MouseX; in_y = m->MouseY < 0 ? 0 : m->MouseY; in_move = 1;
+					exec(-378, 0, 0, 0, (u32)m);
+				}
+			}
+#ifdef SHARE
+			if (n % 120 == 0) { mlog("share: beside %d\n", cnt); cnt = 0; }
+#endif
 			if (n % 120 == 0 && more++ < 400) {
-				mlog("%d s: A-lines %d at %x, switches %d, Ticks %d, SR %x, privileged %d gates %d other %d interrupts %d RTE %d; last %d at %x word %x; read %d in %d, layer %d\n", n / 60, mp_nal, mp_ring[mp_ri / 4],
-				     mp_nsw, L(mp_low + 0x16A), mp_srh, trap_n[0], trap_n[1], trap_n[2], trap_n[3], trap_n[4], trap_last[0], trap_last[1], trap_last[2], gate_n[61], gate_n[60], layer_n);
+				mlog("%d s: A-lines %d at %x, switches %d, Ticks %d, SR %x, privileged %d gates %d other %d interrupts %d RTE %d; last %d at %x word %x; read %d in %d, layer %d, waits %d\n", n / 60, mp_nal, mp_ring[mp_ri / 4],
+				     mp_nsw, L(mp_low + 0x16A), mp_srh, trap_n[0], trap_n[1], trap_n[2], trap_n[3], trap_n[4], trap_last[0], trap_last[1], trap_last[2], gate_n[61], gate_n[60], layer_n, trap_n[7]);
 			}
 			lflush();
 			if (secs && n / 60 >= secs) { mlog("time over\n"); break; }
@@ -249,9 +306,15 @@ int mp_main(const char *arg, u32 len)
 	}
 	mlog("vars: low %x regs %x ring %x fb %x\n", mp_low, (u32)mp_regs, (u32)mp_ring, fb_base);
 	lflush();
+#ifdef SHARE
+	exec(-288, 0, 0, 0, (u32)ct);
+#endif
 	exec(-288, 0, 0, 0, MT);                                                     /* RemTask: it is not running, so the system's map is in place */
 	exec(-480, 0, 0, 0, (u32)tr); exec(-474, 0, 0, 0, (u32)tr); exec(-450, 0, 0, 0, (u32)tr); exec(-450, 0, 0, 0, (u32)dk[0]); if (unit2) exec(-450, 0, 0, 0, (u32)dk[1]);
 	lfree();
+	if (win) lc(IntuitionBase, -72, 0, 0, 0, 0, (u32)win, 0, 0, 0);
+	if (none) FreeMem(none, 16);
+	if (shadow) FreeMem(shadow, fb_bpr * fb_h);
 	if (scr) lc(IntuitionBase, -66, 0, 0, 0, 0, (u32)scr, 0, 0, 0);
 	FreeMem(mem, memsz);
 	return 0;

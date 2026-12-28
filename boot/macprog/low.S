@@ -121,7 +121,7 @@ cache_push:			/* u32 cache_push(u32): supervisor mode */
 	.globl	mp_trap
 mp_trap:
 	cmp.l	#10, (%sp)
-	bne.s	3f
+	bne.w	3f
 	addq.l	#4, %sp
 	movem.l	%d0/%a0-%a1, -(%sp)		/* the frame: 12(sp) SR, 14(sp) PC, 18(sp) format and offset */
 	move.l	14(%sp), %a0
@@ -132,7 +132,23 @@ mp_trap:
 	lea	mp_ring, %a1
 	move.l	%a0, 0(%a1, %d0.w)
 	addq.l	#1, mp_nal
-	move.l	%usp, %a1
+	cmp.l	#0x40800000, %a0		/* a program asks for events: once too often within a tick, it waits for the next */
+	bcc.s	5f
+	move.w	(%a0), %d0
+	cmp.w	#0xA970, %d0			/* GetNextEvent */
+	beq.s	4f
+	cmp.w	#0xA860, %d0			/* WaitNextEvent */
+	beq.s	4f
+	cmp.w	#0xA9B4, %d0			/* SystemTask */
+	beq.s	4f
+	cmp.w	#0xA974, %d0			/* Button */
+	beq.s	4f
+	cmp.w	#0xA973, %d0			/* StillDown */
+	bne.s	5f
+4:	addq.b	#1, mp_polls
+	cmp.b	#6, mp_polls
+	bhi.s	2f
+5:	move.l	%usp, %a1
 	cmp.l	ram_base, %a1			/* a stack in low memory or beyond the Mac's: trap_c */
 	bcs.s	2f
 	cmp.l	fb_base, %a1
@@ -251,7 +267,7 @@ mp_adbop:
 
 	.bss
 	.balign	4
-	.globl	mp_cur, mp_usp, mp_regs, mp_sys, mp_mac, mp_low, mp_hsp, mp_first, mp_ring, mp_nal, mp_nsw, mp_ri, mp_srh, mp_pend, mp_host
+	.globl	mp_cur, mp_usp, mp_regs, mp_sys, mp_mac, mp_low, mp_hsp, mp_first, mp_ring, mp_nal, mp_nsw, mp_ri, mp_srh, mp_pend, mp_host, mp_polls
 mp_regs:	.space	64
 mp_first:	.space	72
 mp_sys:		.space	20
@@ -267,4 +283,5 @@ mp_ri:		.space	2
 mp_srh:		.space	1			/* the upper byte of the Mac's status register: S and the interrupt mask */
 mp_pend:	.space	1
 mp_host:	.space	1
+mp_polls:	.space	1
 	.balign	4

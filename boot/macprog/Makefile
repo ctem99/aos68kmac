@@ -4,7 +4,7 @@ O      = out
 OS31SRC ?= /Volumes/osport/resources/os/src/amigaos/amiga-os-src-3.1
 CC     = m68k-elf-gcc
 CF     = -mcpu=68040 -O2 -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-delete-null-pointer-checks -nostdlib -Wall \
-         -Wno-array-bounds -fno-auto-inc-dec -fomit-frame-pointer -I$(OS31SRC)/v40/include -Wno-int-conversion -Wno-pointer-sign
+         -Wno-array-bounds -fno-auto-inc-dec -fomit-frame-pointer $(CDEF) -I$(OS31SRC)/v40/include -Wno-int-conversion -Wno-pointer-sign
 OBJ    = $(O)/low.o $(O)/host.o $(O)/trap.o $(O)/map.o $(O)/rom.o $(O)/gate.o
 all: $(O)/OpenMacProgram
 $(O)/%.o: %.c macprog.h Makefile

@@ -18,6 +18,7 @@ static const struct fix fixes[] = {
 	{ 0x041FA, 1, { 0xA000 }, { 0x7130 } },                                                  /* the open of .Sony: this program's disk driver in its place */
 	{ 0x0A3DC, 3, { 0x48E7, 0x1030, 0x2678 }, { 0x4E71, 0x4E71, 0x4E71 } },                  /* ADBOp: a jump to low.S mp_adbop, below */
 	{ 0x01460, 2, { 0x48E7, 0x0420 }, { 0x4E75, 0x4E71 } },                                  /* no waiting for an internal SCSI drive to come up to speed */
+	{ 0x0A29A, 3, { 0x137C, 0x0002, 0x1A00 }, { 0x7170, 0x4E71, 0x4E71 } },                  /* the vertical blank's handler, VIA1's flag: the host's input */
 	{ 0x01142, 1, { 0xA000 }, { 0x7131 } },                                                  /* the open of .Sound */
 };
 static void put(u32 at, u32 v) { W(at) = v >> 16; W(at + 2) = v; }

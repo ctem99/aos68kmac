@@ -29,7 +29,7 @@ extern u8 drv_disk[], drv_disk_end[], drv_video[], drv_video_end[];
 extern u32 mp_usp, mp_regs[16], mp_first[18], mp_low, mp_hsp, mp_nal, mp_nsw, mp_ring[256];
 extern struct map mp_sys, mp_mac, *mp_cur;
 extern volatile u8 mp_go;                 /* the Mac's start has come to its interrupts */
-extern volatile u8 mp_srh, mp_pend, mp_host;
+extern volatile u8 mp_srh, mp_pend, mp_host, mp_polls, mp_sleep;
 extern u16 mp_ri;
 
 /* map.c */
@@ -47,6 +47,9 @@ void mlog(const char *f, ...);
 int host_disk(u32 vol, u32 wr, u32 off, u32 len, u32 to);
 extern struct vol { u32 off, blocks; } vols[2];
 void mac_stop(const char *why);
+void host_idle(void);
+extern struct inp { u8 key, code; } inq[64];           /* the host's input: key 1 a key (bit 7: up), 2 the button (bit 7: up) */
+extern volatile u8 in_h, in_t; extern volatile u16 in_x, in_y; extern volatile u8 in_move;
 
 /* trap.c: where supervisor mode and the gates find an address of the Mac's: low memory, the ROM and the chips lie elsewhere for them */
 u32 ha(u32 a);

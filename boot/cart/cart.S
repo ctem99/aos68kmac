@@ -856,7 +856,9 @@ trap_irq:
  * instructions elsewhere, then its rest), every register as at the entry. An A-line word that is not a site goes on to exc_hook as it came, at the IPL it came with. IPL 7 from
  * the first instruction, as acc_fault; the registers on istack (ISTACKM, slot 4). */
 	.equ	AL_SET, 1024			/* vbr.c AL_SET: the site set's byte offset in vbr_tab */
-	.equ	AL_N, 256			/* An A-line word, an illegal or a privileged instruction in user mode of a task whose tc_TrapCode has "TRAP" in the long before it is that task's own:
+	.equ	AL_N, 256			/* vbr.c AL_N: entries of 8 bytes */
+#ifdef MACPROG
+/* An A-line word, an illegal or a privileged instruction in user mode of a task whose tc_TrapCode has "TRAP" in the long before it is that task's own:
  * exec's handler at once, with no site looked up, nothing carried out for a 68000 program, no report (a task that runs another
  * system's programs takes thousands of them a second: ../macprog/low.S). off: the vector's place in the table; Kickstart's and
  * the cartridge's own words (PC $F00000-$FFFFFF) go the usual way. ExecBase ThisTask $114, tc_TrapCode 50 */
@@ -880,7 +882,21 @@ trap_irq:
 18:	move.l	(%sp)+, %a0
 19:
 	.endm
-/* vbr.c AL_N: entries of 8 bytes */
+	.macro	TRAPOWN				/* for exc_hook: vectors 4 and 8 */
+	cmp.w	#0x0010, 6(%sp)
+	bne.s	11f
+	TRAPALL	16
+11:	cmp.w	#0x0020, 6(%sp)
+	bne.s	12f
+	TRAPALL	32
+12:
+	.endm
+#else
+	.macro	TRAPALL off
+	.endm
+	.macro	TRAPOWN
+	.endm
+#endif
 	.globl	aline_hook
 aline_hook:
 	TRAPALL	40
@@ -1270,23 +1286,18 @@ dos_name:  .asciz "dos.library"
  * before its own (vbr.c chained); exc_old, set at IPL 7 too, tells exc_report which of the two it was. */
 	.globl	exc_hook, exc_hook2
 exc_hook:
-	cmp.w	#0x0010, 6(%sp)			/* an illegal word, a privileged instruction */
-	bne.s	11f
-	TRAPALL	16
-11:	cmp.w	#0x0020, 6(%sp)
-	bne.s	12f
-	TRAPALL	32
-12:	ori.w	#0x0700, %sr
+	TRAPOWN
+	ori.w	#0x0700, %sr
+#ifdef MACPROG
 	st	exc_old
 	bra.w	1f
+#else
+	st	exc_old
+	bra.s	1f
+#endif
 exc_hook2:
-	cmp.w	#0x0010, 6(%sp)			/* an illegal word, a privileged instruction */
-	bne.s	11f
-	TRAPALL	16
-11:	cmp.w	#0x0020, 6(%sp)
-	bne.s	12f
-	TRAPALL	32
-12:	ori.w	#0x0700, %sr
+	TRAPOWN
+	ori.w	#0x0700, %sr
 	sf	exc_old
 1:	ISTACKM	exc_sp, 5
 	movem.l	%d0-%d7/%a0-%a6, crash_regs	/* registers at the exception (crash.c) */

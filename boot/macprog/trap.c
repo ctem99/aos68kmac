@@ -134,11 +134,25 @@ void last_traps(void)
 	for (i = 24; i--;) { u32 a = mp_ring[(mp_ri / 4 - i) & 255]; if (i % 8 == 7) mlog("\n  "); if (a) mlog(" %x@%x", W(ha(a)), a); }
 	mlog("\n");
 }
+/* into gate_c on this program's stack, with the system's map; it goes on behind the word at f->pc */
+static void gate(struct frame *f, u32 op)
+{
+	struct gate *g = (struct gate *)mp_hsp - 1;
+	u32 i;
+	for (i = 0; i < 16; i++) g->r[i] = R[i];
+	g->sr = f->sr & 0xFF; g->op = op; g->pc = f->pc + 2;
+	mp_hsp = (u32)g; SP = (u32)g - 8; L(SP) = (u32)mp_gend; L(SP + 4) = (u32)g;
+	f->pc = (u32)gate_c; mp_host = 1; trap_n[1]++; map_load(&mp_sys);
+}
 void trap_c(u32 vec, struct frame *f)
 {
 	u32 op = 0;
 	f->sr &= 0x3FFF;
 	if (vec == 8 && privileged(f)) goto out;
+	if (vec == 10 && !mp_host && mp_polls > 6) {           /* low.S: a program that only asks for events: a gate that waits for the tick, then the word again */
+		op = 0x7172; f->pc -= 2; gate(f, op); mp_polls = 0; trap_n[7]++;
+		return;
+	}
 	if (vec == 4) {
 		op = W(ha(f->pc));
 		if (op == 0x71FF) {                            /* the end of a gate */
@@ -165,12 +179,7 @@ void trap_c(u32 vec, struct frame *f)
 			return;
 		}
 		if ((op & 0xFF00) == 0x7100 && !mp_host) {     /* a gate: gate_c on this program's stack, with the system's map */
-			struct gate *g = (struct gate *)mp_hsp - 1;
-			u32 i;
-			for (i = 0; i < 16; i++) g->r[i] = R[i];
-			g->sr = f->sr & 0xFF; g->op = op; g->pc = f->pc + 2;
-			mp_hsp = (u32)g; SP = (u32)g - 8; L(SP) = (u32)mp_gend; L(SP + 4) = (u32)g;
-			f->pc = (u32)gate_c; mp_host = 1; trap_n[1]++; map_load(&mp_sys);
+			gate(f, op);
 			return;
 		}
 	}
