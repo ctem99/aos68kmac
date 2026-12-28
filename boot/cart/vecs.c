@@ -3887,18 +3887,26 @@ static struct diw cop_w;
 static u32 cop_key;                             /* the registers cop_l is made from (line_cop); 0: copper_run's */
 static __attribute__((noinline, optimize("Os"))) int cop_at(const struct cop_ln *l, int s)
 {
-	int q = s - l->a, n;
+	int q = s - l->a, n, w = l->blk > 8 ? l->blk - 8 : 0;      /* a wide block: its slots lie in the first 8 clocks */
 	if (q < 0) return 2 * s;
 	n = l->f ? q / l->f : l->nb;
-	if (n < l->nb) return l->ds + n * l->blk + (((q - n * l->f) * l->blk / l->f) & ~1);
+	if (n < l->nb) {
+		const int f = l->f - (w >> 1);
+		q -= n * l->f;
+		return l->ds + n * l->blk + (q < f ? (q * (l->blk - w) / f) & ~1 : l->blk - w + 2 * (q - f));
+	}
 	return l->ds + l->nb * l->blk + 2 * (q - l->nb * l->f);
 }
 static __attribute__((noinline, optimize("Os"))) u32 cop_ix(const struct cop_ln *l, int h)
 {
-	int q = h - l->ds, n;
+	int q = h - l->ds, n, w = l->blk > 8 ? l->blk - 8 : 0;
 	if (q < 0) return (u32)(h + 1) >> 1;
 	n = q / l->blk;
-	if (n < l->nb) return (u32)(l->a + n * l->f + ((q - n * l->blk) * l->f + l->blk - 1) / l->blk);
+	if (n < l->nb) {
+		const int f = l->f - (w >> 1), b = l->blk - w;
+		q -= n * l->blk;
+		return (u32)(l->a + n * l->f + (q < b ? (q * f + b - 1) / b : f + ((q - b + 1) >> 1)));
+	}
 	return (u32)(l->a + l->nb * l->f + ((q - l->nb * l->blk + 1) >> 1));
 }
 static __attribute__((noinline, optimize("Os"))) void cop_lines(u16 c0, u16 fm, u16 ds, u16 de, u16 ws, u32 we, u16 dm)
@@ -5800,7 +5808,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					if (aga_setcol(T->fpal, (u32)(reg - 0x180) >> 1, v, c3, c2) && s_c0 >= 0 && chg < 0) chg = yy;
 					if (s_c0 >= 0) { dsig = sig_add(dsig, ((u32)yy << 16) ^ ev[k].reg); dsig = sig_add(dsig, ((u32)c3 << 16) ^ v); }
 				}
-				else if (reg - 0x100 < 0x10) {
+				else if (reg - 0x100u < 0x10) {
 					/* moved within the line: what its part before the move shows counts too */
 					if (co && ev[k].reg >= (0x1Cu << 9) && ev[k].line == (u16)yy && vw && !EV_LATE(ev[k]) && (np = nplanes(c0, s_sfm))) {
 						if (np > n0) n0 = np;

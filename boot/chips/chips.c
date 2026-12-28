@@ -1356,10 +1356,11 @@ static void rg_shift(u8 *L, int w, int x0)
 static u32 rg_src[256], rg_px[256], rg_eh[32];
 static u8 rg_ok, rg_24;                         /* they stand for this frame; pixels in 24 bits (cart/vecs.c ham_nat) */
 static u32 rg_pix(u32 c) { return rg_24 ? c : pix24(c); }
+#define RG_HALF(c) (*cc->chip_aga ? (c) >> 1 & 0x7F7F7F : ((c) >> 5 & 0x070707) * 17)      /* half24 */
 static void rg_col(u32 n, u32 c)
 {
 	struct xmt *const x = *cc->xm;
-	const u32 h = *cc->chip_aga ? c >> 1 & 0x7F7F7F : (c >> 5 & 0x070707) * 17;         /* half24 */
+	const u32 h = RG_HALF(c);
 	rg_src[n] = c;
 	if (LC_MAP) {
 		u16 e = *xm_at(x, c);
@@ -1370,7 +1371,7 @@ static void rg_col(u32 n, u32 c)
 		if (n < 32) rg_eh[n] = rg_pix(h);
 	}
 }
-struct rg_pc { s16 b; u8 k; u16 s; };            /* a piece: its end, its kind as pal_ehb, the sprites' pixels up to its end */
+struct rg_pc { s16 b; u8 k, l; u16 s; };         /* a piece: its end, its kind as pal_ehb, its last playfield pixel, the sprites' pixels up to its end */
 #define RG_E (4 * RG_N + 2 * DW_G + SPR_AT + 4)
 static struct rg_pc rg_p[RG_E + 1];
 /* the line: g->w pixels from raw + skip on. 1: longs in rgbl; 0: bytes in place, ready for the screen */
@@ -1431,6 +1432,7 @@ static int rg_draw(const struct rg_in *g)
 					for (k = a; k < b; k++) L[k] = t[L[k]];
 				} else if (!aga && kind < 2 && np >= 5 && (c2 >> 3 & 7) >= 5) { for (k = a; k < b; k++) if (L[k] & 0x10) L[k] = 0x10; }
 				else if (am) for (k = a; k < b; k++) L[k] ^= am;
+				p->l = L[b - 1];
 				if (kind < 2) {
 					for (k = s0; k < nsp; k++) L[T->spx[k]] = pc[k];
 					if (*cc->clut_inv) hp_see(L + a, b - a, g->lp, kind);
@@ -1474,14 +1476,11 @@ static int rg_draw(const struct rg_in *g)
 					else if (by) for (; s < se; ) { c = *s++; h = (h & keep[c]) | t[c]; *d++ = (u8)h; }
 					else for (; s < se; ) { c = *s++; h = (h & keep[c]) | t[c]; *l++ = h; }
 				} else {
-					const u8 last = L[b - 1];
 					if (kind) {                         /* half colours: 32 to 63 */
 						if (by) for (k = a; k < b; k++) { c = L[k]; L[k] = (u8)(c - 32 < 32 ? rg_eh[c - 32] : rg_px[c]); }
 						else for (k = a; k < b; k++) { c = L[k]; o[k] = c - 32 < 32 ? rg_eh[c - 32] : rg_px[c]; }
 					} else if (by) { u8 *d = L + a; for (; s < se; ) *d++ = (u8)rg_px[*s++]; }
 					else { u32 *l = o + a; for (; s < se; ) *l++ = rg_px[*s++]; }
-					/* HAM goes on from the colour shown last */
-					if (ham) h = by && inv ? hp_key(rg_src[last]) : rg_pix(rg_src[last]);
 				}
 				a = b;
 			}
@@ -1491,7 +1490,11 @@ static int rg_draw(const struct rg_in *g)
 				q++; continue;
 			}
 			if (a >= z->b) {
-				if (kind > 1) for (k = i ? z[-1].s : 0; k < z->s; k++) {        /* the sprites on HAM, which holds its colour under them */
+				if (kind < 2 && ham) {                      /* HAM goes on from the colour shown last */
+					c = rg_src[kind && z->l - 32u < 32 ? z->l - 32 : z->l];
+					if (kind && z->l - 32u < 32) c = RG_HALF(c);
+					h = by && inv ? hp_key(c) : rg_pix(c);
+				} else if (kind > 1) for (k = i ? z[-1].s : 0; k < z->s; k++) {        /* the sprites on HAM, which holds its colour under them */
 					const u32 x = T->spx[k];
 					c = rg_src[pc[k]];
 					{ const struct lcol *u; for (u = q; u-- > lc_c && u->at > x; ) if (u->n == pc[k]) c = u->rgb; }
