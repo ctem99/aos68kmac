@@ -636,7 +636,10 @@ goaway_eth_end:
 	cmp.l	#goaway, %a0
 	bne.s	2f			/* a Kickstart image just put there (kickfile/) */
 	movea.l	cold_pc, %a0
-2:	subq.l	#2, %a0
+2:	cmp.w	#0x4E70, -2(%a0)	/* the ROM's RESET, 2 bytes before its start address; the AROS ROM has none there: its start */
+	bne.s	4f
+	subq.l	#2, %a0
+4:
 	.balignw 4, 0x4E71
 	reset
 	jmp	(%a0)

@@ -180,10 +180,9 @@ table", at address 0 as on a 68000.
   the program the vertical blank woke has changed its copper list: the CPU waits in STOP (exec's idle loop; the word
   before the stacked PC is $4E72) or as many lines have gone by since VERTB was taken as the last frame's display
   starts below the top (on an Amiga the copper reads the plane pointers there); a frame whose wait passed undrawn
-  (code at level 3 or above to its end) lets the next one draw without it. A tick that finds the program still at the
-  instruction VERTB interrupted leaves the picture to the next tick (vb_pc): drawn between the handler's RTE and the program's next
-  instruction, a picture that lasts into the next blank lets two handlers follow each other, and a program that waits for its count of
-  blanks to equal 1 misses it. Agony, on the way to its title: 5 of 180 passes stood, 0 of 270 since. The renderer reads the copper list when
+  (code at level 3 or above to its end) lets the next one draw without it. The first tick behind a level 3 handler leaves
+  the picture to the next tick (l3_seen): drawn right behind the handler's RTE, a picture that lasts into the next blank lets two handlers
+  follow each other, and a program that waits for its count of blanks to equal 1 misses it. Agony, on the way to its title: 5 of 180 passes stood, 0 of 270 since. The renderer reads the copper list when
   it draws: drawn at the first tick after VERTB it caught graphics' ScrollVPort writing the plane pointer moves one
   by one ($F86162-$F86208 in 40.063, $F868DA-$F86980 in 40.068 A1200, $FA5E32-$FA5ED8 in A4000) and showed some planes moved and the others not, a frame whose lines no scroll
   reuse could match, and the frame after it again; which frames that hit depended on the memory layout (HWProbe
@@ -195,6 +194,9 @@ table", at address 0 as on a 68000.
   20.1's takeover waits for V8 set, then clear: it saw lines 29-40 only and waited for ever, test whdload_wbs).
   A render that ends within its frame hides the same lines each time too. So a program below level 3 that only polls the beam
   gets every 17th frame undrawn (cart/vecs.c beam_n): Lemmings waits for one line so.
+  Counted as such a program: one that took the machine over, and the system's code while INTENA's master bit is off (exec's Disable()).
+  timer.device of the AROS ROM waits in Disable() for line 0. A tick comes at each frame's line 0, and with no display the render starts
+  in it: with lines 0 to 12 hidden in every frame it saw lines 17 to 311 only and waited for ever.
   One frame in 17 is too few for a program whose interrupt handlers blit, for the CPU does the blits here, inside the handler: Alien
   Breed 3D II's fades wait for lines 128-144 once a step, and renders of 2.8 frames with a chain of three blits of some 100 lines
   each kept them off those lines for up to 34 s. After a render that ran into the next frame, a program below level 3 that still

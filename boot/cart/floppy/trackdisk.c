@@ -59,13 +59,20 @@ struct tdunit {                   /* struct TDU_PublicUnit (devices/trackdisk.h)
 	u32 removeint;                /* TD_REMOVE interrupt */
 	u8  num, alloc;
 };
+/* Kickstart's device base up to TD_DISCRESOURCE ([V40] kickstart/trackdisk/internal.i "Device Structure"; its Open: "lea 36(a6),a2"):
+ * programs read the units' table behind the library node and wait until no unit has UNITF_ACTIVE (unit_flags, exec/devices.i): the
+ * disk pages of ProTracker 3.15 and 3.61. An entry is 0 until the unit's first OpenDevice. unit_flags stays 0: a command is done
+ * when BeginIO returns */
 struct tdbase {
 	u8  lib[34];
+	u8  flags, pad;
+	struct tdunit *tdu[FD_UNITS]; /* TDU0 to TDU3 */
+	u32 syslib, gfxlib, diskres;
 	u8  sem[46];                  /* struct SignalSemaphore: image buffers, inserts and ejects */
-	u16 pad;
-	u32 diskres;
+	u16 pad2;
 	struct tdunit u[FD_UNITS];
 };
+_Static_assert(__builtin_offsetof(struct tdbase, tdu) == 36 && __builtin_offsetof(struct tdbase, diskres) == 60, "TDU0, TD_DISCRESOURCE");
 static struct tdbase *tdb;
 static u8 cold;                   /* this start found no FDINFO: SCSI images go into the drives */
 static u8 scsi_pending;           /* units to reload from their SCSI source (bit n) */
@@ -188,6 +195,7 @@ void td_open(u32 base, u32 io, u32 unit, u32 flags)
 		if (!fd[unit].present || id != 0) { IO_ERROR(io) = TDERR_BadDriveType; IO_DEVICE(io) = 0; return; }
 		if (!call6(tdb->diskres, -6, unit, 0, 0, 0)) { IO_ERROR(io) = TDERR_DriveInUse; IO_DEVICE(io) = 0; return; }   /* AllocUnit */
 		t->alloc = 1;
+		tdb->tdu[unit] = t;
 	}
 	IO_UNIT(io) = (u32)t;
 	IO_DEVICE(io) = base;
@@ -530,6 +538,7 @@ COLD void td_init(void)
 	W16(base + 22) = 2;                                 /* lib_Revision: 40.2, above Kickstart's 40.1 */
 	ex(-558, 0, 0, (u32)tdb->sem, 0);                   /* InitSemaphore */
 	tdb->diskres = ex(-498, 0, 0, 0, (u32)"disk.resource");   /* OpenResource */
+	tdb->syslib = SYSBASE;
 	for (u = 0; u < FD_UNITS; u++) {
 		struct tdunit *t = &tdb->u[u];
 		t->num = (u8)u;

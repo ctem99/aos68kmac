@@ -1116,7 +1116,10 @@ static volatile u8 render_due, render_late;
  * A render within its frame hides lines too, the same ones each time: Lemmings' loader waits until VHPOSR's line byte equals
  * the one at its start and two more ($79218-$79236), and when that was line 57, behind the display's first (44), it waited
  * for ever. So of the frames in which a program below level 3 does nothing to the chips but read the beam, every 17th is left undrawn
- * (beam_n: the renders since it did more; 16 at most).
+ * (beam_n: the renders since it did more; 16 at most). The system's code between Disable() and Enable() (INTENA's master bit off) counts
+ * as such a program: a tick comes at each frame's line 0 (EV_BEAM), and with no display the render starts in it. The timer.device of the
+ * AROS ROM waits in Disable() for a line change that is followed by line 0; with a render on lines 0 to 12 of every frame it
+ * saw lines 17 to 311 only, for ever.
  * One frame in 17 is too few where the program's interrupt handlers blit: the CPU does a blit here, inside the handler, while an
  * Amiga's blitter leaves the CPU to the program's loop. Alien Breed 3D II's fades wait for lines 128-144 once a step; renders of
  * 2.8 frames and three blits of 100 lines from every second vertical blank fell into a pattern that kept the loop off those lines for
@@ -1735,7 +1738,7 @@ static __attribute__((noinline, optimize("Os"))) void rnd_run(int ipl)
 	in_render = 1;
 	if (rnd_on) { rnd_want = 0; co_sw(&rnd_sp); }
 	else {
-		dt = 0; rnd_see = 0; v0 = vbl_n; polled = (u8)(vbr_virt0 && beam_rd);
+		dt = 0; rnd_see = 0; v0 = vbl_n; polled = (u8)(beam_rd && (vbr_virt0 || !(intena & 0x4000)));    /* a takeover, or the system in Disable() */
 		render_due = 0; render_late = 0; beam_rd = 0;
 		rnd_go(ipl, 0, 0); rnd_on = 1; rnd_want = 0;
 		co_new(&rnd_sp, rnd_co, (u32)istack + CO_RND);
@@ -2278,7 +2281,11 @@ static COLD u32 patch_goaway(u32 lo, u32 hi)
  * $F09A from each block's end: at every ColdReboot it left $7FFF at $DBF09A, inside the modules a program had put on
  * KickMemPtr there (OS 3.9's "AmigaOS ROM Update", filesystem 45.9; SetPatch 44.38 sums them: Alert $01000003). The
  * limit counts that memory first (add_fast_ram). Same length, so the patch is found again at a ColdReboot; checksum
- * refit by ks_checksum. The call is a BSR.S (Kickstart) or a BSR.W (exec.library 45.20). 1 = done. */
+ * refit by ks_checksum. The call is a BSR.S (Kickstart) or a BSR.W (exec.library 45.20). 1 = done.
+ * The AROS ROM ([AROS] arch/m68k-amiga/boot/rom_init.S; $F801C2 in the build of 2026-12-10) tests from $C00000 to a bound in A1,
+ * $D80000 or $DC0000, and stops at the first block that keeps nothing or is the first one's mirror. Where the layout has no RAM there (8 MB)
+ * the boot tables have the zero page, writable, which keeps what is written: 256 KB were found, ExecBase went into them, double fault.
+ * Both bounds become the end; at $C00000 itself nothing is tested or written. */
 #define EXT_LO    0x00C00000
 #define EXT_HI    0x00DC0000
 #define EXT_BLOCK 0x00040000
@@ -2287,10 +2294,17 @@ static COLD int patch_extmem(u32 lo, u32 limit)
 	/* lea $C00000,a0; lea $DC0000,a1; bsr sizeExtMem; move.l a4,MaxExtMem(a6). Patched: lea the end,a4; nop, or
 	 * suba.l a4,a4 for the call */
 	static const u16 pat[4] = { 0x41F9, 0x00C0, 0x0000, 0x43F9 }, rep[4] = { 0x41F9, 0x00C0, 0x0000, 0x49F9 };
+	/* movea.l #$C00000,a0; movea.l #$D80000,a1; btst #16,d6; bne.s over movea.l #$DC0000,a1 */
+	static const u16 ar[4] = { 0x207C, 0x00C0, 0x0000, 0x227C };
 	u32 blocks = limit / EXT_BLOCK;
 	volatile u16 *p = (volatile u16 *)ks_find(lo, lo + 0x800, pat, 4, rep, 4, 0);
-	if (!p || (p[7] != 0x2D4C && p[8] != 0x2D4C)) return 0;
 	if (blocks > (EXT_HI - EXT_LO) / EXT_BLOCK) blocks = (EXT_HI - EXT_LO) / EXT_BLOCK;
+	if (!p && (p = (volatile u16 *)ks_find(lo, lo + 0x800, ar, 4, ar, 0, 0)) != 0 && p[8] == 0x6606 && p[9] == 0x227C) {
+		p[10] = (u16)((EXT_LO + blocks * EXT_BLOCK) >> 16);
+		p[4] = p[10] < 0x00D8 ? p[10] : 0x00D8;
+		return 1;
+	}
+	if (!p || (p[7] != 0x2D4C && p[8] != 0x2D4C)) return 0;
 	if (blocks) { p[3] = 0x49F9; p[4] = (u16)((EXT_LO + blocks * EXT_BLOCK) >> 16); }
 	p[6] = blocks ? 0x4E71 : 0x99CC;
 	if (p[7] != 0x2D4C) p[7] = 0x4E71;
@@ -2873,6 +2887,37 @@ extern u32 m68k_regs[];                 /* m68k.c: d0-d7, a0-a6 of the program *
 #define EXC_ROOM 60                     /* cart.S */
 extern u32 m68k_sp, trace_give(u32 frame, u32 at);  /* m68k.c, chip.c */
 extern int tracing; extern void trace_off(u32 frame);       /* chip.c */
+/* An access fault that comes to exec's handler, at an address with nothing behind it: done without an exception (chip.c nothing_take).
+ * A handler of a program's own in the vector gets the fault (WHDLoad, MMU tools). A trap code of its own (tc_TrapCode) does not: the
+ * machine raises none there, and the run-time code of a compiler ends the program with it. But the one with TRAP_MARK in the long before
+ * it, which probes for bus errors: HWProbe (bench/hwprobe/rt.S), macether.device (net/macether.S).
+ * Development builds: an access in user mode below a call from the cartridge (its devices call the system: devices/romdev.c ex) stays an
+ * exception, recorded; in handlers exc_report has seen it before (the frame on istack) */
+#define TRAP_MARK 0x42455252u                 /* "BERR" */
+extern int nothing_take(u32 frame);
+extern u32 nothing_c;
+static COLD __attribute__((noinline)) int nothing_there(u32 frame)
+{
+	u32 eb = *(volatile u32 *)4, t, tc;
+	if (crash_loop_n) return 0;
+	if (!(*(volatile u16 *)frame & 0x2000)) {
+#ifndef RELEASE
+		u32 sp, i;
+		__asm__ volatile("move.l %%usp, %0" : "=a"(sp));
+		for (i = 0; i < 48; i++, sp += 2) if (!(sp & 1) && ram_addr(sp) && *(volatile u32 *)sp - MM_BLOCK < MM_CUSTOM_CELLS - MM_BLOCK) return 0;
+#endif
+		if (ram_addr(eb) && (t = *(volatile u32 *)(eb + 0x114)) && ram_addr(t)) {
+			tc = *(volatile u32 *)(t + 50);
+			if (!(tc & 1) && ram_addr(tc) && ram_addr(tc - 4) && *(volatile u32 *)(tc - 4) == TRAP_MARK) return 0;
+		}
+	}
+	if (nothing_c < 16) {                        /* before it: the serial port is behind DTT0 */
+		logf_("[mmu] nothing at \010: pc \010 ssw \004 task ", *(volatile u32 *)(frame + 0x14), *(volatile u32 *)(frame + 2), *(volatile u16 *)(frame + 0x0C));
+		if (ram_addr(eb)) put_name(*(volatile u32 *)(eb + 0x114));
+		puts_("\n");
+	}
+	return nothing_take(frame);
+}
 __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 {
 	u16 sr, fv = *(volatile u16 *)(frame + 6);
@@ -2900,6 +2945,7 @@ did:
 		}
 		if (c >= 0) return (u32)c;
 	}
+	if (v == 2 && h == vbr_exec_tab[2] && nothing_there(frame)) return 0;
 	/* exec Supervisor() raises a privilege violation on purpose at "ori.w #$2000,sr" (007C 2000) */
 	if (v == 8 && ram_addr(pc) && *(volatile u32 *)pc == 0x007C2000) return h;
 	/* A handler that cannot run: its first instruction raises the handler's own exception (the access fault's at an address with
@@ -3150,6 +3196,18 @@ static COLD void mi_unmapped(void)
 		}
 	}
 }
+/* exec's header of its $C00000 memory lies at $C00000 itself (coldstart.asm). In a list of memory headers one there means the internal
+ * expansion of an A500, which an ECS Agnus shows as chip RAM at $80000 too: programs look for it and play samples out of it
+ * (QuadraComposer "Fake Chipmem"). No machine with a 68040 has that memory, and here Paula finds nothing at $80000. So the header moves
+ * into a piece of its own memory; exec goes by mh_Lower and mh_Upper, wherever a header lies */
+static COLD void move_ext_header(u32 h)
+{
+	u32 r[6] = { 32, 0, h, 0, 0, 0 }, n = lvo_call(*(volatile u32 *)4, -186, r), i, s, p;      /* Allocate */
+	if (!n) return;
+	for (i = 0; i < 32; i += 4) { u32 v = *(volatile u32 *)(h + i); __asm__ volatile("" : "+d"(v)); *(volatile u32 *)(n + i) = v; }
+	s = *(volatile u32 *)h; p = *(volatile u32 *)(h + 4);
+	*(volatile u32 *)(s + 4) = n; *(volatile u32 *)p = n;
+}
 static COLD void add_fast_ram(void)
 {
 	const struct mm_rec *r = MREC;
@@ -3174,7 +3232,9 @@ static COLD void add_fast_ram(void)
 	res_n = 0;
 	for (n = *(volatile u32 *)(eb + 322); n && *(volatile u32 *)n; n = *(volatile u32 *)n) {   /* MemList */
 		u32 lo = *(volatile u32 *)(n + 20), hi = *(volatile u32 *)(n + 24);                /* mh_Lower, mh_Upper */
-		res_add(n < lo ? n : lo, hi);
+		res_add(lo - n <= 0x1000 ? n : lo, hi);      /* its header in front of it. The AROS ROM lists its two ROM areas too, their headers in
+		                                              * chip RAM without $C00000 memory: from there on no fast RAM would be left */
+		if (n == EXT_LO) move_ext_header(n);
 	}
 	if (fd_reserve) fd_reserve(ram_mapped, res_add);      /* floppy images kept across a ColdReboot */
 	for (k = 0; k < fr_n; k++) {
