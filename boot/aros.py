@@ -27,13 +27,16 @@ NIGHTS = 6                                         # nightly builds looked throu
 WAIT = 60                                          # seconds without an answer
 ISO, ROM, EXT = 'aros-amiga-m68k.iso', 'aros-rom.bin', 'aros-ext.bin'
 READY, STATE, VOLUME, TEXTS = 'Ready', 'package.json', 'AROS.hdf', ('LICENSE', 'ACKNOWLEDGEMENTS')
-FORM = 1                                           # of what is in READY: another number, and it is made again from the package
+FORM = 2                                           # of what is in READY: another number, and it is made again from the package
 HALF = 0x80000
 # what the system's volume does not get from the CD, drawers and files in the root, and why
 LEFT_OUT = (('developer', 'files for programmers, on request only'),
             ('boot', 'starts AROS from another Kickstart; the image starts from its ROM'),
             ('emergency-boot', 'the same as a floppy disk'), ('emergency-boot.info', 'its icon'), ('emergency-boot.adf', 'the same as an image'))
 NAME_MAX = 30                                      # characters of a file name on FFS
+# AROS gives a program of the startup 8192 bytes of stack. Its desktop, Wanderer, uses more while it draws its icons (build of 2026-12-28: it wrote below its stack, into that of
+# the command that had started it, which returned to $000000F1): the first line of the startup makes the stack larger
+STARTUP, STACK = 'S/Startup-Sequence', b'Stack 65536\n'
 
 
 # ---- the places in the ROM (arosfix.h)
@@ -241,7 +244,8 @@ def _volume(cd, out, developer):
         for d in sorted(drawers.values(), key=lambda d: (d.count('/'), d.lower())): v.vol.create_dir(FSString(d))
         for n, e in enumerate(keep):
             if n % (len(keep) // 10 + 1) == 0: _progress('System', 100 * n // len(keep))
-            v.vol.write_file(cd.read(e.path), FSString(e.path))
+            d = cd.read(e.path)
+            v.vol.write_file(STACK + d if e.path.lower() == STARTUP.lower() else d, FSString(e.path))
             if e.bits: v.protect(e.path, e.bits)
     return long_
 
@@ -258,7 +262,7 @@ def take(path, developer=False, url='', move=False):
         iso, texts = _iso(path, work)
         cd = media.CD(iso)
         try:
-            lacks = [f for f in ('boot/amiga/' + ROM, 'boot/amiga/' + EXT, 'aros.boot', 's/startup-sequence') if f not in cd.files]
+            lacks = [f for f in ('boot/amiga/' + ROM, 'boot/amiga/' + EXT, 'aros.boot', STARTUP.lower()) if f not in cd.files]
             if lacks: raise Refused('Not accepted: %s (no AROS for m68k: %s is not in it)' % (path, lacks[0]))
             one, two = cd.read('boot/amiga/' + ROM), cd.read('boot/amiga/' + EXT)
             check_rom(one + two, os.path.basename(path))
@@ -286,6 +290,13 @@ def take(path, developer=False, url='', move=False):
     return kept()
 
 
+def _md5(path):
+    out = hashlib.md5()
+    with open(path, 'rb') as f:
+        for d in iter(lambda: f.read(1 << 20), b''): out.update(d)
+    return out.hexdigest()
+
+
 def download(r, developer=False):
     """the Release r loaded, compared with its size and MD5, and taken; a download that ends early leaves nothing"""
     import http.client
@@ -293,6 +304,7 @@ def download(r, developer=False):
     try: os.makedirs(at, exist_ok=True)
     except OSError as e: raise Refused('Not written: %s (%s)' % (at, e.strerror))
     path, part, md5, n, shown = os.path.join(at, r.name), os.path.join(at, r.name + '.part'), hashlib.md5(), 0, -1
+    if os.path.isfile(path) and os.path.getsize(path) == r.size and _md5(path) == r.md5: return take(path, developer, r.url, True)
     hosttool.room(path, 5 * r.size)                # the package, its CD image and the volume, for a time together
     try:
         try:
@@ -335,7 +347,6 @@ def command(argv, prog):
         r = latest()
         for l in r.lines(): print(l, flush=True)
         if k and k.name == r.name and k.developer == a.developer: print('Kept already: %s' % k.name)
-        elif k and k.name == r.name and os.path.isfile(k.package): k = take(k.package, a.developer, k.url, bool(k.url))
         else: k = download(r, a.developer)
     elif a.developer and k and not k.developer: k = remake(k, True)
     elif a.developer and not k: need()

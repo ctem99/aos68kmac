@@ -39,7 +39,7 @@ class Found:
         self.user_startup = vol.read('S/User-Startup').decode('latin-1') if vol.exists('S/User-Startup') else ''
         texts = {f: vol.read(f) for f in paths if f.lower().startswith(('s/', 'prefs/env-archive/'))}
         startup = b'\n'.join(d for f, d in texts.items() if f.lower().startswith('s/') and f.count('/') == 1)
-        self.unstarted = [(d, why) for d, words, why in STARTED if not re.search(words, startup, re.I)]
+        self.unstarted = [(d, why) for d, words, why in STARTED if not re.search(words, startup, re.I) and not (self.aros and d == 'Devs/Monitors')]       # AROS's ROM starts them itself, C:AROSMonDrvs
         own = re.compile(rb'(?<![\w.])' + re.escape(self.name.encode('latin-1', 'replace')) + rb':', re.I)
         self.namesakes = {f: n for f, n in ((f, len(own.findall(d))) for f, d in texts.items()) if n}
 
