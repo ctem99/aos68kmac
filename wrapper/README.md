@@ -1,6 +1,6 @@
-# aosmac.py: the image tool
+# wrapper.py: the image tool
 
-Python program, command line `aosmac.py`: hard drives, installer CDs, copies of disks, Kickstart export and editor.
+Python program, command line `wrapper.py`: hard drives, installer CDs, copies of disks, Kickstart export and editor.
 
 | Subject | Data |
 |---|---|
@@ -20,23 +20,23 @@ Python program, command line `aosmac.py`: hard drives, installer CDs, copies of 
 Packed tool ("The packed tool" below): compiled parts and amitools contained; requirement: Python.
 
     make -C boot RELEASE=1 parts
-    python3 aos68kmac/aosmac.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
+    python3 wrapper/wrapper.py build [--kickstart <rom>] [--hdf <volume.hdf>] [--p96 <archive or drawer>]
                                    [--size <MB>] [--workbench <MB>] [--work <MB>] [--hfs-mb <MB>]
                                    [--kickstarts <file>...] [--media <floppy or CD image>... [--replace-media]]
                                    [--mac-rom <rom> [--qemu <program>] [--script]]
                                    [--to <image or drawer>] [--replace] [--scsi-id 0-6] [--format .hda|.img|.img.gz|.img.zip|.img.xz]
                                    [--mac q800] [--parts <drawer>] [--make-parts]
-    python3 aos68kmac/aosmac.py window
-    python3 aos68kmac/aosmac.py drive ...            # hard drive with any partitions: boot/docs/install.md "Installation on the host"
-    python3 aos68kmac/aosmac.py cd ...               # installer CD: boot/docs/install.md "Install CD"
-    python3 aos68kmac/aosmac.py copy ...             # copy of a disk: "Copy" below
-    python3 aos68kmac/aosmac.py qemu --mac-rom <rom> (<image> | --cd <install CD> [--disk <image>] [--disk-mb <MB>]) [--floppy <ADF>] [--scsi-id <ID>]
+    python3 wrapper/wrapper.py window
+    python3 wrapper/wrapper.py drive ...            # hard drive with any partitions: boot/docs/install.md "Installation on the host"
+    python3 wrapper/wrapper.py cd ...               # installer CD: boot/docs/install.md "Install CD"
+    python3 wrapper/wrapper.py copy ...             # copy of a disk: "Copy" below
+    python3 wrapper/wrapper.py qemu --mac-rom <rom> (<image> | --cd <install CD> [--disk <image>] [--disk-mb <MB>]) [--floppy <ADF>] [--scsi-id <ID>]
                                   [--qemu <program>] [--script [--replace]] [--start] [--mac q800]
-    python3 aos68kmac/aosmac.py list <file> [--name <name>] [--free] [--dump <address> [<bytes>]] [--search <text>]
+    python3 wrapper/wrapper.py list <file> [--name <name>] [--free] [--dump <address> [<bytes>]] [--search <text>]
                                   [--search-bytes <hex>] [--compare <file> [--compare-name <name>]]
-    python3 aos68kmac/aosmac.py export <file> --to <file> [--name <name>] [--adapted] [--size 256|512|1024]
+    python3 wrapper/wrapper.py export <file> --to <file> [--name <name>] [--adapted] [--size 256|512|1024]
                                   [--swap] [--pair] [--replace]
-    python3 aos68kmac/aosmac.py edit <file> [--name <name>] <change>... [--whole] [--raw] [--extract <module> <file>]
+    python3 wrapper/wrapper.py edit <file> [--name <name>] <change>... [--whole] [--raw] [--extract <module> <file>]
                                   [--save-changes <file>] [--to <file>] [--replace]
 
 `--make-parts`: compiled parts made before the image; needs the compiler. `list`, `export`, `edit`: no compiled parts needed ("Kickstart export",
@@ -45,11 +45,11 @@ Packed tool ("The packed tool" below): compiled parts and amitools contained; re
 ## aos68kmac, the window
 
     aos68kmac.command, aos68kmac.bat                # a double click
-    python3 aos68kmac/aosmac.py window
+    python3 wrapper/wrapper.py window
 
 | Subject | Data |
 |---|---|
-| Functions | commands drive, cd and copy of aosmac.py |
+| Functions | commands drive, cd and copy of wrapper.py |
 | Python used by the start files | the newest of 3.7 or later that has tkinter with Tk 8.6 or later; without one: message and end |
 | Python 3 of Apple's command line tools | Tk 8.5, empty windows on macOS 27.2.1 (2026-12-24); command line only |
 | Above the tabs | kind of image, `Macintosh model:`, `Kickstart Export...`, `Kickstart Editor...` |
@@ -76,7 +76,7 @@ Both files: the same bytes on a BlueSCSI and in qemu. SCSI ID in the file name: 
 - Mark `!` after the name of a tab: a field is missing or not accepted. A click on the message selects the field named.
 - Keys: Command-1 to Command-8 (Linux and Windows: Alt) for the tabs; Control-Tab and Control-Shift-Tab for the next and the previous tab.
 - Entries are kept at a change of tab or kind of image.
-- Macintosh model: the entries of aosmac.py MODELS; determines the Mac ROM accepted and the qemu machine.
+- Macintosh model: the entries of wrapper.py MODELS; determines the Mac ROM accepted and the qemu machine.
 - Files: read when chosen. Shown below the field: contents, or the reason of a refusal in the wording of the command line. Empty field: what is
   accepted, and the default. Kickstart: version number.
 
@@ -134,7 +134,7 @@ Tab `Copy`: block copy of disks, without a build. The blocks written are read ba
 - Destination smaller than the source: refused before the first block.
 - Destination larger than the source: the rest is not written. In an image of this project the driver descriptor map and the last partition are fitted
   to the hard drive, up to 4 GB.
-- Command line: `python3 aos68kmac/aosmac.py copy --list`, then `copy --from <file or disk> --to <disk or file> --identifier <identifier>`.
+- Command line: `python3 wrapper/wrapper.py copy --list`, then `copy --from <file or disk> --to <disk or file> --identifier <identifier>`.
   Replacement of an existing image file: `--replace`.
 
 ### Hard drives
@@ -155,14 +155,14 @@ Tab `Copy`: block copy of disks, without a build. The blocks written are read ba
 - macOS requests an administrator's password in a separate dialog, for one operation.
 - An operation ended or failed after the first block leaves the hard drive incomplete. The list and the message state it, with the number of the block.
 
-Settings: paths and partitions, in aos68kmac-settings/window.json beside aosmac.py (another file: AOSMAC_SETTINGS). The drawer of the tool is to be
+Settings: paths and partitions, in aos68kmac-settings/window.json beside wrapper.py (another file: AOSMAC_SETTINGS). The drawer of the tool is to be
 writable. An identifier is not kept.
 
 ## Kickstart export
 
 Output: a Kickstart as a file on the host. Window: `Kickstart Export...`. Command line:
 
-    python3 aos68kmac/aosmac.py export <file> --to <file>
+    python3 wrapper/wrapper.py export <file> --to <file>
 
 | Source | Kickstart |
 |---|---|
@@ -207,7 +207,7 @@ the tab Volumes. Sources: those of the export. The file opened is not written to
 
 Command line: changes made in the order given, all or none. Module: name, or address of its RomTag.
 
-    python3 aos68kmac/aosmac.py edit <file> --off <module> --exchange <module> <load file> --add <load file> --to <new file>
+    python3 wrapper/wrapper.py edit <file> --off <module> --exchange <module> <load file> --add <load file> --to <new file>
 
 | Change | Effect |
 |---|---|
@@ -236,7 +236,7 @@ Contents: one drawer, aos68kmac:
 
 | Name | Contents |
 |---|---|
-| aosmac.py | the tool |
+| wrapper.py | the tool |
 | aos68kmac.command, aos68kmac.bat | start files of the window |
 | README.txt | start, commands, files written (tools/pack/README.txt) |
 | lib | modules; compiled parts; AROS ROM with its licence files; part of amitools with its licence (COPYING) and origin (ORIGIN.txt) |
@@ -245,7 +245,7 @@ Contents: one drawer, aos68kmac:
 |---|---|
 | Not needed | compiler, other Python packages, network |
 | amitools | from lib, before any other installed |
-| Files written | the destination named; settings of the window (aos68kmac-settings beside aosmac.py) |
+| Files written | the destination named; settings of the window (aos68kmac-settings beside wrapper.py) |
 | Temporary files | removed at the end; `__pycache__` not written |
 | Removal | deletion of the drawer aos68kmac |
 | Written by macOS | size and last drawer of the file dialogs, under the name of the Python in use (~/Library/Preferences/org.python.python.plist) |

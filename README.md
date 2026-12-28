@@ -257,29 +257,29 @@ Location of the reports: HFS partition of the startup disk.
 
 ## Disk images and installer CDs
 
-`aos68kmac/aosmac.py`: Python program for macOS, Linux and Windows. Window:
+`wrapper/wrapper.py`: Python program for macOS, Linux and Windows. Window:
 
 | Host | Start |
 |---|---|
-| macOS | double click on `aos68kmac/aos68kmac.command` |
-| Windows | double click on `aos68kmac/aos68kmac.bat` |
-| Linux | `sh aos68kmac/aos68kmac.command` |
-| any | `python3 aos68kmac/aosmac.py window` |
+| macOS | double click on `wrapper/aos68kmac.command` |
+| Windows | double click on `wrapper/aos68kmac.bat` |
+| Linux | `sh wrapper/aos68kmac.command` |
+| any | `python3 wrapper/wrapper.py window` |
 
-Requirements: Python 3.7 or later; window: tkinter with Tk 8.6 or later. Packed tool, with the compiled parts and amitools: aos68kmac/README.md
+Requirements: Python 3.7 or later; window: tkinter with Tk 8.6 or later. Packed tool, with the compiled parts and amitools: wrapper/README.md
 "The packed tool".
 
 | Command | Output | Document |
 |---|---|---|
-| `aosmac.py window` | the window for drives, installer CDs, copies and Kickstarts | aos68kmac/README.md "aos68kmac, the window" |
-| `aosmac.py build` | startup image with one volume | aos68kmac/README.md "Use" |
-| `aosmac.py drive` | hard drive with several partitions, as an image file or on an attached drive | boot/docs/install.md "Installation on the host" |
-| `aosmac.py cd` | installer CD | boot/docs/install.md "Install CD" |
-| `aosmac.py copy` | block copy of a disk or an image | aos68kmac/README.md "Copy" |
-| `aosmac.py qemu` | the qemu command for an image or an installer CD | aos68kmac/README.md |
-| `aosmac.py list` | the Kickstarts in a file and the modules of one | aos68kmac/README.md "Kickstart export" |
-| `aosmac.py export` | a Kickstart as a file: 256, 512 or 1024 KB, byte-swapped or as a pair for EPROMs | aos68kmac/README.md "Kickstart export" |
-| `aosmac.py edit` | a changed Kickstart: with modules switched off, replaced, added, moved or removed, or with bytes changed | aos68kmac/README.md "Kickstart editor" |
+| `wrapper.py window` | the window for drives, installer CDs, copies and Kickstarts | wrapper/README.md "aos68kmac, the window" |
+| `wrapper.py build` | startup image with one volume | wrapper/README.md "Use" |
+| `wrapper.py drive` | hard drive with several partitions, as an image file or on an attached drive | boot/docs/install.md "Installation on the host" |
+| `wrapper.py cd` | installer CD | boot/docs/install.md "Install CD" |
+| `wrapper.py copy` | block copy of a disk or an image | wrapper/README.md "Copy" |
+| `wrapper.py qemu` | the qemu command for an image or an installer CD | wrapper/README.md |
+| `wrapper.py list` | the Kickstarts in a file and the modules of one | wrapper/README.md "Kickstart export" |
+| `wrapper.py export` | a Kickstart as a file: 256, 512 or 1024 KB, byte-swapped or as a pair for EPROMs | wrapper/README.md "Kickstart export" |
+| `wrapper.py edit` | a changed Kickstart: with modules switched off, replaced, added, moved or removed, or with bytes changed | wrapper/README.md "Kickstart editor" |
 
 | Subject | Extent |
 |---|---|
@@ -288,7 +288,7 @@ Requirements: Python 3.7 or later; window: tkinter with Tk 8.6 or later. Packed 
 | Installer CD | bootable; one read-only partition per AmigaDOS volume |
 | Installer | partitioning of hard drives of at least 32 MB; volumes of the CD to Workbench partitions, extras per partition; extras on an existing Workbench partition; drives not marked: no write access |
 | BlueSCSI | image name `HDx0_512.hda`, x: SCSI ID (bluescsi.com/docs/Usage) |
-| qemu | build by `boot/qemupatches/build_qemu.sh`, command line by `aosmac.py qemu` |
+| qemu | build by `boot/qemupatches/build_qemu.sh`, command line by `wrapper.py qemu` |
 | Pending | one startup disk and one installer CD for the Quadra 800 and the SE/30 |
 
 ## Files not included
@@ -301,7 +301,7 @@ Requirements: Python 3.7 or later; window: tkinter with Tk 8.6 or later. Packed 
 | Quadra 800 ROM image | needed for qemu only |
 
 - **Volumes.** Accepted regardless of release; name, size and version numbers as read; conditions that prevent a start reported
-  (aos68kmac/README.md "What is read from a volume").
+  (wrapper/README.md "What is read from a volume").
 - **Kickstarts.** Accepted or refused by content, with the reason (boot/docs/bootmenu.md "Kickstart files").
 - **AROS ROM.** `boot/rom/aros/`: Kickstart replacement ROM of the AROS Development Team (https://aros.sourceforge.io), unmodified, AROS Public
   License 1.1. Licence, source, changes to the RAM copy: `boot/rom/aros/NOTICE.md`.
@@ -329,13 +329,13 @@ Requirements: m68k-elf-gcc and binutils; Python with amitools 0.10 (boot/README.
 
     make -C boot                      # startup image: boot/out/HD00_512.hda
     make -C boot p96                  # Mac.card, the Picasso96 driver
-    make -C boot RELEASE=1 cdparts    # the compiled parts of a release, for aosmac.py
+    make -C boot RELEASE=1 cdparts    # the compiled parts of a release, for wrapper.py
 
 ## Contents
 
 | Path | Contents |
 |---|---|
 | boot/ | the port: loader, cartridge, drivers, Mac.card, Amiga programs; index in boot/README.md, topics in boot/docs/ |
-| aos68kmac/ | the image tool (aos68kmac/README.md) |
+| wrapper/ | the image tool (wrapper/README.md) |
 | tools/ | host tools: ROM comparison, preparation of the test volume, packing, publishing |
 | DESIGN.md | design decisions D1 to D6 with their reasons |

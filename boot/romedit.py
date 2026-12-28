@@ -20,7 +20,7 @@ sys.path.insert(0, HERE)
 import amivol                                      # finds amitools, or starts the script again with it
 import kickstarts as K
 from hosttool import HUNK_HEADER, Refused, not_an_input, read
-import formats, hosttool                                   # in ../aos68kmac, a folder that hosttool.py adds
+import formats, hosttool                                   # in ../wrapper, a folder that hosttool.py adds
 
 FOOTER = 24
 TAG = 26                                           # sizeof(struct Resident)
