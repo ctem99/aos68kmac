@@ -557,7 +557,7 @@ static void explain(struct mvol *mv)
 	a->es.es_StructSize = sizeof a->es;
 	a->es.es_Title = "Macintosh Volume";
 	a->es.es_TextFormat = (UBYTE *)form;
-	a->es.es_GadgetFormat = "OK";
+	a->es.es_GadgetFormat = "Continue";
 	asked = a;
 	*g++ = NP_Entry; *g++ = (u32)ask_main;
 	*g++ = NP_Name; *g++ = (u32)"MacFileSystem requester";

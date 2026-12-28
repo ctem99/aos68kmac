@@ -213,7 +213,7 @@ An install writes one line per extra:
     No change: <title>                     everything was as wanted already
     Not installed: <title> (<reason>)      "<path>: <AmigaDOS error text>", or "<title> is not on the partition" for Needs
 
-and before them `Put back: the files of a run that was interrupted` when that was so.
+and before them `Put back: files of an interrupted run` when that was so.
 
 | Return code | Meaning |
 |---|---|

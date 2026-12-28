@@ -374,6 +374,7 @@ static void *SysBase, *DOSBase, *IntuitionBase, *GadToolsBase, *GfxBase, *Expans
 #define CreateNewProc(t)    DS(-498, t, 0, 0, 0)
 #define OpenWindowTagList(n, t) (struct Window *)IN(-606, 0, n, t, 0, 0)
 #define CloseWindow(w)      IN(-72, 0, w, 0, 0, 0)
+#define RefreshWindowFrame(w)      IN(-456, 0, w, 0, 0, 0)
 #define EasyRequestArgs(w, e, i, a) (s32)IN(-588, 0, w, e, i, a)
 #define LockPubScreen(n)    (struct Screen *)IN(-510, 0, n, 0, 0, 0)
 #define UnlockPubScreen(n, s) IN(-516, 0, n, s, 0, 0)
@@ -2427,6 +2428,7 @@ static int show_page(int to)
 	resized = 0;
 	ix = win->BorderLeft; iy = win->BorderTop; iw = win->Width - win->BorderRight - ix; ih = win->Height - win->BorderBottom - iy;
 	fill(ix, iy, ix + iw - 1, iy + ih - 1, 0);
+	if (again) RefreshWindowFrame(win);      /* made smaller: a refresh before NEWSIZE has drawn the wider page over the border */
 	SetAPen(win->RPort, textpen); SetBPen(win->RPort, 0); SetDrMd(win->RPort, 1); SetFont(win->RPort, font);
 	g_proceed = g_new = g_delete = g_whole = g_fit = g_name = g_size = 0;
 	for (k = 0; k < 2; k++) { li[k].rows = 0; li[k].scroller = 0; if (!again) { li[k].top = 0; li[k].sel = -1; } }
