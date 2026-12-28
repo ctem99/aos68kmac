@@ -149,7 +149,7 @@ void trap_c(u32 vec, struct frame *f)
 	u32 op = 0;
 	f->sr &= 0x3FFF;
 	if (vec == 255 || (vec == 8 && privileged(f))) goto out;
-	if (vec == 10 && !mp_host && mp_polls > 1) {           /* low.S: a program that only asks for events: a gate that waits for the tick, then the word again */
+	if (vec == 10 && !mp_host && mp_polls > 3) {           /* low.S: a program that only asks for events: a gate that waits for the tick, then the word again */
 		op = 0x7172; f->pc -= 2; gate(f, op); mp_polls = 0; trap_n[7]++;
 		return;
 	}

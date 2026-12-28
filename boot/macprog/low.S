@@ -195,6 +195,8 @@ mp_trap:
 	cmp.l	#0x40800000, %a0		/* a program asks for events: once too often within a tick, it waits for the next */
 	bcc.s	5f
 	move.w	(%a0), %d0
+	cmp.w	#0xA030, %d0			/* OSEventAvail: the Process Manager's own waiting loop, too */
+	beq.s	4f
 	cmp.w	#0xA970, %d0			/* GetNextEvent */
 	beq.s	4f
 	cmp.w	#0xA860, %d0			/* WaitNextEvent */
@@ -206,7 +208,7 @@ mp_trap:
 	cmp.w	#0xA973, %d0			/* StillDown */
 	bne.s	5f
 4:	addq.b	#1, mp_polls
-	cmp.b	#1, mp_polls
+	cmp.b	#3, mp_polls
 	bhi.s	2f
 5:	move.l	%usp, %a1
 	cmp.l	ram_base, %a1			/* a stack in low memory or beyond the Mac's: trap_c */
