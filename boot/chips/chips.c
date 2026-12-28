@@ -24,6 +24,232 @@ static const struct ch_cart *cc;
 #define cw            ((volatile u16 *)0x00DFE000)         /* CR(): the registers as the CPU wrote them (cart/chip.c) */
 #define VF_NONE       (-0x8000)                            /* cart/vecs.c: a frame without a display line */
 
+/* ---- colours on 8-bit video ----
+ * A frame whose colours the CLUT cannot hold as they are (HAM, a palette that changes to more than 256 colours down the picture: cart/vecs.c
+ * vecs_render, direct 0) gets a palette of its own: 256 colours made from those its pixels show, and hp_inv, which gives each colour of 5 bits a gun (the
+ * key, x1555) its entry. pix24 goes by hp_inv while it is in use (cart/vecs.c clut_inv), and HAM lines are held in keys.
+ * Every 8th pixel of a line that is drawn is counted under its key (hp_at). At the frame's end hp_end holds the colours counted against the
+ * entries they got. A frame drawn whole with other colours than the one the palette was made from, and with an error that has grown, has the
+ * next one drawn whole with a new palette (hp_make, from bd_runs: before the border and the CLUT); colours that only a part of the
+ * frame got have it drawn whole once to count them all. Where a new palette is hardly better than the one before, the wait for the next doubles.
+ * The palette is a tree: a box of keys is cut at the mean of its longest side, and its entries are shared out by the size and the root of
+ * the count of the two halves. A leaf's keys all get its entry, the mean of its colours or the one that most of its pixels have; it takes the
+ * number that its colour had in the palette before, when that is free, so that the old picture stands in like colours until it is drawn over.
+ * The first palette is RGB332.
+ * Super-hires shown 2:1 (mx_dec): two pixels give the entry nearest to the mean of their colours. In a frame that has its colours in the CLUT the mixed
+ * ones take entries that no line shows, as the border's do (mx_make), and hp_inv leads from the sum of the two pixels' keys (4 bits a gun each) to
+ * the entry; other colours there have the frame drawn whole. */
+#define HP_PTS 4096
+#define HP_STEP 8
+static u8 hp_inv[32768], hp_h[32768];           /* key -> entry; key -> pixels counted (255: or more) */
+static u16 hp_l[HP_PTS];                        /* the keys counted */
+static u32 hp_n, hp_clut[256];
+static u8 hp_use;                               /* hp_inv is that of hp_clut (1), of mx_make's frame (2), 0: of none yet */
+static u8 hp_due, hp_new;                       /* 1: a palette is to be made from what is counted, 2: the next whole frame's is; made, not yet judged */
+static u8 hp_g, hp_h8;                          /* the colours have 4 bits a gun; HAM8 lines among them */
+static u32 hp_ph, hp_m0, hp_was, hp_sig, hp_n0, hp_x;     /* error a pixel (sum of the guns, x 16) with this palette, before it; the frame it is from; */
+static u32 hp_hold, hp_cnt;                     /* its pixels counted; error since of the parts drawn. Whole frames to wait for another palette: at the next one, now */
+static inline u32 hp_key(u32 c) { return (c >> 9 & 0x7C00) | (c >> 6 & 0x03E0) | (c >> 3 & 31); }
+static inline u32 hp_ex(u32 k) { return hp_g ? (k >> 1) * 17 : k << 3 | k >> 2; }      /* 5 bits of a gun to 8 */
+static inline void hp_at(u32 k)
+{
+	u8 *const h = hp_h + k;
+	if (!*h) { if (hp_n >= HP_PTS) return; hp_l[hp_n++] = (u16)k; }
+	if (!++*h) *h = 255;
+}
+static void hp_clear(void) { while (hp_n) hp_h[hp_l[--hp_n]] = 0; }
+static u32 hp_dist(u32 a, u32 b)
+{
+	s32 r = (s32)(a >> 16) - (s32)(b >> 16), g = (s32)((a >> 8) & 255) - (s32)((b >> 8) & 255), l = (s32)(a & 255) - (s32)(b & 255);
+	return (u32)((r < 0 ? -r : r) + (g < 0 ? -g : g) + (l < 0 ? -l : l));
+}
+static u32 hp_24(u32 k) { return hp_ex(k >> 10) << 16 | hp_ex(k >> 5 & 31) << 8 | hp_ex(k & 31); }
+struct hp_box { u16 a, b, n; u8 lo[3], hi[3], mn[3], mx[3]; u32 c, s[3], w; };        /* keys hp_l[a..b), n entries for them; its place; theirs; pixels, sums, weight */
+static void hp_look(struct hp_box *q)
+{
+	u32 i, r;
+	int g;
+	q->c = q->s[0] = q->s[1] = q->s[2] = 0;
+	for (g = 0; g < 3; g++) { q->mn[g] = 31; q->mx[g] = 0; }
+	for (i = q->a; i < q->b; i++) {
+		const u32 k = hp_l[i], w = hp_h[k];
+		q->c += w;
+#define HP_G(g, v) r = (v); q->s[g] += r * w; if (r < q->mn[g]) q->mn[g] = (u8)r; if (r > q->mx[g]) q->mx[g] = (u8)r;
+		HP_G(0, k >> 10) HP_G(1, k >> 5 & 31) HP_G(2, k & 31)
+	}
+	if (!q->c) return;
+	r = 1u << ((33 - __builtin_clz(q->c)) >> 1); r = (r + q->c / r + 1) >> 1;             /* the root */
+	q->w = r * (u32)(q->mx[0] - q->mn[0] + q->mx[1] - q->mn[1] + q->mx[2] - q->mn[2] + 3);
+}
+static void hp_fill(const struct hp_box *q, u32 e)
+{
+	u32 r, g, n = (u32)(q->hi[2] - q->lo[2]), i;
+	for (r = q->lo[0]; r < q->hi[0]; r++) for (g = q->lo[1]; g < q->hi[1]; g++) {
+		u8 *d = hp_inv + (r << 10 | g << 5 | q->lo[2]);
+		for (i = n; i; i--) *d++ = (u8)e;
+	}
+}
+/* hp_inv from the keys counted; mix: each has its entry there already, else at most 256 entries are made, in hp_clut */
+static void hp_tree(int mix)
+{
+	static struct hp_box st[20], wait[256];
+	struct hp_box q;
+	u32 sp = 1, nw = 0, i, j, t, e, used[8] = { 0, 0, 0, 0, 0, 0, 0, 0 }, c, s[3], top;
+	int g, sh;
+	if (!hp_n) return;
+	st[0].a = 0; st[0].b = (u16)hp_n; st[0].n = mix ? HP_PTS : 256;
+	for (g = 0; g < 3; g++) { st[0].lo[g] = 0; st[0].hi[g] = 32; }
+	hp_look(st);
+	while (sp) {
+		q = st[--sp];
+		if (q.n > 1 && q.b - q.a > 1) {
+			struct hp_box *const l = &st[sp], *const h = l + 1;
+			u32 n1;
+			g = q.mx[1] - q.mn[1] >= q.mx[0] - q.mn[0] ? 1 : 0;
+			if (q.mx[2] - q.mn[2] > q.mx[g] - q.mn[g]) g = 2;
+			sh = 10 - 5 * g; t = q.s[g] / q.c;
+			if (t >= q.mx[g]) t = q.mx[g] - 1u;
+			for (i = q.a, j = q.b; i < j; ) { const u16 k = hp_l[i]; if ((k >> sh & 31u) <= t) i++; else { hp_l[i] = hp_l[--j]; hp_l[j] = k; } }
+			*l = *h = q; l->b = h->a = (u16)i; l->hi[g] = h->lo[g] = (u8)(t + 1);
+			hp_look(l); hp_look(h);
+			n1 = q.n * l->w / (l->w + h->w);
+			if (n1 > (u32)(l->b - l->a)) n1 = (u32)(l->b - l->a);
+			if (q.n - n1 > (u32)(h->b - h->a)) n1 = q.n - (u32)(h->b - h->a);
+			if (n1 < 1) n1 = 1; else if (n1 >= q.n) n1 = q.n - 1u;
+			l->n = (u16)n1; h->n = (u16)(q.n - n1);
+			sp += 2;
+			continue;
+		}
+		if (mix) { hp_fill(&q, hp_inv[hp_l[q.a]]); continue; }
+		for (i = q.a, top = s[0] = s[1] = s[2] = 0, e = hp_l[i]; i < q.b; i++) {
+			const u32 k = hp_l[i], w = hp_h[k];
+			if (w > top) { top = w; e = k; }
+			s[0] += hp_ex(k >> 10) * w; s[1] += hp_ex(k >> 5 & 31) * w; s[2] += hp_ex(k & 31) * w;
+		}
+		c = 2 * top > q.c ? hp_24(e) : (s[0] + q.c / 2) / q.c << 16 | (s[1] + q.c / 2) / q.c << 8 | (s[2] + q.c / 2) / q.c;
+		e = hp_inv[hp_key(c)];
+		q.c = c;
+		if (used[e >> 5] >> (e & 31) & 1) { wait[nw++] = q; continue; }
+		used[e >> 5] |= 1u << (e & 31); hp_clut[e] = c; hp_fill(&q, e);
+	}
+	for (e = 0; nw; e++) if (!(used[e >> 5] >> (e & 31) & 1)) { hp_clut[e] = wait[--nw].c; hp_fill(&wait[nw], e); }
+}
+static void hp_make(int direct)                 /* a frame was scanned: its palette */
+{
+	const u32 *const p = (*cc->rtab)->refpal;
+	u32 i;
+	if (direct || !*cc->clut_inv) { hp_due = 0; hp_clear(); if (hp_use == 1) hp_use = 0; return; }
+	if (hp_use != 1) {                              /* the first one, or after others: RGB332 */
+		for (i = 0; i < 256; i++) hp_clut[i] = (i >> 5) * 255 / 7 << 16 | (i >> 2 & 7) * 255 / 7 << 8 | (i & 3) * 85;
+		for (i = 0; i < 32768; i++) hp_inv[i] = (u8)((i >> 12) << 5 | (i >> 7 & 7) << 2 | (i >> 3 & 3));
+		hp_clear(); hp_use = 1; hp_due = hp_new = 0; hp_m0 = hp_sig = hp_hold = hp_cnt = hp_x = hp_n0 = 0;
+	}
+	if (hp_due == 1) {
+		for (hp_g = !hp_h8, i = 0; hp_g && i < 32; i++) hp_g = !((p[i] ^ p[i] >> 4) & 0x0F0F0F);
+		for (i = 0; i < 64; i++) hp_at(hp_key((*cc->rtab)->pal0[0]));               /* the border */
+		hp_tree(0); hp_new = 1; hp_due = 0;
+	}
+	hp_clear(); hp_h8 = 0;
+}
+static void hp_end(int full)                    /* the frame is drawn */
+{
+	u32 i, e = 0, n = 0, x = 0, sig = 0;
+	const u32 lim = hp_m0 / 8 + 6;
+	hp_ph = 0;
+	if (!hp_n) return;
+	for (i = 0; i < hp_n; i++) {
+		const u32 k = hp_l[i], w = hp_h[k], d = hp_dist(hp_24(k), hp_clut[hp_inv[k]]);
+		n += w; e += d * w; sig += (k + 1) * w * 2654435761u;
+		if (d > lim) x += (d - lim) * w;
+	}
+	if (full) {
+		e = e * 16 / n; hp_n0 = n; hp_x = 0;
+		if (hp_new) {
+			hp_hold = e * 8 <= hp_was * 7 ? 4 : hp_hold < 64 ? hp_hold * 2 : 64;
+			hp_new = 0; hp_m0 = e; hp_sig = sig; hp_cnt = hp_hold;
+		} else if (sig != hp_sig || hp_due) {
+			if (hp_cnt) hp_cnt--;
+			if (hp_due || (e > 16 && (!hp_cnt || e > hp_m0 + hp_m0 / 4 + 32))) { hp_due = 1; hp_was = e; *cc->last_sig = 0; return; }      /* what is counted stays for hp_make */
+		}
+	} else if (!hp_new && !hp_due && (hp_x += x) > 2 * hp_n0) {
+		if (hp_cnt) { hp_cnt--; hp_x = 0; } else { hp_due = 2; *cc->last_sig = 0; }
+	}
+	hp_clear();
+}
+/* a HAM line in place, from keys (cart/vecs.c ham_tab, ham_line) to entries: skip pixels before the first shown one, w from it on, and
+ * its nsp sprite pixels in the colours lp */
+static void hp_ham(u8 *p, int skip, int w, int nsp, const u32 *lp, int ham8)
+{
+	struct rtab *const T = *cc->rtab;
+	const u32 *const set = T->pal, *const keep = T->t4;
+	const u8 *const inv = hp_inv, *const s = *cc->spc;
+	u8 *const L = p + skip;
+	u32 c = set[0], v;
+	int i, n = skip + 1 + (int)(hp_ph = (hp_ph + 3) & (HP_STEP - 1));
+	hp_h8 |= ham8 != 0;
+	for (w += skip; ; n = w < HP_STEP ? w : HP_STEP) {
+		if (n > w) n = w;
+		for (w -= n; n > 0; n--) { v = *p; c = (c & keep[v]) | set[v]; *p++ = inv[c]; }
+		if (w <= 0) break;
+		hp_at(c);
+	}
+	for (i = 0; i < nsp; i++) { v = hp_key(lp[s[i]]); L[T->spx[i]] = inv[v]; if (!(i & 7)) hp_at(v); }
+}
+/* any other line of such a frame, n colour indexes of the palette lp, before they are drawn */
+static void hp_see(const u8 *p, int n, const u32 *lp, int ehb)
+{
+	int i;
+	for (i = (int)(hp_ph = (hp_ph + 3) & (HP_STEP - 1)); i < n; i += HP_STEP) {
+		const u32 v = p[i], c = ehb && v - 32 < 32 ? lp[v - 32] : lp[v];
+		hp_at(hp_key(ehb && v - 32 < 32 ? *cc->chip_aga ? c >> 1 & 0x7F7F7F : (c >> 5 & 0x070707) * 17 : c));
+	}
+}
+static u16 mx_k[256];                           /* the CLUT's colours, 4 bits a gun of 5 */
+static u8 mx_ok;
+static u32 mx_key(u32 c) { return (c >> 10 & 0x3C00) | (c >> 7 & 0x01E0) | (c >> 4 & 15); }
+static u16 *xm_at(struct xmt *x, u32 v);
+static u32 bd_new(u32 v, int direct);
+static void bd_first(int direct);
+static void mx_make(int direct)
+{
+	static u32 was[256];
+	struct xmt *const x = *cc->xm;
+	u32 *const c = direct == 1 ? (*cc->rtab)->refpal : x->clut, i, j, n = 0, k, e, chg = hp_use != 2;
+	const u32 from = *cc->chip_ecs && !*cc->chip_aga ? 64 : 0;             /* ECS super-hires: the indexes 64-127 are shown */
+	u32 in[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+	u8 u[256];
+	bd_first(direct);
+	hp_clear(); hp_use = 2;
+	for (i = 0; i < 256; i++) {
+		j = (i + from) & 255;
+		if (!(cc->xum[j >> 3] >> (j & 7) & 1) || (from && j - 1 < 63)) continue;
+		e = *xm_at(x, c[j]) - 1u;                       /* the first with this colour */
+		if (e < 256 && !(in[e >> 5] >> (e & 31) & 1)) { in[e >> 5] |= 1u << (e & 31); u[n++] = (u8)e; }
+	}
+	/* the colours with their entries, then the mixed ones of the first 32, as long as there are entries */
+	for (j = 0; j < n; j++) { k = mx_key(c[u[j]]) * 2; if (!hp_h[k]) { hp_at(k); hp_inv[k] = u[j]; } }
+	for (j = 1; j < n && j < 32; j++) for (i = 0; i < j; i++) {
+		const u32 a = c[u[i]], b = c[u[j]];
+		k = mx_key(a) + mx_key(b);
+		e = bd_new((a & b) + ((a ^ b) >> 1 & 0x7F7F7F), direct);
+		if (e < 256) { if (!hp_h[k]) hp_at(k); hp_inv[k] = (u8)e; }
+	}
+	for (i = 0; i < 256; i++) if (was[i] != c[i]) { was[i] = c[i]; chg = 1; }
+	hp_tree(1); hp_clear();
+	if (chg) *cc->last_sig = 0;
+}
+/* 2 n pixels to n: through lp (0: they are entries) */
+static void mx_dec(u8 *p, int n, const u32 *lp)
+{
+	const u8 *s = p, *const inv = hp_inv;
+	const u16 *const m = mx_k;
+	u32 a, b;
+	if (!mx_ok) { mx_ok = 1; for (a = 0; a < 256; a++) mx_k[a] = (u16)mx_key((*cc->rtab)->clut[a]); }
+	if (!hp_use) { for (; n > 0; n--, s += 2) *p++ = lp ? (u8)lp[*s] : *s; return; }
+	if (lp) for (; n > 0; n--) { a = lp[*s++] & 255; b = lp[*s++] & 255; if (a != b) a = inv[m[a] + m[b]]; *p++ = (u8)a; }
+	else for (; n > 0; n--) { a = *s++; b = *s++; if (a != b) a = inv[m[a] + m[b]]; *p++ = (u8)a; }
+}
+
 /* ---- the border ----
  * COLOR00 "shows in any area on the display where there is no other object present and is also displayed outside the
  * defined display window, in the border area" (HRM 3, Forming a Basic Playfield, The Background Color), and BRDRBLNK
@@ -69,41 +295,52 @@ static u32 bd_dist(u32 a, u32 b)
 	s32 r = (s32)(a >> 16) - (s32)(b >> 16), g = (s32)((a >> 8) & 255) - (s32)((b >> 8) & 255), l = (s32)(a & 255) - (s32)(b & 255);
 	return (u32)((r < 0 ? -r : r) * 3 + (g < 0 ? -g : g) * 6 + (l < 0 ? -l : l));
 }
+static void bd_first(int direct)                /* before the first entry is taken: the colours of the lines shown */
+{
+	typedef u32 __attribute__((may_alias)) u32a;
+	struct xmt *const x = *cc->xm;
+	const u32 *const c = (*cc->rtab)->refpal;
+	u32 n;
+	if (bd_free <= 255) return;
+	bd_free = 255;
+	if (!x || direct != 1) return;                  /* the frame CLUT has them (cart/vecs.c xm_build) */
+	for (n = 0; n < 256; n++) ((u32a *)x->ht)[n] = 0;
+	for (n = 0; n < 256; n++) {
+		if (!cc->xum[n >> 3]) { n |= 7; continue; }
+		if (cc->xum[n >> 3] >> (n & 7) & 1) { x->clut[n] = c[n]; *xm_at(x, c[n]) = (u16)(n + 1); }
+	}
+}
+static u32 bd_new(u32 v, int direct)            /* the entry of the colour v, one that no line shows when it has none; ~0: none is free */
+{
+	struct xmt *const x = *cc->xm;
+	u32 n;
+	u16 *h;
+	if (!x) return ~0u;
+	h = xm_at(x, v);
+	if (*h) return *h - 1u;
+	for (; bd_free > 0; bd_free--) {
+		n = (u32)bd_free;
+		if (cc->xum[n >> 3] >> (n & 7) & 1) continue;
+		if (*cc->chip_ecs && !*cc->chip_aga && n >= 64 && n < 128) continue;    /* ECS super-hires' (cart/vecs.c ecs_shres_pal) */
+		if (*xm_at(x, x->clut[n]) == n + 1) continue;           /* the frame CLUT gave it a colour (xm_new) */
+		bd_free--;
+		x->clut[n] = v; *h = (u16)(n + 1);
+		if (direct == 1) (*cc->rtab)->refpal[n] = v;
+		return n;
+	}
+	return ~0u;
+}
 /* the pixel of the border colour v; direct: as vecs_render's; last: the pixel of the colour before */
 static u32 bd_px(u32 v, int direct, u32 last)
 {
-	struct xmt *x = *cc->xm;
-	u32 *c = (*cc->rtab)->refpal, n, b, d, m;
-	const u8 *used = cc->xum;
-	u16 *h;
+	const u32 *c = (*cc->rtab)->refpal;
+	u32 n, b, d, m;
 	if (!direct) return pix24(v);
-	if (direct == 1) {
-		if (c[0] == v) return 0;
-		if (x && bd_free > 255) {                       /* the first one: the colours of the lines shown */
-			typedef u32 __attribute__((may_alias)) u32a;
-			for (n = 0; n < 256; n++) ((u32a *)x->ht)[n] = 0;
-			for (n = 0; n < 256; n++) {
-				if (!used[n >> 3]) { n |= 7; continue; }
-				if (used[n >> 3] >> (n & 7) & 1) { x->clut[n] = c[n]; *xm_at(x, c[n]) = (u16)(n + 1); }
-			}
-		}
-	}
-	if (bd_free > 255) bd_free = 255;
-	if (x) {
-		h = xm_at(x, v);
-		if (*h) return *h - 1u;
-		for (; bd_free > 0; bd_free--) {
-			n = (u32)bd_free;
-			if (used[n >> 3] >> (n & 7) & 1) continue;
-			if (*cc->chip_ecs && !*cc->chip_aga && n >= 64 && n < 128) continue;    /* ECS super-hires' (cart/vecs.c ecs_shres_pal) */
-			if (*xm_at(x, x->clut[n]) == n + 1) continue;           /* the frame CLUT gave it a colour (xm_new) */
-			bd_free--;
-			x->clut[n] = v; *h = (u16)(n + 1);
-			if (direct == 1) c[n] = v;
-			return n;
-		}
-	}
-	if (direct == 2) c = x->clut;
+	if (direct == 1 && c[0] == v) return 0;
+	bd_first(direct);
+	n = bd_new(v, direct);
+	if (n < 256) return n;
+	if (direct == 2) c = (*cc->xm)->clut;
 	if (bd_near >= BD_NEAR) return last;
 	bd_near++;
 	for (n = b = 0, m = ~0u; n < 256 && m; n++) if ((d = bd_dist(c[n], v)) < m) { m = d; b = n; }
@@ -207,9 +444,10 @@ static int bd_runs(const struct cev *ev, u32 nev, const u16 *r, int direct, u32 
 	const struct cev *e = ev, *const end = ev + nev;
 	u32 c = (*cc->rtab)->pal0[0], y = 0, line, reg = 0, l, m, q, k;
 	int at = 0;                                     /* the line: 0 not looked at yet, 1 shows pieces, 2 hid */
-	u16 c0 = r[0x100 >> 1], c2 = r[0x104 >> 1], c3 = r[0x106 >> 1];
+	u16 c0 = r[0x100 >> 1], c2 = r[0x104 >> 1], c3 = r[0x106 >> 1], sh = c0;
 #define BD_NOW (!*cc->chip_ecs ? c : (c0 & 1) && (c3 & 0x20) ? 0 : (c0 & 0x40) && !*cc->chip_aga ? cc->ecs_shres24(c, 1) : c)
-	bd_free = 256; bd_near = 0;
+	hp_make(direct);
+	bd_free = 256; bd_near = 0; mx_ok = 0;
 	if (!bd_sc) bd_sc = fbw >= 640 ? 2 << 8 | 2 : 1 << 8 | 2;
 	bd_cols();
 	bd_r0 = r; bd_e = ev; bd_dm = dm; bd_l = 0;
@@ -227,7 +465,7 @@ static int bd_runs(const struct cev *ev, u32 nev, const u16 *r, int direct, u32 
 			y = line; l = m = q; at = 0; bd_l = 0;
 		}
 		if (reg == 0x180) { if (!*cc->chip_aga || !(c3 >> 13)) cc->aga_setcol(&c, 0, e->val, c3, c2); }
-		else if (reg == 0x100) c0 = e->val;
+		else if (reg == 0x100) { c0 = e->val; sh |= c0; }
 		else if (reg == 0x104) c2 = e->val;
 		else if (reg == 0x106) c3 = e->val;
 		else if (EV_AT(*e)) cc->sp_r->on = cc->sp_r->dat = 9;
@@ -249,6 +487,7 @@ static int bd_runs(const struct cev *ev, u32 nev, const u16 *r, int direct, u32 
 			bw.np++;
 		}
 	}
+	if (direct && *cc->xm && (sh & 0x40) && *cc->chip_ecs && fbw < 1280) mx_make(direct);
 	if (bw.n != bd_n) { bd_n = bw.n; bw.chg = 1; }
 	bd_side = bw.side;
 	if (bw.chg) bd_look(0, MAXROWS);
@@ -393,10 +632,10 @@ static __attribute__((noinline)) void bd_draw(const int *m, int full)
 	bd_lo = MAXROWS; bd_hi = 0;
 }
 static void dw_end(void);                       /* the display window */
-/* the frame drawn: nothing to look at when neither the display's setup nor a run changed */
+/* the frame drawn: nothing to look at when neither the display's setup nor a run changed; full: 1 every line, 3 those that could not be reused */
 static void sp_end(void);
 static void bd_scale(void);
-static void bd_fill(const int *m, int full) { sp_end(); if (full || bd_lo < bd_hi) bd_draw(m, full); cw_b1 = CW_LINES; if (cw_go) cw_t2 = bmc->t2(); bd_scale(); dw_end(); }
+static void bd_fill(const int *m, int full) { hp_end(full == 1); sp_end(); if (full || bd_lo < bd_hi) bd_draw(m, full); cw_b1 = CW_LINES; if (cw_go) cw_t2 = bmc->t2(); bd_scale(); dw_end(); }
 
 /* ---- the display window ----
  * DIWSTRT's horizontal start is a place on the screen: "A starting position of ($81,$2C) centers a normal size display"
@@ -489,7 +728,7 @@ static void lc_tab(u32 n, u32 c)
 	u32 *const t = fbdepth < 8 ? lc_24 : T->pal, i;
 	const int k = lc_k & 3;
 	if (k > 1) {                                    /* cart/vecs.c ham_tab */
-		c = fbdepth >= 16 || (lc_k & LC_HB) ? pix24(c) : c;
+		c = fbdepth < 16 && *cc->clut_inv ? hp_key(c) : fbdepth >= 16 || (lc_k & LC_HB) ? pix24(c) : c;
 		if (k == 3) { if (n < 64) T->pal[n << 2] = c; }
 		else if (n < 16) for (i = n; i < 256; i += 64) T->pal[i] = c;
 		return;
@@ -556,6 +795,7 @@ static int lc_draw(u8 *raw, int skip, int nsp)
 	const u32 *const t = ham || fbdepth >= 8 ? T->pal : lc_24, *const keep = T->t4;
 	struct xmt *const x = *cc->xm;
 	const struct lcol *q, *const qe = lc_c + lc_n;
+	const u8 *const inv = *cc->clut_inv;
 	u32 had[8] = { 0, 0, 0, 0, 0, 0, 0, 0 }, v, h = 0;
 	int i, a = ham ? -skip : 0, b;
 	if (t == lc_24) {
@@ -571,6 +811,7 @@ static int lc_draw(u8 *raw, int skip, int nsp)
 			if (by) {
 				u8 *d = L + a;
 				if (map) lc_map(d, b - a, x->map);
+				else if (ham && inv) { for (; s < e; ) { v = *s++; h = (h & keep[v]) | t[v]; *d++ = inv[h]; } hp_at(h); }
 				else if (ham) for (; s < e; ) { v = *s++; h = (h & keep[v]) | t[v]; *d++ = (u8)h; }
 				else for (; s < e; ) { v = *s++; *d++ = (u8)t[v]; }
 			} else {
@@ -581,6 +822,7 @@ static int lc_draw(u8 *raw, int skip, int nsp)
 			a = b;
 		}
 		if (q >= qe) break;
+		if (inv && !ham) hp_at(hp_key(q->nw));
 		if (map && !(lc_k & 1)) { const u16 g = *xm_at(x, q->nw); x->map[q->n] = g ? (u8)(g - 1) : x->m0[q->n]; }
 		else lc_tab(q->n, q->nw);
 	}
@@ -1726,6 +1968,9 @@ static int rt_rw(struct fdrive *f, u32 off, u8 *data, u32 len, int write)
 #undef cw
 
 static const struct ch_ops ops = {
+	/* colours on 8-bit video */
+	.hp_inv = hp_inv, .hp_clut = hp_clut, .hp_ham = hp_ham, .hp_see = hp_see, .mx_dec = mx_dec,
+
 	/* the border */
 	.row = bd_row, .bd_runs = bd_runs, .bd_rows = bd_rows, .bd_fill = bd_fill,
 

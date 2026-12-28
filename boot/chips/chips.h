@@ -106,6 +106,9 @@ struct ch_cart {
 	int (*m16_fill)(unsigned int d, unsigned int v, unsigned int n, unsigned int h, unsigned int bpr);     /* move16.h */
 	int (*aga_setcol)(unsigned int *pal, unsigned int n, unsigned short v, unsigned short bplcon3, unsigned short bplcon2);
 	unsigned int (*ecs_shres24)(unsigned int rgb, int lo);
+	/* colours on 8-bit video */
+	const unsigned char **clut_inv;                 /* ch_ops hp_inv while the frame's palette is in the CLUT, else 0 */
+
 	/* the border */
 
 	/* the display window */
@@ -158,6 +161,13 @@ struct ch_cart {
 
 struct ch_ops {
 	void (*cw_write)(unsigned int off, unsigned short v);           /* the first entry (cart/cart.S cpu_write): custom_write for a write of the CPU, $08E-$095 or from $0E0 on */
+
+	/* colours on 8-bit video: the palette of a frame whose own the CLUT cannot hold; bd_runs makes it */
+	const unsigned char *hp_inv;                    /* a colour of 5 bits a gun (x1555) to its entry */
+	const unsigned int *hp_clut;
+	void (*hp_ham)(unsigned char *p, int skip, int w, int nsp, const unsigned int *lp, int ham8);        /* a HAM line's w pixels behind skip, with its sprites, to entries */
+	void (*hp_see)(const unsigned char *p, int n, const unsigned int *lp, int ehb);      /* another line's n indexes of the palette lp, not drawn yet */
+	void (*mx_dec)(unsigned char *p, int n, const unsigned int *lp);        /* super-hires 2:1: 2 n pixels mixed in pairs, entries (lp: indexes for lp) */
 
 	/* the border: COLOR00 and BRDRBLNK line by line */
 	unsigned int (*row)[2];                         /* each Mac row's border: the pixel left and right of the picture, BD_NONE: not known */
