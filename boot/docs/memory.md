@@ -54,7 +54,8 @@ Above 16 MB: past the last RAM, and what the Mac answers with a bus error from $
 | By the cartridge's code, or in one of its handlers | exception $02, crash record, restart | vecs.c exc_report |
 | In a system function that the cartridge called (development builds) | exception $02, crash record: a return address into the cartridge in the 96 bytes from the stack pointer on | vecs.c nothing_there |
 
-The first 16 are in the log: `[mmu] nothing at ADDRESS: pc PC ssw SSW task NAME`.
+The first 16 are in the log: `[mmu] nothing at ADDRESS: pc PC ssw SSW task NAME`. A driver of the port on the disk (Mac.card, macether.device) counts as a
+program: its wild access is in the log alone.
 
 What the machines do:
 
@@ -65,6 +66,17 @@ What the machines do:
 | A3000, A4000 after RESET | After about 9 microseconds Fat Gary "asserts both DSACKs to terminate the cycle": no bus error. Bit 7 of $DE0000 set: *BERR after about 250 ms | Fat Gary Specification, 6-54 "Bus Timeout" |
 | A3000, A4000 under their own ROM | Bus error. exec clears bit 7 of $DE0000 at its start, expansion.library sets it (`move.b #$80,$DE0000`) at the end of the configuration | 3.1 source exec/coldstart.asm, expansion/config.asm; the instruction is in the ROMs 40.068 and 40.070 (A4000) and 40.055 (A3000), and in no A1200 ROM |
 
+Passages:
+
+| Source | Text |
+|---|---|
+| Fat Gary Specification, 6-54 | "Writing a 0 to this bit enables DSACK timeout, and a 1 enables BERR timeout (after a RESET, DSACK timeout is enabled). DSACK timeout counts for 32 C1 pulses (approximately 9 usecs), and then asserts both DSACKs to terminate the cycle. BERR timeout takes much longer, counting for approximately 250 msecs before asserting the *BERR signal." |
+| the same | "The purpose of the timeout is to keep the system from getting hung up if an address is asserted that selects nothing. [...] This mode [DSACK] was made the default because of compatibility issues. [...] The idea is to get everything running, and then change over to BERR mode." |
+| Gayle Specification, 14.0 | "for any address ranges not covered in other sections (such as expansion space), DTACK works as follows: 1. If -OVR or XRDY are not asserted, DTACK is generated at the beginning of S4" |
+| 3.1 source, expansion/config.asm | "Enable Bus Timeout. Our choices are: 0 - DSACK after 9 uSecs (default), 1 - BERR after 250 mSecs. Some hardware chokes on 9 uSec timeout (too fast)." |
+
+- Reads and writes: the passages speak of the bus cycle and make no difference between them. A cycle ended without *BERR is complete for the processor: a
+  write has gone nowhere, a read takes what is on the data lines.
 - The cartridge follows the A1200, for which its Kickstart is made; a write to $DE0000 has no effect, under an A4000 ROM either.
 - Value of the data read: in none of these documents. 0, as below 16 MB.
 - WinUAE has the registers $DE0000 and $DE0001 the other way round (gayle.cpp mbres_write: $DE0001 enables the bus error).
