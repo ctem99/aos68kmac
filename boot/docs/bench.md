@@ -99,7 +99,8 @@ Built in a scratch folder <d> (xdftool and python of the amitools venv, one per 
 
 Check values: `wb31_hdf_install.py verify`: 572 files, 92 directories, 3335024 bytes, all 571 manifest files equal; `xdftool fsck`: clean.
 
-boot/cart/ks.rom: not in the repository, separate copy per checkout; without it the build uses the AROS ROM of boot/rom/aros/.
+boot/cart/ks.rom: not in the repository, separate copy per checkout; without it the build uses the AROS ROM of wrapper/AROS, loaded by `python3 wrapper/wrapper.py aros --download`
+(aros.md); $AOSMAC_AROS names another drawer, for several checkouts with one package.
 
 ## Bench
 

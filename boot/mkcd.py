@@ -158,7 +158,15 @@ class System:
 def systems(given):
     """[System] of the volume images given as [(path, name or None)]; refused is one that cannot be read or is no AmigaDOS volume"""
     import volumes
-    return named([volumes.look(p) for p, _ in given], [n for _, n in given])
+    founds = [volumes.look(p) for p, _ in given]
+    aros_none([f.path for f in founds if f.aros])
+    return named(founds, [n for _, n in given])
+
+
+def aros_none(paths):
+    """refuses AROS on the CD: the installer gives a hard drive the CD's Kickstart, and its own Workbench is that of AmigaOS"""
+    import volumes
+    if paths: raise Refused("Not accepted: %s (%s, and the installer gives the hard drive the CD's Kickstart; a hard drive with AROS is made by wrapper.py drive)" % (paths[0], volumes.AROS_ONLY))
 
 
 def named(founds, titles):
