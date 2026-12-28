@@ -112,21 +112,21 @@ The port's additions to an AmigaDOS volume, each once on the CD, installed on th
 
 | Drawer | Title in the installer | Group, level | KB | Writes | Host script |
 |---|---|---|---|---|---|
-| Graphics | Mac Graphics (Picasso96): Picasso96 2.0 with Mac.card | Workbench, recommended | 368 | LIBS:Picasso96, LIBS:Picasso96API.library, DEVS:Monitors/Mac, Mac2 to Mac5 (further displays: p96.md), SYS:Classes/DataTypes/picture.datatype (see Version), ENVARC:Picasso96, ENVARC:Sys/screenmode.prefs (640x480, 256 colours) | p96/install.py |
-| Monitor | Mac Monitor Sizes: the chip set's monitor driver for the Mac displays | Essentials, essential | 9 | DEVS:Monitors/MacChipset | monitor/install.py |
-| Tools | Mac Tools: ShutDown, Floppy, LoadRecords | Essentials, essential | 65 | C:, SYS:Shut Down, SYS:Tools/Floppy; a line in S:Startup-Sequence | amiga/install.py |
+| Graphics | Macintosh Graphics (Picasso96): Picasso96 2.0 with Mac.card | Workbench, recommended | 368 | LIBS:Picasso96, LIBS:Picasso96API.library, DEVS:Monitors/Mac, Mac2 to Mac5 (further displays: p96.md), SYS:Classes/DataTypes/picture.datatype (see Version), ENVARC:Picasso96, ENVARC:Sys/screenmode.prefs (640x480, 256 colours) | p96/install.py |
+| Monitor | Macintosh Monitor Sizes: the chip set's monitor driver for the Mac displays | Essentials, essential | 9 | DEVS:Monitors/MacChipset | monitor/install.py |
+| Tools | Macintosh Tools: ShutDown, Floppy, LoadRecords | Essentials, essential | 65 | C:, SYS:Shut Down, SYS:Tools/Floppy; a line in S:Startup-Sequence | amiga/install.py |
 | HWProbe | Hardware Check | Workbench, recommended | 340 | C:HWProbe; a line in S:User-Startup | bench/hwprobe/install.py |
-| MacDisks | CD-ROM and Mac Volumes | Essentials, essential | 116 | L:MacFileSystem and its two back ends, DEVS:DOSDrivers/CD0, MAC0-MAC3 | cdfs/install.py |
+| MacDisks | CD-ROM and Macintosh Volumes | Essentials, essential | 116 | L:MacFileSystem and its two back ends, DEVS:DOSDrivers/CD0, MAC0-MAC3 | cdfs/install.py |
 | DiskImages | Disk Image Files: diskimage.device 52.35; needs MacDisks | Workbench, recommended | 283 | DEVS:, DEVS:DiskImage, LIBS:, C:, DEVS:DOSDrivers/IDF0, ICD0 | diskimage/install.py |
 | DiskImageGui | Disk Image Window: DiskImageGUI, the window for the drives of DiskImages (devices.md "Disk image files"); needs DiskImages and the volume's ReAction or ClassAct classes (its lines Files) | Workbench, optional | 85 | SYS:System/DiskImageGUI, LOCALE:Catalogs, ENVARC:DiskImage; LIBS:screennotify.library, SYS:Classes/Images/titlebar.image and png.image where the volume has none | diskimage/install.py install_gui |
-| MacFloppy | Mac Floppy Drive: PC and Mac disks in the Mac's own floppy drive (floppy.md "The Mac's floppy drive"); needs MacDisks | Workbench, recommended | 34 | DEVS:macfloppy.device, C:EjectFloppy, SYS:Tools/EjectFloppy, DEVS:DOSDrivers/PCFD, MACFD | macfloppy/install.py |
+| MacFloppy | Macintosh Floppy Drive: PC and Mac disks in the Mac's own floppy drive (floppy.md "The Mac's floppy drive"); needs MacDisks | Workbench, recommended | 34 | DEVS:macfloppy.device, C:EjectFloppy, SYS:Tools/EjectFloppy, DEVS:DOSDrivers/PCFD, MACFD | macfloppy/install.py |
 | HFSPlusWrite | Writing on HFS+ Volumes: the Mac's HFS+ volumes take writes; a backup of them comes first (cd-hfs.md "Writing HFS+"); needs MacDisks | Workbench, optional | 80 | L:MacFileSystem.hfspluswrite | cdfs/install.py install_hfsplus_write |
 | CD32 | CD32 Disc Support: cd.device, freeanim.library, cdtest, the place for saved games (cd-hfs.md "CD32 programs") | Software, optional | 35 | DEVS:, LIBS:, C:, SYS:Nonvolatile; ENVARC:Sys/nv_location where the volume has none | cd32/install.py |
 | Ethernet | Ethernet: the SANA-II driver of the Mac's own port (network.md) | Connections, recommended | 17 | DEVS:Networks/macether.device | net/install.py install_driver |
 | WiFi | BlueSCSI Wi-Fi: its SANA-II driver | Connections, network | 13 | DEVS:Networks/daynaport.device | net/install.py install_driver |
 | SharedFolder | BlueSCSI Shared Folder: the card's shared folder as the volume shared: (cd-hfs.md) | Connections, toolbox | 21 | L:ToolboxFileSystem, DEVS:DOSDrivers/SD0 | toolboxfs/install.py |
 | AmiTCP | Internet (AmiTCP): AmiTCP/IP 3.0b2; its startnet takes the connection with a link, and ends where there is no driver (network.md) | Connections, recommended | 1375 | SYS:AmiTCP, LIBS:usergroup.library, DEVS:netinfo.device; a block in S:User-Startup | net/install.py install_amitcp |
-| MIDI | Mac MIDI Ports: camd.library 40.5, DEVS:Midi/macmidi | Connections, optional | 69 | LIBS:, DEVS:Midi | amiga/midi_install.py |
+| MIDI | Macintosh MIDI Ports: camd.library 40.5, DEVS:Midi/macmidi | Connections, optional | 69 | LIBS:, DEVS:Midi | amiga/midi_install.py |
 | Printer | ImageWriter II: printer driver, set up for the modem port | Connections, optional | 10 | DEVS:Printers/ImagewriterII, ENVARC:Sys/printer.prefs | amiga/printer_prefs.py |
 | Modem | Internet by Modem: MacPPP, PPP or SLIP over a serial port with dialling (serial-midi.md "Internet by Modem"); without a TCP/IP stack it makes no connection; the password stands in SYS:Modem/Settings as plain text; Settings that are there stay | Connections, optional | 55 | SYS:Modem, DEVS:Networks/macppp.device | net/install.py install_modem |
 | Serial | Serial Ports: C:MacSerial, serial.device follows the Serial preferences; SER1:, the printer port (serial-midi.md) | Connections, optional | 9 | C:, DEVS:DOSDrivers/SER1; a line in S:User-Startup | amiga/serial_install.py |
@@ -267,15 +267,15 @@ Continue, which goes back to the first page.
 
 - Partitions:
   - Proposal, Commodore's: a Workbench partition with the CD's first volume and Work on the rest; a further drive gets Work.
-  - Bar: the drive of the selected partition, with the Mac part, its partitions (number, name, size, the part in use), what is unused, what
+  - Bar: the drive of the selected partition, with the Macintosh part, its partitions (number, name, size, the part in use), what is unused, what
     lies above 4 GB. A partition's right edge can be dragged, in whole MB: larger takes what is unused, then from the partition beside it; smaller
     leaves it unused.
   - List: every partition of all drives, with a number that it keeps on all pages. The mark in the list is the boot partition: it becomes the first
     one of its drive. With several drives that have a Workbench partition the page names the one that is to be the Mac's startup disk.
-  - Contents of the selected partition, in the list beside it: Work (empty, for data), Mac (HFS, empty, for data) or a volume of the CD, as often as
+  - Contents of the selected partition, in the list beside it: Work (empty, for data), Macintosh (HFS, empty, for data) or a volume of the CD, as often as
     wanted.
   - Gadgets: New Partition, Delete Partition, Use Entire Drive (equal parts), Name, Size, Fit Sizes. A size that is too small or too large is told in
-    its line and below. Fit Sizes corrects it: what is too much is taken from Work and Mac, then from the other partitions, from the selected one last.
+    its line and below. Fit Sizes corrects it: what is too much is taken from Work and Macintosh, then from the other partitions, from the selected one last.
 - Sizes: a Workbench partition gets twice its files plus 100 MB, in 10 MB steps, at least its files and extras plus 1 % plus 2 MB; Work and
   Mac at least 2 MB. The extras that a volume on the CD has are found by InstallExtras' LIST on its partition there.
 - Compatibility:
@@ -287,7 +287,7 @@ Continue, which goes back to the first page.
   - Ethernet, BlueSCSI Wi-Fi and Internet (AmiTCP) are three separate extras: a mark at one changes no other, and each can be installed alone, also
     later. The text below the lists says what is missing beside the one selected: a driver without TCP/IP, AmiTCP without a driver.
 - Window: the layout is computed from the screen's font and the window's size (size gadget); the smallest is 640x200 with topaz 8, and a font that the
-  screen has no room for gives way to topaz 8. The lists scroll: the number of drives, partitions (63 in a drive's map less the Mac part's)
+  screen has no room for gives way to topaz 8. The lists scroll: the number of drives, partitions (63 in a drive's map less the Macintosh part's)
   and extras (32) does not change the window.
 
   | Key | Function |
@@ -303,20 +303,20 @@ Continue, which goes back to the first page.
   ID (loader.md "SCSI ID of the startup disk"): from the disk with the disk at ID 0 and the CD at ID 3 (qemu). The install system is then
   started from the Early Startup Control: Boot Options..., under Select Boot Device the first partition of the CD (the device after the disks'
   partitions), Use, Boot.
-- Partitioning: the Mac part goes to blocks 0.. (SYS:Install/Mac Boot: driver descriptor map, partition map, driver, HFS boot volume with the save
+- Partitioning: the Macintosh part goes to blocks 0.. (SYS:Install/Mac Boot: driver descriptor map, partition map, driver, HFS boot volume with the save
   states' slot files (cartridge.md "Save states"), payload, as mkimage.py builds a startup disk: 26 MB, written 64 KB at a time). The map is grown
   by one AOS31_FFS entry per partition (named after its volume on the CD, else with the partition's own name), sbBlkCount set to the disk. The partitions start at the first 1 MB
-  boundary after the Mac part, each a whole number of MB, all below 4 GB (FFS of Kickstart 3.1 uses 32-bit byte offsets). AmigaDOS devices of the
+  boundary after the Macintosh part, each a whole number of MB, all below 4 GB (FFS of Kickstart 3.1 uses 32-bit byte offsets). AmigaDOS devices of the
   disk as it was are inhibited first.
 - Mac Boot leaves out the zeros of the four slot files (all but the first block of each: 4 x 10239 blocks, 20,969,472 bytes; mkcd.py leave_out). The
   installer writes them, so the disk is block for block mkimage.py's. Block 63 of the file, the map's last, which is cleared before the map
-  is written, holds the table of what is left out: 'MBRL', version 1, the blocks of the whole Mac part, the number of runs, per run its first
+  is written, holds the table of what is left out: 'MBRL', version 1, the blocks of the whole Macintosh part, the number of runs, per run its first
   block and its blocks, and in the last long the complement of the sum of the others. A file whose table is missing, damaged or does not make
   up that length is refused before anything is written: `Not installed: Install (Install/Mac Boot not read)`.
 - Mac volume: an Apple_HFS partition (status $B7, as the boot volume's), formatted as HFS by the port's libhfs (amiga/machfs.c: hfs_format, whose
   writes are gathered to 64 KB a command; about 1/64 of the volume is written, its two trees), name in Mac Roman, at most 27 characters. It can
   stand beside Workbench and Work on one drive.
-  - A drive with Mac volumes only does not boot: it gets the partition map and the Mac disk driver without the rest of the Mac part, and its volumes
+  - A drive with Mac volumes only does not boot: it gets the partition map and the Mac disk driver without the rest of the Macintosh part, and its volumes
     start at 1 MB.
   - Mac OS mounts each of these volumes through the driver of the drive (loader.md "Disk driver"), and the port's boot volume "AmigaOS" with them.
   - AmigaOS has a Mac volume after a restart only, since macscsi.device looks for them when the port starts; the window, the summary and the
@@ -417,7 +417,7 @@ Comparison with the installer's result:
 
 | Subject | Result |
 |---|---|
-| First block, Mac part | equal |
+| First block, Macintosh part | equal |
 | Partition map | equal; a volume's title there is its name, the installer's that of the CD |
 | Each partition: files, contents, protection bits, drawers, name | equal |
 | Dates that the Mac's clock gives, places of the files | different |

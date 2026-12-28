@@ -32,13 +32,13 @@ Added page Hardware Options:
 |---|---|
 | Chip Set | OCS, ECS, AGA, CD32, Chunky (cartridge.md "Chip set CD32", "Chip set Chunky") |
 | Agnus | PAL, NTSC ("NTSC chip set" below) |
-| CD Audio | a disc's music by Mac Sound or by the CD-ROM Drive (cartridge.md "Chip set CD32") |
+| CD Audio | a disc's music by Macintosh Sound or by the CD-ROM Drive (cartridge.md "Chip set CD32") |
 | Memory | the setting in effect; Memory Options... |
 | Floppy Options..., Hard Disk Options... | pages |
 | Picasso96 | Enabled, Disabled |
 | Paula | "Paula levels" below |
 | Display Updates | Automatic (By Render Time), Every Frame, Every Second Frame: how often the Amiga display is drawn onto the Mac screen; HWINFO[14], the cartridge's render divisor ("Display Updates Automatic" below). The program's frames, interrupts and beam position stay at 50 Hz |
-| Display Mode | Mac Default, or one of the Mac video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM |
+| Display Mode | Macintosh Default, or one of the Mac video driver's resolution x depth modes with 8, 16 or 32 bits that fit in the video RAM |
 | Chip Set Display | on a Mac with a further display ("Chip Set Display" below) |
 | Line above the buttons | shown when Chip Set CD32 is chosen and the startup disk has no file for its saved games (cartridge.md "Chip set CD32", NVRAM) |
 
@@ -119,7 +119,7 @@ An entry is only added at the end, and BMC_VERSION counts up with it. A module r
 
 Capability table (caps.h): what the machine has, for ghosting and the Automatic settings.
 
-- Filled by stage 2 under the Mac ROM at every Mac startup (s2prof.c caps_fill, the Gestalt and Slot Manager code of the Mac profile): machine, CPU,
+- Filled by stage 2 under the Mac ROM at every Mac startup (s2prof.c caps_fill, the Gestalt and Slot Manager code of the Macintosh profile): machine, CPU,
   FPU, MMU, RAM, video RAM, sound chip (version register) and its output bits, video chip (DrHW of the enabled video sResource), depths
   and largest mode, network sResources, serial ports, floppy drives (.Sony drive queue entries), the monitor (the video sResource that the
   ROM chose from the sense lines).
@@ -165,10 +165,10 @@ drives record (drives.md "Drives record"). The resolution is one header for stag
 |---|---|
 | Chip Set | the cartridge build's chip set (AGA; OCS for `make ocs`) |
 | Agnus | PAL |
-| CD Audio | Mac Sound |
+| CD Audio | Macintosh Sound |
 | Memory | Maximum |
 | Picasso96 | Enabled with a video chip and more than 512 KB of video RAM (the video sResource's MinorLength: 960 KB at 640x480 with 1 MB), else Disabled |
-| Display Mode | Mac Default: the mode the ROM chose from the monitor sense lines |
+| Display Mode | Macintosh Default: the mode the ROM chose from the monitor sense lines |
 | Floppy drives | as many as disks are given, at least 2 |
 | Joystick Layer, Layout | Disabled, CD32 |
 | Debug Console, Baud Rate | Enabled (Disabled with a MIDI interface on the printer port), 9600 |
@@ -207,7 +207,7 @@ Settings block, version 11 (bootcfg.h). Fields by version:
 | 9 | [14] bit 17, Agnus NTSC |
 | 10 | [14] bit 18, Chip Set CD32 |
 | 11 | [14] bit 19, Chip Set Chunky |
-| none | [14] bit 20, CD Audio by the CD-ROM Drive; bit 21, Chip Set Display Second; bits 22-23 (HWINFO[17] bits 10-11), the game pad's place; bits 24-25 (HWINFO[17] bits 14-15; CFG_STICKS), the second keys' place. 0 in blocks written before: Mac Sound, Main, port 2, none |
+| none | [14] bit 20, CD Audio by the CD-ROM Drive; bit 21, Chip Set Display Second; bits 22-23 (HWINFO[17] bits 10-11), the game pad's place; bits 24-25 (HWINFO[17] bits 14-15; CFG_STICKS), the second keys' place. 0 in blocks written before: Macintosh Sound, Main, port 2, none |
 
 - Versions 1-10 stay valid. The settings of versions 1-3 are manual choices, from version 4 on the mask says which are. The settings added after a
   block's version are Automatic.

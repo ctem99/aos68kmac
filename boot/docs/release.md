@@ -68,7 +68,7 @@ Contents of the image:
 - Installed on the copy of the volume: ShutDown, Floppy and LoadRecords (amiga/install.py); MacFileSystem with its back ends MacFileSystem.hfsplus
   and .iso, CD0, MAC0-MAC3 (cdfs/install.py); with `--p96` Picasso96 2.0 and Mac.card (p96/install.py). Not installed: diskimage/install.py.
 - Partitions: amivol.repack copies the volume file by file into one of the size, amivol.empty formats Work, layout.write_drive puts them behind the
-  Mac part of mkimage.build_image with a map entry each.
+  Macintosh part of mkimage.build_image with a map entry each.
 - Dates: every date written on the AmigaOS partitions is the last-change date of the volume given (amivol.py fixed_dates). The same inputs give the same
   image apart from the dates of the HFS boot volume.
 - Image: mkimage.build_image, as in `make single`.
