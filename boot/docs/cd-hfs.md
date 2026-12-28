@@ -360,19 +360,19 @@ texts: macfs/vfs.c ro_text.
 
 | Reason | Remedy |
 |---|---|
-| its mount entry has no WRITE option (HFS) | WRITE in the Control line of the entry, from the next start on |
-| its disk is write protected (the device reports it: TD_PROTSTATUS) | protection taken off |
-| writing on HFS+ volumes is not installed | the extra HFSPlusWrite, from the next start on |
+| no WRITE option in its mount entry (HFS) | WRITE in the Control line of the entry, from the next start on |
+| disk write protected (the device reports it: TD_PROTSTATUS) | protection taken off |
+| writing on HFS+ volumes not installed | the extra HFSPlusWrite, from the next start on |
 | the extra that writes HFS+ is of another version | MacDisks and HFSPlusWrite from one CD |
-| it is locked | unlocking on the Mac |
-| it was not unmounted cleanly (HFS+); it has faults, and it was not unmounted (HFS) | Disk First Aid or Disk Utility |
-| its journal holds unfinished changes (HFS+) | Disk First Aid or Disk Utility |
-| its journal is not set up yet (HFS+) | a mount on the Mac |
-| its format is of an unknown version (HFS+) | none; its files can be read and copied |
-| its file numbers are used up (HFS+) | its files copied to a newly made volume |
-| its volume header is damaged, its two volume headers differ, its catalog is not as expected (HFS+) | Disk First Aid or Disk Utility |
+| volume locked | unlocking on the Mac |
+| not unmounted cleanly (HFS+); faults in the volume, not unmounted (HFS) | Disk First Aid or Disk Utility |
+| unfinished changes in its journal (HFS+) | Disk First Aid or Disk Utility |
+| its journal is not set up (HFS+) | a mount on the Mac |
+| unknown version of its format (HFS+) | none; its files can be read and copied |
+| its file numbers are used up (HFS+) | its files copied to a new volume |
+| its volume header is damaged, its two volume headers differ, unknown format of its catalog (HFS+) | Disk First Aid or Disk Utility |
 | a change could not be written | a backup, then Disk First Aid or Disk Utility: the disk may be faulty or write protected |
-| there was too little free memory | more free memory, from the next start on |
+| not enough free memory | more free memory, from the next start on |
 | a part of it could not be read | a backup, then Disk First Aid or Disk Utility: the disk may be faulty or write protected |
 
 - The requester is a separate process (macfs/handler.c explain, ask_main); the handler goes on serving every volume while it stands. One stands
