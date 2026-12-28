@@ -1124,8 +1124,8 @@ void beam_live(void)
  * set, then clear, Lemmings' loader for one line, the AROS ROM's timer.device in Disable() for a line change followed by line 0. So
  * the beam it reads stands while the program does: beam_lag is that time in VIA clocks, which its reads are behind the beam. It is made up
  * for by the loop itself: each round of it (a read at the PC of the one before or above it) finds the beam at least a line further, so
- * it sees every line, late by a part of a render at most; behind by a frame, it goes on in the next one at the same line. Ticks in which it
- * reads no beam end it (beam_rd: 15 at a read, halved by each tick below level 3). Code at level 3 or above reads the beam as it is. */
+ * it sees every line, late by a part of a render at most; behind by a frame, it goes on in the next one at the same line. Half a millisecond of its own
+ * time and four ticks below level 3 without a read end it (beam_rd: 15 at a read, halved by each such tick: many come in a row behind a long one). Code at level 3 or above reads the beam as it is. */
 u8 beam_rd, rnd_sl;                          /* rnd_sl: the beam or INTREQR was read below level 3 since the last render's begin */
 u32 beam_lag;
 static u32 beam_o, beam_pc;                  /* where the beam stood for the last round's first read; the last read's PC */
@@ -1823,7 +1823,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		if (x >= (s32)T1_PER) { x /= (s32)T1_PER; ticks_lost_c += (u32)x; hk_t += (u32)x * T1_PER; }
 	}
 	if (blt.on & 1 && !in_render) blit_tick(ipl, pc);
-	if (beam_rd && ipl < 3 && !in_render && !(beam_rd >>= 1)) beam_lag = 0;
+	if (beam_rd && ipl < 3 && !in_render && clk_c - beam_lag - beam_o > 400 && !(beam_rd >>= 1)) beam_lag = 0;
 	{
 		u32 vbr;                         /* a MOVEC to VBR that was not rerouted, a level handler in an adopted table (vbr.c) */
 		__asm__ volatile("movec %%vbr, %0" : "=d"(vbr));
