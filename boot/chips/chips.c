@@ -477,11 +477,16 @@ static void dw_end(void)
 /* The window's horizontal part is a flip-flop of Denise: set where her counter, which runs from 2 to 455 lores pixels on a line, equals the
  * start, cleared where it equals the stop, the start first when both do, and touched by nothing else, a line's end neither (Minimig
  * rtl/denise.v 106-113, 307-318; WinUAE drawing.cpp do_hstrt_aga, do_hstop_aga). A stop at or below the start, or past 455, leaves
- * it open into the next line, up to the stop there; a start that a line does not meet (0, 1, past 455) does not open it. DIWSTRT, DIWSTOP
+ * it open into the next line, up to the stop there; a start that a line does not meet (0, 1, past 455) does not open it. OCS Denise's
+ * counter is not set back on the first lines of a frame, whose strobe is STREQU (Minimig rtl/agnus.v 512; WinUAE drawing.cpp
+ * handle_strobes): it goes on through ten lines of 454 pixels and meets every value of nine bits, so that the window is as the one met
+ * last leaves it: $2801 to $30FF is open (vAmigaTS Agnus/DIW/OLDDIW diw10, photograph of an A500). DIWSTRT, DIWSTOP
  * and DIWHIGH count from their move's place on the line (vAmigaTS Denise/DIW/DIWH minmax3, photograph of an A1200). dw_scan follows it
  * through the frame's lines and notes each other window; two times when the frame ends otherwise than it began, as the frame after
  * a first one does. A line has one closed part, the widest. */
 #define DW_RUNS 640
+#define DW_FREE 10                              /* the first line behind them, */
+#define DW_LAST ((2 + 10 * 454) & 511)          /* and the counter's value before it */
 static struct dw_run dw_t[DW_RUNS + 1];
 static int dw_n1, dw_on;                        /* the runs noted; the flip-flop; the line under way: */
 static struct dw_run dw_l;
@@ -530,11 +535,13 @@ static void dw_scan(const struct cev *ev, u32 a, u32 b, const u16 *r, u32 dm)
 				if (reg == 0x08E || reg == 0x090 || reg == 0x1E4) { to = q->line - EV_LATE(*q); break; }
 			}
 			if (to > nl) to = nl;
+			if (y <= DW_FREE && to > DW_FREE && !*cc->chip_ecs) to = DW_FREE;
 			if (to < y) to = y;
 			/* the lines before that of the next move: from the second one on they are alike */
 			for (x = 0; y < to && x < 2; x++, y++) { dw_begin(); dw_part(2, 456, s, e); dw_note(y); }
 			if (to >= nl) break;
 			y = to; at = 2; bd_l = 0;
+			if (y == DW_FREE && !*cc->chip_ecs) dw_on = ((s - DW_LAST - 1) & 511) >= ((e - DW_LAST - 1) & 511);
 			dw_begin();
 			for (; q < end && q->line - EV_LATE(*q) <= (u32)y; q++) {
 				reg = EV_REG(*q);
