@@ -1,5 +1,6 @@
 # build outputs, release images, run logs
 boot/out/
+macrun/out/
 boot/release/
 boot/runs/
 **/work/
