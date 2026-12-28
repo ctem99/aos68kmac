@@ -207,6 +207,7 @@ safe_wr:
 	moveq	#0, %d0
 	rts
 
+	.long	0x42455252			/* cart/vecs.c TRAP_MARK: an address with nothing behind it gives the access fault */
 trap_code:
 	cmp.l	#2, (%sp)
 	beq.s	1f

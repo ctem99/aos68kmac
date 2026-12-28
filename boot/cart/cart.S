@@ -636,7 +636,10 @@ goaway_eth_end:
 	cmp.l	#goaway, %a0
 	bne.s	2f			/* a Kickstart image just put there (kickfile/) */
 	movea.l	cold_pc, %a0
-2:	subq.l	#2, %a0
+2:	cmp.w	#0x4E70, -2(%a0)	/* the ROM's RESET, 2 bytes before its start address; the AROS ROM has none there: its start */
+	bne.s	4f
+	subq.l	#2, %a0
+4:
 	.balignw 4, 0x4E71
 	reset
 	jmp	(%a0)
@@ -1472,22 +1475,26 @@ clk_al:	.word	0xA000
 	rts
 	.globl	blt_al
 blt_al:	.fill	8, 2, 0xA000			/* chip.c PARK_N: where programs wait for the rows of their blits */
-/* The rows of a long blit (chip.c blit_gap) on a stack of their own, CO_STACK bytes above istack's canary: a fault or a trace in there
- * stays on it (ISTACKM). co_new begins with chip.c blit_co; co_sw goes from the one side to the other; the
- * end of blit_co returns to the side that asked last. IPL 6 or 7. */
-	.equ	CO_STACK, 2048
+/* Two coroutines, each on a part of istack above its canary (vecs.h CO_*), so that a fault, a trace or a tick in there
+ * stays on it (ISTACKM): the rows of a long blit (chip.c blit_gap) and a render (vecs.c rnd_co).
+ * co_new(cell, fn, top) begins fn on the stack below top; co_sw(cell) goes from the one side to the other, whose sp the cell holds;
+ * the end of fn returns to the side that asked last. IPL 6 or 7. */
 	.globl	co_new, co_sw
 co_new:
 	movem.l	%d2-%d7/%a2-%a6, -(%sp)
-	move.l	%sp, co_sp
-	lea	istack + 64 + CO_STACK, %sp
-	jsr	blit_co
-	move.l	co_sp, %sp
+	movem.l	48(%sp), %a0-%a2
+	move.l	%sp, (%a0)
+	move.l	%a2, %sp
+	move.l	%a0, -(%sp)
+	jsr	(%a1)
+	move.l	(%sp), %a0
+	move.l	(%a0), %sp
 	bra.s	1f
 co_sw:
 	movem.l	%d2-%d7/%a2-%a6, -(%sp)
-	move.l	co_sp, %d0
-	move.l	%sp, co_sp
+	move.l	48(%sp), %a0
+	move.l	(%a0), %d0
+	move.l	%sp, (%a0)
 	move.l	%d0, %sp
 1:	movem.l	(%sp)+, %d2-%d7/%a2-%a6
 	rts
@@ -1571,7 +1578,6 @@ al_sp:		.long	0
 exc_sp:		.long	0
 exc_sr:		.word	0			/* exc_hook: the SR its handler is entered with (IPL 7) */
 	.even
-co_sp:		.long	0			/* co_sw: the sp of the side that waits */
 #ifndef RELEASE
 	.globl	ist_reent
 ist_reent:	.long	0, 0, 0, 0, 0, 0	/* ISTACKM: entries that found their slot in use, per slot */

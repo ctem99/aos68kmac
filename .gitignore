@@ -14,8 +14,8 @@ boot/runs/
 *.ppm
 *.log
 __pycache__/
-# the window's settings, beside aosmac.py (aos68kmac/README.md)
-aos68kmac/*-settings/
+# the window's settings, beside wrapper.py (wrapper/README.md)
+wrapper/*-settings/
 .DS_Store
 # agent worktrees and local Claude files; the adapted design rules are tracked
 .claude/*

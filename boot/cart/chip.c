@@ -684,13 +684,13 @@ u32 trap_fr;                                           /* the frame of the write
  * blt.on 3: rows are left; 4: none, the finish is to be noted.
  * BLTEN or DMAEN cleared stops the blitter, "Blitter DMA enable" ([HRM] A, DMACON), and BBUSY stays: blt.on 2, .end since when, .hw what is
  * to be moved, 0 when only .n clocks of its time are left (blit_dma, at every write of DMACON, the copper's too). */
-extern void co_new(void), co_sw(void);                 /* cart.S */
+static u32 blt_sp;                                     /* co_sw's cell */
 extern u16 blt_al[];
 #define PARK_N 8
 static struct park { u32 pc, fr; } park[PARK_N];
 static __attribute__((noinline, optimize("Os"))) void blit_gap(void)
 {
-	if (blt.on == 3) co_sw();
+	if (blt.on == 3) co_sw(&blt_sp);
 	else if (macser_rx) macser_rx();
 }
 void ir_show(void) { CW(0x01E) = intreq; }
@@ -747,7 +747,7 @@ static __attribute__((noinline, optimize("Os"))) void blit_fin(void)
 /* the rows to the next gap; IPL 6 or 7 */
 __attribute__((noinline, optimize("Os"))) void blit_step(void)
 {
-	co_sw();
+	co_sw(&blt_sp);
 	if (macser_rx) macser_rx();
 	if (blt.on == 4) blit_fin();
 }
@@ -792,7 +792,7 @@ static __attribute__((noinline, optimize("Os"))) int blit_long(u32 con0, u32 con
 	if ((h <= 32 && h * (int)w <= 4096) || con1 & 1 || b->ipl > 5 || F16(0) & 0xC000) return 0;
 	if (*(volatile u8 *)(frame + 6) >> 4 == 7 && *(volatile u8 *)(frame + 0x0C) & 0xF0) return 0;
 	b->on = 3;
-	co_new();                                      /* to the first gap: the registers' values are taken, the pointers go to the end */
+	co_new(&blt_sp, blit_co, (u32)istack + CO_BLIT);       /* to the first gap: the registers' values are taken, the pointers go to the end */
 	if (con1 & 2) h = -h;
 	for (i = 0, con0 <<= 20; i < 4; i++, con0 <<= 1) if ((s32)con0 < 0) CRL(bl_ptr[i]) += (u32)(h * ((int)w + (s16)CR(bl_mod[i])));
 	b->go = 1; irq_new = -1;                       /* to blit_gaps at the trap's end */
@@ -1666,11 +1666,104 @@ static int __attribute__((noinline, optimize("Os"))) fault_loop(u32 frame)
 /* the instruction behind an INTENA or INTREQ write (vecs.c vecs_enable) has a fault of the program's own: at its own IPL, the tick dispatches.
  * Apart from acc_fault_c: with the call in it the compiler splits trace_c, 5 instructions more on every trapped read */
 static COLD __attribute__((noinline)) void late_fault(u32 frame) { trace_c(frame); }
+/* An address above 16 MB with nothing behind it, touched by a program (vecs.c nothing_there says when): the access ends without an exception,
+ * a read gives 0, a write is dropped, as below 16 MB (void_page). An A1200 "terminates all cycles normally, except for issuing _BEER on
+ * some PCMCIA access cycles" (Commodore, A1200 Functional Specification 1.6, Appendix B), and Gayle generates DTACK for
+ * every range it has no other rule for (Gayle Specification 14.0). An A3000 or A4000 ends such a cycle after a time, by DSACK after RESET
+ * and in exec's coldstart.asm, by BERR once its expansion.library has run (Fat Gary Specification 6-54 "Bus Timeout"; expansion/config.asm):
+ * there these programs end in an exception.
+ * The CPU restarts the instruction of a faulted read, so it has to find something there: the scratch page, cleared, through a
+ * descriptor lent for this one instruction, traced (trace_c gives it back). The addresses from $40000000 up go through DTT0 and
+ * DTT1, which are off meanwhile. An instruction can touch NT_N such pages.
+ * A write's own access is in WB1 after a bus error, in WB2 after a table fault (UM 8.4.6.7, cases 3 and 5): dropped, the others completed;
+ * qemu, which has none, restarts the instruction, and it writes the scratch page. */
+#define NT_N 4
+static u32 nt_a[NT_N], nt_pc, nt_n, nt_t0, nt_t1, nt_ptr, nt_pt, nt_none;
+static struct { volatile u32 *d; u32 v; } nt_d[NT_N];
+static u8 nt_on, nt_tt, nt_in;       /* descriptors lent; the TT registers off; acc_fault_c called by nt_again */
+u32 nothing_c;
+static COLD __attribute__((noinline)) void nt_ttr(int on)
+{
+	__asm__ volatile("movec %0, %%dtt0\n\tmovec %1, %%dtt1\n\tnop\n\tpflusha" :: "d"(on ? nt_t0 : nt_t0 & ~0x8000u), "d"(on ? nt_t1 : nt_t1 & ~0x8000u) : "memory");
+}
+/* the descriptor on the way to page a that leads nowhere, to the scratch page; 0: there is a page */
+static COLD int nt_map(u32 a, int k)
+{
+	volatile u32 *d = (volatile u32 *)mt.w + (a >> 25);
+	u32 v = nt_ptr | 2;
+	if (*d & 2) {
+		d = MM_TW(&mt, *d & ~0x1FFu) + ((a >> 18) & 127); v = nt_pt | 2;
+		if (*d & 2) { d = MM_TW(&mt, *d & ~0xFFu) + ((a >> 12) & 63); v = scratch_phys | MM_CB; }
+	}
+	nt_d[k].d = 0;
+	if (*d & 3) return (*d & ~0xFFFu) == scratch_phys;       /* lent already, for another address of the instruction */
+	nt_d[k].d = d; nt_d[k].v = *d;
+	*d = v;
+	return 1;
+}
+static COLD __attribute__((noinline)) void nt_end(void)
+{
+	int k;
+	for (k = NT_N - 1; k >= 0; k--) if (nt_d[k].d) { *nt_d[k].d = nt_d[k].v; nt_d[k].d = 0; }
+	if (nt_tt) { nt_tt = 0; nt_ttr(1); }
+	else __asm__ volatile("nop\n\tpflusha" ::: "memory");
+	nt_on = 0;
+	if (!tr_drop) nt_n = 0;                      /* the instruction is done */
+}
+COLD int nothing_take(u32 frame)
+{
+	u16 ssw = F16(0x0C);
+	u32 fa = F32(0x14), pg = (fa & ~0xFFFu) + (ssw & 0x0800 ? 0x1000 : 0), i, n = 0, tt = 0;
+	/* data accesses of a program or the system, TT 0, TM 1 or 5 (UM 8.4.6.2); the cartridge's own code, $F00000 on, keeps its faults */
+	if ((F16(6) >> 12) != 7 || (ssw & 0x1B) != 1 || pg < MM_LOW16 || F32(2) - MM_BLOCK < MM_KS - MM_BLOCK) return 0;
+	if (!(ssw & 0x0400) && pg < 0x40000000u) return 0;            /* a bus error where the tables have a page: RAM */
+	if (!nt_pt) {
+		if (!(nt_ptr = mm_alloc(&mt, 512)) || !(i = mm_alloc(&mt, 256))) return 0;
+		nt_pt = i;
+		for (i = 0; i < 128; i++) MM_TW(&mt, nt_ptr)[i] = nt_pt | 2;
+		for (i = 0; i < 64; i++) MM_TW(&mt, nt_pt)[i] = scratch_phys | MM_CB;
+	}
+	if (!(ssw & 0x0100)) {
+		int s;
+		for (s = 0; s < 3; s++) if (F16(so[s]) & 0x80 && (F32(ao[s]) ^ fa) < 0x10000) { F16(so[s]) &= (u16)~0x80; n++; }
+		complete_wbs(frame, ssw >> 12 & 1);
+		if (n && !(ssw & 0x1200)) { nothing_c++; return 1; }
+	}
+	if (F32(2) != nt_pc) { nt_pc = F32(2); nt_n = 0; }
+	if (nt_n == NT_N) { nt_n = 0; return 0; }
+	nt_a[nt_n++] = pg;
+	for (i = 0; i < 1024; i++) ((volatile u32 *)MM_SCRATCH_PAGE)[i] = 0;
+	nt_on = 1;
+	for (i = 0; i < nt_n; i++) {
+		if (!nt_map(nt_a[i], (int)i) && nt_a[i] < 0x40000000u) { nt_end(); nt_n = 0; return 0; }
+		tt |= nt_a[i] >> 30;
+	}
+	__asm__ volatile("movec %%dtt0, %0\n\tmovec %%dtt1, %1" : "=d"(nt_t0), "=d"(nt_t1));
+	if (tt) { nt_tt = 1; nt_ttr(0); }
+	else __asm__ volatile("nop\n\tpflusha" ::: "memory");
+	if (!void_tr) void_tr = &nt_none;            /* so trace_c comes to nt_end */
+	nothing_c++;
+	trace_one(frame);
+	return 1;
+}
+int acc_fault_c(u32 frame);
+/* a fault of the instruction that such a page is lent to: the handlers need the Mac's registers behind DTT0 */
+static COLD __attribute__((noinline)) int nt_again(u32 frame)
+{
+	int r;
+	if (nt_tt) nt_ttr(1);
+	nt_in = 1; r = acc_fault_c(frame); nt_in = 0;
+	if (nt_on && nt_tt) nt_ttr(0);
+	return r;
+}
 int acc_fault_c(u32 frame)
 {
 	int r;
 	trap_fr = frame;
-	if (tracing && (F16(0) & 0x8000) && loop_seen(frame)) return fault_loop(frame);
+	if (tracing && (F16(0) & 0x8000)) {
+		if (nt_on && !nt_in) return nt_again(frame);
+		if (loop_seen(frame)) return fault_loop(frame);
+	}
 #ifndef RELEASE
 	if (loop_test && F32(0x14) == loop_test && (F16(6) >> 12) == 7) r = 1;
 	else
@@ -1743,6 +1836,7 @@ void trace_c(u32 frame)
 	}
 	if (void_tr) {
 		*void_tr = void_old;
+		if (nt_on) nt_end();
 		if (ak_acc) ak->traced(tr_drop);
 		void_tr = 0;
 		__asm__ volatile("nop\n\tpflusha" ::: "memory");                /* the shared page table: as above */
