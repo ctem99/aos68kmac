@@ -1,7 +1,8 @@
 /* Hardware test: SCSI through the 53C96 directly (after the Mac ROM was left): the polled command of
  * cart/scsi.c esp_cmd_dir (Linux drivers/scsi/mac_esp.c and esp_scsi.h: registers every 16 bytes at
  * $50F10000; conversion factor and selection timeout by the chip's clock, measured at the first set-up:
- * ../espclk.h; PIO through the 16-byte FIFO; select without ATN). Tests: the clock and the registers set by it, register read-back (configuration 1-3, transfer count,
+ * ../espclk.h; PIO through the 16-byte FIFO; select without ATN). Tests: the clock and the registers
+ * set by it, register read-back (configuration 1-3, transfer count,
  * FIFO and its count), the bus scan with INQUIRY, the selection timeout of an absent ID timed on VIA1
  * timer 2, INQUIRY with parity checking on (configuration 1 bit 4; status bit 5 = parity error), the
  * READ(10) rate of the boot disk at 64 KB per command, and a write test of the scratch area (report.h:

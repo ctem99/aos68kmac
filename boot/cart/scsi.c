@@ -1,7 +1,8 @@
 /* aos68kmac: macscsi.device - Amiga exec device for the Macintosh Quadra 53C96 (ESP) SCSI bus.
  *
  * Hardware (no interrupts; block data by blind transfer through the pseudo-DMA port, esp_blind):
- *  - Linux drivers/scsi/mac_esp.c: Quadra ESP registers at $50F10000, one register every 16 bytes; PIO through the 16-byte FIFO as esp_scsi.c esp_send_pio_cmd():
+ *  - Linux drivers/scsi/mac_esp.c: Quadra ESP registers at $50F10000, one register every 16 bytes;
+ *    PIO through the 16-byte FIFO as esp_scsi.c esp_send_pio_cmd():
  *    data in = one byte per Transfer Information command, data out = up to 16 FIFO bytes per TI.
  *  - Register and command values: Linux drivers/scsi/esp_scsi.h. Clock conversion factor and selection
  *    timeout: by the chip's clock, measured at the first set-up (../espclk.h).
