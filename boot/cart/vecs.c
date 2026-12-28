@@ -1103,6 +1103,8 @@ out:
  * while ERSY is set (TODA_SAFE: timer.device then keeps the system time from it, timer/main.asm SetTOD); it does
  * not, as on WinUAE's A4000 (DisplayFlags $0014), so the system time stays on the E-clock as before. */
 #define BEAM_STOPPED() (CR(0x100) & 2)
+static u16 lof;
+#define LOF_OTHER (lof ^ (CR(0x100) & 4) << 13)       /* in the frame before or after: LACE toggles it, at line 0, before the tick has come */
 void beam_live(void)
 {
 	u32 acc = (u16)(t2_last - t2_now()), n, v, f = vbl_n;
@@ -1110,7 +1112,7 @@ void beam_live(void)
 	if (acc > 65000) acc = 65000;                /* 16.16 */
 	acc = (acc << 16) + t2_acc; n = acc / beam_lq; v = vpos_c + n;
 	while (v >= frame_lines) { v -= frame_lines; f++; }
-	CW(0x004) = (u16)((CR(0x004) & 0xFFF8) | ((v >> 8) & 7));
+	CW(0x004) = (u16)((CR(0x004) & 0x7FF8) | (f != vbl_n ? LOF_OTHER : lof) | ((v >> 8) & 7));
 	CW(0x006) = (u16)((v << 8) | ((acc - n * beam_lq) * beam_hcc / beam_lq));
 	if (f != ci_frame) ci_end(f);                /* a new frame: the list runs again */
 	if (!in_render && ci_lc != COP_LC()) copper_run();
@@ -1126,14 +1128,15 @@ void beam_live(void)
  * reads no beam end it (beam_rd: 15 at a read, halved by each tick below level 3). Code at level 3 or above reads the beam as it is. */
 u8 beam_rd, rnd_sl;                          /* rnd_sl: the beam or INTREQR was read below level 3 since the last render's begin */
 u32 beam_lag;
-static u16 lof;
 static u32 beam_o, beam_pc;                  /* where the beam stood for the last round's first read; the last read's PC */
 /* VPOSR or VHPOSR read at pc below level 3: the beam as the program sees it (beam_lag). A program's own beam: as it is */
 __attribute__((noinline, optimize("Os"))) void beam_see(u32 pc)
 {
 	const u32 now = clk_now(), q = beam_lq >> 16, c = ci_frame;
 	u32 p, n, f;
+	u16 l;
 	beam_live();
+	l = lof;
 	rnd_sl = 1; beam_rd = 15;
 	if (beam_var || BEAM_STOPPED()) beam_lag = 0;
 	if (pc <= beam_pc) {
@@ -1149,13 +1152,12 @@ __attribute__((noinline, optimize("Os"))) void beam_see(u32 pc)
 	n <<= 16;
 	p = vpos_c * beam_lq + t2_acc + ((now - clk_c) << 16);
 	if (p < n) {                                 /* the frame before's */
-		n -= p; p = (CR(0x100) & 4) ? 0x8000 : 0;
-		CW(0x004) ^= (u16)p;
-		p = (u32)frame_len((u16)(lof ^ p)) * beam_lq;
+		n -= p; l = LOF_OTHER;
+		p = (u32)frame_len(l) * beam_lq;
 	}
 	p -= n; n = p / beam_lq; p -= n * beam_lq;
-	if (n >= frame_lines) n -= frame_lines;
-	CW(0x004) = (u16)((CR(0x004) & 0xFFF8) | n >> 8);
+	if (n >= frame_lines) { n -= frame_lines; l = LOF_OTHER; }
+	CW(0x004) = (u16)((CR(0x004) & 0x7FF8) | l | n >> 8);
 	CW(0x006) = (u16)(n << 8 | p * beam_hcc / beam_lq);
 }
 
