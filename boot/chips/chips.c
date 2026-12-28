@@ -483,7 +483,8 @@ static void dw_end(void)
  * counter is not set back on the first lines of a frame, whose strobe is STREQU (Minimig rtl/agnus.v 512; WinUAE drawing.cpp
  * handle_strobes): it goes on through ten lines of 454 pixels and meets every value of nine bits, so that the window is as the one met
  * last leaves it: $2801 to $30FF is open (vAmigaTS Agnus/DIW/OLDDIW diw10, photograph of an A500). DIWSTRT, DIWSTOP
- * and DIWHIGH count from their move's place on the line (vAmigaTS Denise/DIW/DIWH minmax3, photograph of an A1200). dw_scan follows it
+ * and DIWHIGH count from the colour clock behind their move's on the line (vAmigaTS Denise/DIW/DIWH minmax3, photographs of an A500 and an A1200:
+ * starts of 8 and 9 are met on the line that takes them back at colour clock 4, one of 10 is not). dw_scan follows it
  * through the frame's lines and notes each other window; two times when the frame ends otherwise than it began, as the frame after
  * a first one does. A line has one closed part, the widest. */
 #define DW_RUNS 640
@@ -548,7 +549,7 @@ static void dw_scan(const struct cev *ev, u32 a, u32 b, const u16 *r, u32 dm)
 			for (; q < end && q->line - EV_LATE(*q) <= (u32)y; q++) {
 				reg = EV_REG(*q);
 				if (reg != 0x08E && reg != 0x090 && reg != 0x1E4) continue;
-				x = !EV_PL(*q) ? 0 : *cc->beam_var ? (EV_PL(*q) <= 28 ? 0 : 456) : 2 * ev_clk(q, (u32)y);
+				x = !EV_PL(*q) ? 0 : *cc->beam_var ? (EV_PL(*q) <= 28 ? 0 : 456) : 2 * ev_clk(q, (u32)y) + 2;
 				if (x > 456) x = 456;
 				if (x > at) { dw_part(at, x, s, e); at = x; }
 				if (reg == 0x1E4) dh = *cc->chip_ecs ? q->val | 0x8000u : 0;
