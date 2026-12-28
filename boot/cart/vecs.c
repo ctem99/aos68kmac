@@ -1763,7 +1763,7 @@ static int vecs_service1(int ipl, u32 pc, u32 fv)
 		}
 		beam_on(d, lines);
 		/* a frame begun with another list: its moves from the frame's start, not the last list's */
-		cop_first();
+		if (cop_tp || ci_lc != cop_st) cop_first();
 		ci_apply(vpos_c);
 		if (con3_p) con3_see();
 		if (paula_tick(clk_c)) ev_new |= 1 << EV_AUD;       /* Paula up to now (paula.c) */
