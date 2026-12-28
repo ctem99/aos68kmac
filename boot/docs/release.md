@@ -14,7 +14,7 @@ Commands: ../README.md "Release".
 | RTGINFO[8]/[9] (console entry points for Mac.card and the bench programs) | 0 |
 | Kept | RomTag names and IDs, menu texts, device names |
 | Mac boot blocks | standard file names (stage1.S) |
-| RAM log | none: the ring is not linked (cart/link.ld BLOG_RING 0); its 32 KB are fast RAM with the cartridge's idle pages (memory.md "Memory layout") |
+| RAM log | none: the ring is not linked (cart/link.ld BLOG_RING 0); its room is fast RAM with the cartridge's idle pages (memory.md "Memory layout") |
 
 Every build: no project name on the Amiga side.
 

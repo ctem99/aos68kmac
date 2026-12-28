@@ -13,9 +13,9 @@ ColdReboot and on the -kernel bench.
 | $000000 | $000000-$1FFFFF | chip RAM (2 MB) |
 | $300000 | $F00000-$FFFFFF, and $300000-$3FFFFF read only | the block: cartridge $F00000, custom chip cells $F4E000, CIA-A cells $F4F000, CIA-B cells $F50000, zero page $F51000, scratch page $F52000, boot tables $F53000, full tables $F57000-$F7EFFF, handoff page $F7F000, Kickstart $F80000 |
 | $200000, $400000 up | $200000-$2FFFFF and $400000-$9FFFFF, then $C00000-$DBFFFF, then 16 MB up | fast RAM; the second range is exec's $C00000 memory (whole 256 KB blocks), only when RAM is left after the first |
-| $34A000-$34CFFF (RELEASE=1 $33D000-$34CFFF) | after the last fast RAM (64 MB: $4440000-$4442FFF; RELEASE=1 to $444FFFF) | fast RAM: the cartridge's idle pages ("Idle cartridge pages given to fast RAM") |
-| $3B6000-$3B7FFF, $3C5000-$3C5FFF | after those (64 MB: $4443000-$4445FFF; RELEASE=1 $4450000-$4452FFF) | fast RAM: the Kickstart pages of the modules switched off ("Kickstart pages given to fast RAM"; the pages of 40.063) |
-| $353000-$356FFF | after those (64 MB: $4446000-$4449FFF; RELEASE=1 $4453000-$4456FFF) | fast RAM: the boot tables, lent from resident init up to the next ColdReboot ("Boot tables lent to fast RAM") |
+| $348000-$34CFFF (RELEASE=1 $33F000-$34CFFF) | after the last fast RAM (64 MB: $4440000-$4444FFF; RELEASE=1 to $444DFFF) | fast RAM: the cartridge's idle pages ("Idle cartridge pages given to fast RAM") |
+| $3B6000-$3B7FFF, $3C5000-$3C5FFF | after those (64 MB: $4445000-$4447FFF; RELEASE=1 $444E000-$4450FFF) | fast RAM: the Kickstart pages of the modules switched off ("Kickstart pages given to fast RAM"; the pages of 40.063) |
+| $353000-$356FFF | after those (64 MB: $4448000-$444BFFF; RELEASE=1 $4451000-$4454FFF) | fast RAM: the boot tables, lent from resident init up to the next ColdReboot ("Boot tables lent to fast RAM") |
 
 ### Mapping of chip pages, block and unused pages
 
@@ -117,10 +117,10 @@ The other modules hold no whole page.
   fast extent (memmap.h mm_give).
 - Count: from the cart/link.ld symbols vbr_tab and hibss, so it follows the cartridge's size.
 
-| Build (2026-12-26) | Pages | Addresses |
+| Build (2026-12-29) | Pages | Addresses |
 |---|---|---|
-| development | 3 | $F4A000-$F4CFFF |
-| RELEASE=1 | 16 | $F3D000-$F4CFFF |
+| development | 5 | $F48000-$F4CFFF |
+| RELEASE=1 | 14 | $F3F000-$F4CFFF |
 
 - RELEASE=1 links without the RAM log ring (link.ld BLOG_RING 0): nothing in that build writes or reads it, and the link stops if an object names blog_buf.
 - The link-time room (cart_room, the floor of make layouttest) stays the cartridge's: added code takes its pages from this count.
@@ -330,21 +330,21 @@ Taken back on 2026-12-24, 161,352 bytes in every image:
 
 ### The 1 MB block
 
-The block's parts ("Memory layout"; memmap.h; cart/link.ld), in bytes, development build and RELEASE=1 (nm, 2026-12-26):
+The block's parts ("Memory layout"; memmap.h; cart/link.ld), in bytes, development build and RELEASE=1 (nm, 2026-12-29):
 
 | Address | Part | Development | RELEASE=1 |
 |---|---|---|---|
-| $F00000 | cartridge code and constants (cart_start to ks_data) | 209,788 | 189,252 |
+| $F00000 | cartridge code and constants (cart_start to ks_data) | 218,776 | 198,180 |
 | | the ROM data area (ks_data, filled at image time) | 480 | 480 |
-| | data (cart_data to cart_data_end, .cartbss with it) | 616 | 560 |
-| | bss (to cart_bss_end) | 32,440 | 32,344 |
-| | data copy for ColdReboot (cart_copy) | 616 | 560 |
-| | RAM log ring (blog_buf, vecs.h BLOG_SIZE; link.ld BLOG_RING) | 32,768 | none |
+| | data (cart_data to cart_data_end, .cartbss with it) | 452 | 396 |
+| | bss (to cart_bss_end) | 32,464 | 32,364 |
+| | data copy for ColdReboot (cart_copy) | 452 | 396 |
+| | RAM log ring (blog_buf, vecs.h BLOG_SIZE; link.ld BLOG_RING) | 16,384 | none |
 | | crash record (crash_buf, crash.c struct crec) | 16,448 | 16,448 |
-| | alignment (16-byte steps, then to the page) | 1,756 | 2,020 |
-| $F48000 (RELEASE=1 $F3B000) | the page behind $BFF000 (cia_none_page) | 4,096 | 4,096 |
-| $F49000 (RELEASE=1 $F3C000) | the CPU's vector table (vbr_tab) | 4,096 | 4,096 |
-| $F4A000 (RELEASE=1 $F3D000) | pages holding nothing, up to $F4D000: given to fast RAM ("Memory layout") | 12,288 (3 pages) | 65,536 (16 pages) |
+| | alignment (16-byte steps, then to the page) | 1,264 | 1,592 |
+| $F46000 (RELEASE=1 $F3D000) | the page behind $BFF000 (cia_none_page) | 4,096 | 4,096 |
+| $F47000 (RELEASE=1 $F3E000) | the CPU's vector table (vbr_tab) | 4,096 | 4,096 |
+| $F48000 (RELEASE=1 $F3F000) | pages holding nothing, up to $F4D000: given to fast RAM ("Memory layout") | 20,480 (5 pages) | 57,344 (14 pages) |
 | $F4D000 | .hibss (vecs.h HIBSS), of 3,072 | 2,860 | 544 |
 | $F4DC00 | the Mac ROM's exception vectors (memmap.h MM_ROMVEC) | 1,024 | 1,024 |
 | $F4E000 | custom chip cells, CIA-A cells, CIA-B cells, zero page, scratch page | 20,480 | 20,480 |
@@ -353,7 +353,8 @@ The block's parts ("Memory layout"; memmap.h; cart/link.ld), in bytes, developme
 | $F7F000 | handoff page | 4,096 | 4,096 |
 | $F80000 | Kickstart (12,288 of it, 3 pages, given to fast RAM: "Memory layout") | 524,288 | 524,288 |
 
-The cartridge's room (cart_room, the build's "bytes free" line): 34,240 bytes, RELEASE=1 88,976 (the
+The cartridge's room (cart_room, the build's "bytes free" line): 21,728 bytes, RELEASE=1 58,928 on 2026-12-29, from 5,360 and 58,928 before the RAM log ring went from
+32 to 16 KB (diagnostics.md "RAM log"); earlier figures, first 34,240 and 88,976 (the
 renderer's tables are in exec memory, cart/vecs.c rnd_alloc; the Hardware Diagnostic and the file
 search are the menu module's, docs/bootmenu.md; the blitter's fast paths, CN1, about 1.7 KB for copies and 1.1 KB for D-only blits, and the longs with the copies' planner 1.4 KB more; RELEASE=1
 links without the RAM log ring; 4,352 and 66,560 with the save states' file slots, CN7, after the load of a picked
