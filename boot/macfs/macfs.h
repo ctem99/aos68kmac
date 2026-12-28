@@ -51,6 +51,7 @@ typedef unsigned long long u64;
 #define O_NORR      0x08   /* NORR: Rock Ridge names not used */
 #define O_NOJOLIET  0x10   /* NOJOLIET: Joliet names not used */
 #define O_QUIET     0x20   /* QUIET: a disk without a volume counts as no disk (another filesystem has the same drive) */
+#define O_NOICONS   0x40   /* NOICONS: Mac programs and their documents get no icon files (icons.c) */
 
 /* Block device: 512-byte blocks whatever the medium's own block size is */
 struct bdev {
@@ -70,13 +71,19 @@ struct ent {
 	u32 prot;                       /* P_ bits */
 	u32 ftype, fcreator;            /* Mac file type and creator, 0 = none */
 	u32 p1, p2;                     /* back end's own (ISO 9660: extent and its length) */
-	u8 isdir, fork, hasmeta, pad;   /* fork: 1 = the entry is a resource fork; hasmeta: prot and comment come from the metadata file */
+	u16 fflags;                     /* Finder flags of a Mac file */
+	u8 isdir, fork, hasmeta, pad;   /* fork: 1 = the entry is a resource fork, FORK_ICON = the icon made for the file; hasmeta: prot and comment come from the metadata file */
 	char name[108];                 /* AmigaDOS name, ISO Latin-1 */
 	char key[32];                   /* the name as the back end keeps it (HFS: Mac Roman) */
 	char comment[80];
 };
 
+#define FORK_ICON 2
+#define INFO      ".info"
+#define ICON_SIZE 2560                  /* bytes of every icon file made: more than any picture and path take (icons.c) */
+
 struct vol;
+struct icons;
 
 /* A known object: one per object and fork while a lock, an open file or a child refers to it */
 struct node {
@@ -114,6 +121,7 @@ struct fsops {
 	int lossy;                      /* names can lose characters on their way to ISO Latin-1: a name not found
 	                                 * by lookup is searched for in the directory's list */
 	int  (*order)(struct vol *v);   /* the changes so far go to the medium before any later one; the volume stays marked in use */
+	s32  (*catalog)(struct vol *v, u32 pos, void *buf, u32 len);   /* the catalog file of HFS and HFS+: bytes read, less only at its end */
 };
 
 /* UAE metadata file of a directory (WinUAE fsdb.cpp): 600-byte records */
@@ -163,6 +171,7 @@ struct vol {
 	u32 ch_age;
 	u32 exact[NEXACT];              /* directory IDs, the last NEXACT found exact */
 	int nexact, exact_next;
+	struct icons *icons;            /* what icons.c has found, 0 = nothing yet */
 	int be;                         /* the mounted back end: BE_HFS, or one in a load file of its own */
 };
 
@@ -193,7 +202,7 @@ struct rotext { const char *why, *help; };      /* why: the reason, in the brack
 
 struct ofile {
 	struct node *n;
-	void *fh;
+	void *fh;                       /* of an icon file: its content */
 	u32 pos;
 	u8 write, changed, pad[2];
 };
@@ -240,6 +249,13 @@ int  vfs_info(struct vol *v, u32 *total, u32 *used, u32 *bsize);
 int  vfs_relabel(struct vol *v, const char *name);
 int  vfs_path(struct node *n, char *buf, int len);
 u32  parse_opts(const char *s, int *part);
+
+/* icons.c */
+int  icon_wanted(const struct vol *v, const struct ent *e);
+void icon_ent(struct ent *e);
+int  icon_make(struct node *n, u8 *buf);
+void icons_seen(struct vol *v, struct node *dir, const struct ent *e);
+void icons_free(struct vol *v);
 
 /* charset.c */
 extern const u8 mac_to_latin[128];

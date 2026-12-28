@@ -94,6 +94,7 @@ static void to_ent(struct vol *v, hfs_catalog_keyed_record_t *r, const hfs_unist
 	e->mtime = amiga_time(v, r->file.date_content_mod, 1);
 	e->ftype = r->file.user_info.file_type;
 	e->fcreator = r->file.user_info.file_creator;
+	e->fflags = r->file.user_info.finder_flags;
 	e->prot = lock_bits(&r->file.bsd, r->file.flags & CRF_LOCKED);
 #ifdef HFSP_WRITE
 	if (p->w) { hw_size(p->w, e->id, 0, &e->size); hw_size(p->w, e->id, 1, &e->rsize); }
@@ -391,6 +392,21 @@ static void open_for_writing(struct vol *v)
 }
 #endif
 
+static s32 p_catalog(struct vol *v, u32 pos, void *buf, u32 len)
+{
+	struct pdata *p = v->fsdata;
+	hfs_extent_descriptor_t *ext = 0;
+	uint64_t got = 0, size = p->vol.vh.catalog_file.logical_size;
+	uint16_t n;
+	int err;
+	if (pos >= size) return 0;
+	if (len > size - pos) len = (u32)(size - pos);
+	if (!(n = hfslib_get_file_extents(&p->vol, HFS_CNID_CATALOG, HFS_DATAFORK, &ext, &p->cb))) return -1;
+	err = hfslib_readd_with_extents(&p->vol, buf, &got, len, pos, ext, n, &p->cb);
+	if (ext) hfslib_free(ext, &p->cb);
+	return err ? -1 : (s32)got;
+}
+
 static int p_info(struct vol *v, u32 *total, u32 *used, u32 *bsize)
 {
 	struct pdata *p = v->fsdata;
@@ -447,5 +463,5 @@ static void p_unmount(struct vol *v)
 
 const struct fsops hfsp_ops = {
 	"HFS+", p_mount, p_unmount, p_lookup, p_list, p_stat, p_open, p_close, p_read, WR(p_write), WR(p_setsize), WR(p_create),
-	WR(p_remove), WR(p_rename), WR(p_setdate), WR(p_settype), WR(p_flush), p_info, WR(p_relabel), 1, WR(p_order)
+	WR(p_remove), WR(p_rename), WR(p_setdate), WR(p_settype), WR(p_flush), p_info, WR(p_relabel), 1, WR(p_order), p_catalog
 };

@@ -110,6 +110,7 @@ static void to_ent(const hfsdirent *d, struct ent *e)
 	if (!e->isdir) {
 		e->size = (u32)d->u.file.dsize; e->rsize = (u32)d->u.file.rsize;
 		e->ftype = four(d->u.file.type); e->fcreator = four(d->u.file.creator);
+		e->fflags = (u16)d->fdflags;
 		if (d->flags & HFS_ISLOCKED) e->prot = P_WRITE | P_DELETE;
 	}
 }
@@ -449,6 +450,23 @@ static int h_order(struct vol *v)
 	return e;
 }
 
+/* Blocks still in the cache are written first, as for a long read (h_read) */
+static s32 h_catalog(struct vol *v, u32 pos, void *buf, u32 len)
+{
+	struct hdata *h = v->fsdata;
+	u32 size = (u32)h->vol->mdb.drCTFlSize, done = 0;
+	unsigned long lb, cnt;
+	if (h->fault || pos >= size) return 0;
+	if (len > size - pos) len = size - pos;
+	if (v->rw && b_flush(h->vol) == -1) return -1;
+	for (; done < len; done += (u32)cnt << 9) {
+		if (fork_run(&h->vol->cat.f, (pos + done) >> 9, &lb, &cnt) == -1) return -1;
+		if (cnt > (len - done) >> 9) cnt = (len - done) >> 9;
+		if (!cnt || v->dev->rw(v->dev, 0, v->pstart + (u32)lb, (u32)cnt, (u8 *)buf + done)) return -1;
+	}
+	return (s32)done;
+}
+
 static int h_info(struct vol *v, u32 *total, u32 *used, u32 *bsize)
 {
 	struct hdata *h = v->fsdata;
@@ -521,5 +539,5 @@ static void h_unmount(struct vol *v)
 
 const struct fsops hfs_ops = {
 	"HFS", h_mount, h_unmount, h_lookup, h_list, h_stat, h_open, h_close, h_read, h_write, h_setsize, h_create,
-	h_remove, h_rename, h_setdate, h_settype, h_flush, h_info, h_relabel, 1, h_order
+	h_remove, h_rename, h_setdate, h_settype, h_flush, h_info, h_relabel, 1, h_order, h_catalog
 };
