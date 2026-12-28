@@ -183,7 +183,7 @@ No filesystem runs before DOS. Sources of an image before DOS:
   | Files listed | named .adf (880 KB or extended), or of 901120 bytes; with name, size, volume and drawer |
   | Partitions | the boot partition (the first macscsi.device partition, DH0:, OFS or FFS); the Mac's HFS boot partition (the first Apple_HFS partition of the startup disk; ADFs can be copied there from Mac OS) |
   | Search | Whole Disk, or Folder (a path from the root such as Floppies or Floppies/Games, default Floppies; ghosted with Whole Disk), with or without Subdirectories |
-  | End of a search | after 10 seconds, 50000 block reads or 500 files, with a message on the page ("choose a Folder") |
+  | End of a search | after 10 seconds, 50000 block reads or 500 files, with a message on the page ("Folder is to be set") |
   | Search choice | stays across ColdReboot; Save writes it into the settings block (bootcfg.h) |
 
 - Access to the partitions, without DOS: the cartridge finds them and writes files back (cart/floppy/adffile.c: the AmigaDOS root block; the
@@ -221,14 +221,14 @@ with a data disk the start goes on from DH0:. Not used: a reserved area on the s
 
 ## The Mac's floppy drive
 
-Built-in drive of a Mac with a SWIM2 floppy controller, for PC and Mac disks. Installation: the extra Mac Floppy Drive (install.md "Extras"); on a
+Built-in drive of a Mac with a SWIM2 floppy controller, for PC and Mac disks. Installation: the extra Macintosh Floppy Drive (install.md "Extras"); on a
 volume image macfloppy/install.py after `make macfloppy`.
 
 | File | Function |
 |---|---|
 | DEVS:macfloppy.device (macfloppy/macfloppy.c) | unit 0, with the commands of trackdisk.device |
 | DEVS:DOSDrivers/PCFD | PC disks as PCFD:, by the L:CrossDOSFileSystem of the Workbench partition |
-| DEVS:DOSDrivers/MACFD | Mac disks as MACFD:, by L:MacFileSystem of the extra CD-ROM and Mac Volumes (cd-hfs.md) |
+| DEVS:DOSDrivers/MACFD | Mac disks as MACFD:, by L:MacFileSystem of the extra CD and Macintosh Volumes (cd-hfs.md) |
 | C:EjectFloppy and SYS:Tools/EjectFloppy | one program: the drive has no eject button |
 
 | Disk | Recording | Read, write | Format |

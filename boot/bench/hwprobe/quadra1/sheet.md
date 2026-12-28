@@ -81,7 +81,7 @@ partition and the drives record beside it (bootmenu.c, SaveSettings, line 3829).
 
 1. Size and depth the Mac has now: in a Shell `C:Search S:Probe/DAFB_default.txt "Frame buffer"` shows them, for example
    "640 x 480, 8 bit" (the report is from part A). Note them.
-2. The menu. Click "Hardware Options...". The button beside "Display Mode" shows "Automatic (Mac Default)". Each click on it
+2. The menu. Click "Hardware Options...". The button beside "Display Mode" shows "Automatic (Macintosh Mode)". Each click on it
    shows the next choice, for example "640x480 32 Bit". Click until it shows the **same size** with another depth (8 Bit, 16 Bit or
    32 Bit). Take no other size. If you clicked past it, click on: the list starts again.
 3. Click "Save". The first page comes back. Off and on, no button held.
@@ -91,7 +91,7 @@ partition and the drives record beside it (bootmenu.c, SaveSettings, line 3829).
    If the screen stays black or unreadable instead: off, note the depth, and leave the other parts: bring the card back. The
    setting is on the card only; without the card the Mac starts as before.
 5. Again from 2 for each other depth of the same size in the list; the depth the Mac had in part A is already measured.
-6. At the end: the menu, "Hardware Options...", Display Mode back to "Automatic (Mac Default)", "Save", off and on.
+6. At the end: the menu, "Hardware Options...", Display Mode back to "Automatic (Macintosh Mode)", "Save", off and on.
 
 ## D. Cache settings (two starts)
 
@@ -105,13 +105,13 @@ Here the button is **Use**: it counts for the next start by "Boot" only and noth
 
 ## E. Hardware test
 
-1. Off and on with the key D held down until a black screen with the line "Hardware test (Mac hardware, without AmigaOS)" is
+1. Off and on with the key D held down until a black screen with the line "Hardware test (Macintosh hardware, without AmigaOS)" is
    there. (If the Workbench comes: again, D pressed earlier.)
 2. Press Return, or wait: it starts by itself after 10 seconds. Do not press W: that is the floppy write test.
 3. Lines with PASS, FAIL and CHECK run through, with test pictures and tones between them. It takes some minutes. Note anything
    wrong in the pictures, and where the tones sounded.
    FAIL lines need no note: they are in the report.
-4. At the end it says "Report written: Hardware test.txt" and "Done. A key or the mouse button restarts the Mac." Press a
+4. At the end it says "Report written: Hardware test.txt" and "A key or the mouse button restarts the Macintosh." Press a
    key. If it says "Not written: report": note the words in the brackets.
    Nothing new for 15 minutes: note the last line, off and on, go on with the next part.
 

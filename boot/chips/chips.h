@@ -23,6 +23,9 @@ struct cev { u16 line, reg, val; };     /* reg: bits 8-1 the register, bits 15-9
 #define EV_BIG 17920                            /* moves of a frame at most (cart/vecs.c rnd_alloc) */
 struct evl { u32 n; struct cev e[1]; };         /* a list of them (ch_ops cw_merge) */
 
+/* the display window from a line on, in lores pixels of Denise's counter: [hs, he) but for [g0, g1); hs = he: closed (ch_ops dw_run) */
+struct dw_run { short line, hs, he, g0, g1; };
+
 /* a copper list kept (cart/vecs.c "Copper list reuse") */
 #define CL_K 9                                  /* words of the key */
 #define CL_RN 8                                 /* runs of the list kept (more: the list is not kept) */
@@ -106,10 +109,16 @@ struct ch_cart {
 	int (*m16_fill)(unsigned int d, unsigned int v, unsigned int n, unsigned int h, unsigned int bpr);     /* move16.h */
 	int (*aga_setcol)(unsigned int *pal, unsigned int n, unsigned short v, unsigned short bplcon3, unsigned short bplcon2);
 	unsigned int (*ecs_shres24)(unsigned int rgb, int lo);
+	/* colours on 8-bit video */
+	const unsigned char **clut_inv;                 /* ch_ops hp_inv while the frame's palette is in the CLUT, else 0 */
+
 	/* the border */
 
 	/* the display window */
 	int *idl_left;                                  /* so many idle frames from now one goes through its lines all the same; 0: none */
+
+	/* the board's picture or the chips' (p96/front.h) */
+	unsigned int *cop_st;                           /* the copper's list */
 
 	/* colours within a line */
 	unsigned int **rgbl;                            /* a line of long pixels, and free for the border when the frame is drawn */
@@ -160,6 +169,13 @@ struct ch_cart {
 struct ch_ops {
 	void (*cw_write)(unsigned int off, unsigned short v);           /* the first entry (cart/cart.S cpu_write): custom_write for a write of the CPU, $08E-$095 or from $0E0 on */
 
+	/* colours on 8-bit video: the palette of a frame whose own the CLUT cannot hold; bd_runs makes it */
+	const unsigned char *hp_inv;                    /* a colour of 5 bits a gun (x1555) to its entry */
+	const unsigned int *hp_clut;
+	void (*hp_ham)(unsigned char *p, int skip, int w, int nsp, const unsigned int *lp, int ham8);        /* a HAM line's w pixels behind skip, with its sprites, to entries */
+	void (*hp_see)(const unsigned char *p, int n, const unsigned int *lp, int ehb);      /* another line's n indexes of the palette lp, not drawn yet */
+	void (*mx_dec)(unsigned char *p, int n, const unsigned int *lp);        /* super-hires 2:1: 2 n pixels mixed in pairs, entries (lp: indexes for lp) */
+
 	/* the border: COLOR00 and BRDRBLNK line by line */
 	unsigned int (*row)[2];                         /* each Mac row's border: the pixel left and right of the picture, BD_NONE: not known */
 	int (*bd_runs)(const struct cev *ev, unsigned int nev, const unsigned short *r, int direct, unsigned int dm);  /* the scanned frame's colours; 1: rows to fill */
@@ -167,7 +183,13 @@ struct ch_ops {
 	void (*bd_fill)(const int *map, int full);      /* the frame is drawn: its border, where it differs; its place (dw_line) */
 
 	/* the display window */
-	const int *(*dw_line)(int at, int wd, int xs, int s);   /* a line's place on the Mac screen: {ox, cx, wd} (chips.c) */
+	const int *(*dw_line)(int at, int wd, int xs, int s, int over);         /* a line's place on the Mac screen: {ox, cx, wd} (chips.c) */
+	void (*dw_scan)(const struct cev *ev, unsigned int a, unsigned int b, const unsigned short *r, unsigned int dm);
+	                                                /* the scanned frame's windows; ev[a, b): from the first move of DIWSTRT, DIWSTOP or DIWHIGH to the last */
+	const struct dw_run *dw_run;                    /* they: from line to line, behind the last one a line that no frame has */
+
+	/* the board's picture or the chips' */
+	int (*rf_look)(unsigned int dm);                /* before each render, dm DMACON: may change RTGINFO[6]; 1: the picture shown was switched since the last one */
 
 	/* colours within a line */
 	struct lcol *lcol;                              /* the moves of colours on a line, LCOL_N (vecs_render) */

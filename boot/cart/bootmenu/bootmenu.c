@@ -365,10 +365,9 @@ static VOID  Places(VOID);
 #define MSG_HWD                "Hardware Diagnostic..."      /* machine reports, level 2 (cart/diagrun.c) */
 #define MSG_CHK                "Full Check..."               /* Full Check, Mac part at the next Mac startup (docs/diagnostics.md "Full check") */
 #define MSG_CHK_TITLE          "Full Check"
-#define MSG_CHK_TEXT1          "The Mac restarts and runs the Mac part of the Full Check"
-#define MSG_CHK_TEXT2          "before AmigaOS starts; HWProbe VALIDATE PENDING in"
-#define MSG_CHK_TEXT3          "S:User-Startup then runs the AmigaOS part."
-#define MSG_CHK_TEXT4          "Both parts go to Full check.txt on the boot disk."
+#define MSG_CHK_TEXT1          "Macintosh part: after the restart, before AmigaOS starts"
+#define MSG_CHK_TEXT2          "AmigaOS part: HWProbe VALIDATE PENDING in S:User-Startup"
+#define MSG_CHK_TEXT3          "Report: Full check.txt on the boot disk"
 #define MSG_CHK_RESTART        "Restart"
 #define MSG_CHK_NOTAB          "Not written: report table (not on the boot disk)"
 #define MSG_HWD_TITLE          "Hardware Diagnostic"
@@ -384,7 +383,7 @@ static VOID  Places(VOID);
 #define MSG_HW_CHIPSET         "Chip Set"
 #define MSG_HW_AGNUS           "Agnus"
 #define MSG_HW_CDAUDIO         "CD Audio"
-#define MSG_HW_CDMAC           "Mac Sound"
+#define MSG_HW_CDMAC           "Macintosh Sound"
 #define MSG_HW_CDDRIVE         "CD-ROM Drive"
 #define MSG_HW_ORIGINAL        "OCS"
 #define MSG_HW_ECS             "ECS"
@@ -438,8 +437,8 @@ static VOID  Places(VOID);
 #define MSG_PK_SEARCHING       "Searching... %ld found"
 #define MSG_PK_FOUND           "%ld found"
 #define MSG_PK_NONE            "Nothing found"
-#define MSG_PK_STOPPED         "Search stopped after %ld seconds, %ld found: choose a Folder"
-#define MSG_PK_FULL            "Search stopped at %ld found: choose a Folder"
+#define MSG_PK_STOPPED         "Search stopped after %ld seconds, %ld found: Folder is to be set"
+#define MSG_PK_FULL            "Search stopped at %ld found: Folder is to be set"
 #define MSG_MEM_TITLE          "Memory Options"
 #define MSG_MEM_INSTALLED      "Installed RAM"
 #define MSG_MEM_MAXIMUM        "Maximum (%s)"
@@ -480,9 +479,9 @@ static VOID  Places(VOID);
 #define MSG_HW_MINIMUM         "Minimum"
 #define MSG_HW_STANDARD        "Standard"
 #define MSG_HW_DISPLAY         "Display Mode"
-#define MSG_HW_MACMODE         "Mac Default"
-#define MSG_HW_DISPLAY_INFO    "(Display Mode: used at the next Mac startup after Save)"
-#define MSG_HW_DISPLAY_INFO2   "(Display Mode, Chip Set Display: used at the next Mac startup after Save)"
+#define MSG_HW_MACMODE         "Macintosh Mode"
+#define MSG_HW_DISPLAY_INFO    "(Display Mode: used at the next Macintosh startup after Save)"
+#define MSG_HW_DISPLAY_INFO2   "(Display Mode, Chip Set Display: used at the next Macintosh startup after Save)"
 #define MSG_HW_NONVRAM         "(CD32 saved games are lost at a restart: no file \"CD32 NVRAM\" on the boot disk)"
 #define MSG_HW_UPDATES         "Display Updates"
 #define MSG_HW_EVERY           "Every Frame"
@@ -534,7 +533,7 @@ static VOID  Places(VOID);
 #define MSG_PROF_DEFAULT       "Set As Default"
 #define MSG_PROF_MARKDEF       " (Default)"
 #define MSG_PROF_MARKUSE       " (In Use)"
-#define MSG_PROF_INFO          "(Number keys 1-8 held at startup choose a profile)"
+#define MSG_PROF_INFO          "(Number keys 1-8 held at startup: Profile)"
 #define MSG_PROF_FULL          "Not saved: profile (8 profiles on this disk)"
 #define MSG_PROF_NONAME        "Not saved: profile (no name)"
 #define MSG_PROF_IOERR         "Not written: profile (disk error)"
@@ -543,7 +542,7 @@ static VOID  Places(VOID);
 #define MSG_KF_TITLE           "Kickstart Options"
 #define MSG_KF_LIST            "Kickstart                       Version               "
 #define MSG_KF_BUILTIN         "Built-In"
-#define MSG_KF_INFO            "(Built-In or a file of Devs/Kickstarts on the AmigaDOS boot partition)"
+#define MSG_KF_INFO            "(Files: Devs/Kickstarts on the AmigaDOS boot partition)"
 #define MSG_KF_NOLIST          "Not listed: Kickstart files"
 #define MSG_KF_NOTFOUND        "Not found: %s"
 #define MSG_KF_NOTUSABLE       "Not usable: %s"
@@ -1724,7 +1723,7 @@ struct mm_tab t;
 
 static __attribute__((noinline)) VOID FullCheckPage(struct GlobalData *gd, STRPTR note)
 {
-static STRPTR    text[] = { MSG_CHK_TEXT1, MSG_CHK_TEXT2, MSG_CHK_TEXT3, NULL, MSG_CHK_TEXT4, NULL };
+static STRPTR    text[] = { MSG_CHK_TEXT1, MSG_CHK_TEXT2, NULL, MSG_CHK_TEXT3, NULL, NULL };
 struct NewGadget ng;
 UWORD            i, y = PageTop(7 * 12) + 7;        /* these lines and the note, 12 apart */
 

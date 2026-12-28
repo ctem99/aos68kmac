@@ -15,13 +15,13 @@ Loader:
 |---|---|
 | stage1.S | boot blocks: read of the payload, call of stage 2 |
 | gate.c, divmul.c | 68000 code at the start of stage 2: model check, message on other Macs |
-| stage2.c, stage2.S, stage2.ld, bootcfg.c, s2prof.c, mactrap.inc | stage 2: machine facts, boot settings, Mac profile, memory layout, takeover |
+| stage2.c, stage2.S, stage2.ld, bootcfg.c, s2prof.c, mactrap.inc | stage 2: machine facts, boot settings, Macintosh profile, memory layout, takeover |
 | s2video.c, s2video.h, boards.h | stage 2: opening and mode of the Mac's further displays; their records for Picasso96 and Hardware Options |
 | s2pad.c, pad/pad.h | stage 2: search for ADB game pads, switch to pad mode; pad types, hand-over to the cartridge |
 | s2boing.c | stage 2: countdown picture (docs/loader.md "Use") |
 | memmap.h, autocfg.h, bootcfg.h, caps.h, report.h, hwctx.h, sccclk.h | shared formats: memory layout, Automatic settings, settings block, capability table, report table, hardware test hand-over, TRxC clock measurement |
 | macdrv/ | Mac disk driver of the driver partition |
-| hwtest/ | hardware test and Mac part of the Full Check, without AmigaOS |
+| hwtest/ | hardware test and Macintosh part of the Full Check, without AmigaOS |
 
 Cartridge and modules. Modules: files on the startup disk, loaded into fast RAM.
 
@@ -144,7 +144,7 @@ Trace scan: every output of a release build. A hit fails the build (docs/release
 | docs/ahi.md | AHI output on the Mac's sound chip: driver, path to the mixer, buffer and rate, check | ahi/, the hook in cd32/cdda.h |
 | docs/network.md | SANA-II drivers of the Ethernet port and of the BlueSCSI's Wi-Fi, choice between them, DP83932 facts, DMA and the data cache | net/, network drivers, AmiTCP |
 | docs/install.md | installer CD layout (mkcd.py), extras, installer, installation on the host | mkcd.py, extras.py, mkdisk.py, amiga/extras.c, amiga/installer.c, install scripts |
-| docs/diagnostics.md | HWProbe, machine reports (Mac profile, crash capture, diagnostic run, snapshot), Full Check, hardware test, status overlay, RAM log, network console | bench/hwprobe/, s2prof.c, cart/crash.c, cart/diagrun.c, hwtest/, report.h, reports.py, netlog.py |
+| docs/diagnostics.md | HWProbe, machine reports (Macintosh profile, crash capture, diagnostic run, snapshot), Full Check, hardware test, status overlay, RAM log, network console | bench/hwprobe/, s2prof.c, cart/crash.c, cart/diagrun.c, hwtest/, report.h, reports.py, netlog.py |
 | docs/bench.md | qemu build, test volume, bench command, second display | qemupatches/, qemu.py, bench/nubusrom/ |
 | docs/test-results.md | test machine, test totals, speed and memory figures | |
 | docs/release.md | -DRELEASE, trace scan, image tool, releases | release builds, scan.py and its lists |

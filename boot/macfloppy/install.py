@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""install.py <hdf> [--write] [--build DIR]: the Mac's own floppy drive on an AmigaOS volume image, for PC and Mac disks.
+"""install.py <hdf> [--write] [--build DIR]: the Macintosh's own floppy drive on an AmigaOS volume image, for PC and Macintosh disks.
   Devs/macfloppy.device            the drive as a trackdisk-like device (macfloppy.c)
   C/EjectFloppy                    the command that puts the disk out: the drive has no button for it (ejectfloppy.c)
   Tools/EjectFloppy (+ .info)      the same program as a Workbench tool, with the icon of the volume's
                                    System/NoFastMem.info (amiga/install.py tool_icon)
   Devs/DOSDrivers/PCFD (+ .info)   PC disks, by the system's own L:CrossDOSFileSystem
-  Devs/DOSDrivers/MACFD (+ .info)  Mac disks, by L:MacFileSystem (cdfs/install.py puts it on the volume); QUIET: a disk without a
-                                   Mac volume counts as no disk, so that a PC disk has one icon. Read only; with --write
+  Devs/DOSDrivers/MACFD (+ .info)  Macintosh disks, by L:MacFileSystem (cdfs/install.py puts it on the volume); QUIET: a disk without a
+                                   Macintosh volume counts as no disk, so that a PC disk has one icon. Read only; with --write
                                    HFS disks take writes
 The stock Startup-Sequence mounts the entries at every boot (C:Mount DEVS:DOSDrivers/~(#?.info)); Activate = 1 starts
-each filesystem at mount, so a disk shows up on Workbench. On a Mac without such a drive, or in an emulator without
+each filesystem at mount, so a disk shows up on Workbench. On a Macintosh without such a drive, or in an emulator without
 one, the device does not open and both stay without a disk. Icons of the entries: the disk's own
 DEVS:DOSDrivers/PIPE.info without tooltypes. --build: the build directory (default ../out; make macfloppy).
 Written in this process through amitools' Python modules (../amivol.py).
@@ -59,7 +59,7 @@ def install(vol, build=BUILD, write=False):
     for f in (device, eject):
         if not os.path.exists(f): raise amivol.VolError('Not found: %s (make macfloppy)' % f)
     icon = vol.delete_tooltype(vol.read(PIPE), 'ACTIVATE')
-    print('Mac floppy drive%s:' % (', HFS disks writable' if write else ''))
+    print('Macintosh floppy drive%s:' % (', HFS disks writable' if write else ''))
     put(open(device, 'rb').read(), 'Devs/macfloppy.device')
     program = open(eject, 'rb').read()
     put(program, 'C/EjectFloppy')

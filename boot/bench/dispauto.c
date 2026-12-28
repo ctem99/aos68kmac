@@ -150,10 +150,10 @@ s32 rt_main(void)
 	keep = *c_div;
 	phase("every frame, light", 1, LIGHT, 1);
 	phase("every frame, heavy", 1, HEAVY, 1);
-	phase("automatic, heavy", 3, HEAVY, 2);
+	phase("automatic, heavy", 3, HEAVY, 5);
 	phase("automatic, light", 3, LIGHT, 1);
 	phase("every frame, rows", 1, ROWS, 1);
-	phase("automatic, rows", 3, ROWS, 2);
+	phase("automatic, rows", 3, ROWS, 3);
 	phase("every second frame, heavy", 2, HEAVY, 2);
 	phase("every second frame, light", 2, LIGHT, 2);
 	*c_div = keep;

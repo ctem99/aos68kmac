@@ -93,8 +93,8 @@ static struct GfxBase *GfxBase;
 /* ---- strings ---- */
 enum { S_NO_EXT, S_SMALL, S_NO_MEM, S_NOT_ADDED, S_END };
 static const char *const str[] = {
-	[S_NO_EXT] = "no Kickstart extension with a Mac display",
-	[S_SMALL] = "the Mac display's size is out of the chip set's range",
+	[S_NO_EXT] = "no Kickstart extension with a Macintosh display",
+	[S_SMALL] = "size of the Macintosh display out of the chip set's range",
 	[S_NO_MEM] = "no free memory",
 	[S_NOT_ADDED] = "Not added: MacChipset (",
 	[S_END] = ")\n",

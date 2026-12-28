@@ -179,7 +179,7 @@ table", at address 0 as on a 68000.
   (cleared by BCLR). Pages outside the regions, or without that memory: M alone, as before. chip_mod_pages(lo, hi, bm) is
   mb_take for the diagnostic table's user: bench/traptest and HWProbe SPEED reach it there (D_FN_MOD_PAGES) and
   take no page from the renderer or rtg_shadow.
-- When a frame is drawn (cart/vecs.c render_ok, the VIA1 tick): once a frame or every second frame (Display Updates;
+- When a frame is drawn (cart/vecs.c render_ok, the VIA1 tick): once a frame, or with frames left out (Display Updates;
   Automatic by the render time: docs/bootmenu.md "Display Updates Automatic"), at a tick that
   interrupted code below Amiga level 3 with VERTB taken (after graphics' VBlank server: laced views), and only once
   the program the vertical blank woke has changed its copper list: the CPU waits in STOP (exec's idle loop; the word
@@ -193,25 +193,34 @@ table", at address 0 as on a 68000.
   reuse could match, and the frame after it again; which frames that hit depended on the memory layout (HWProbe
   SPEED's hires HAM8 scrolling frame 31085-35429 or 93817-97023 us at 56-128 MB). Since, 31007-31092 us at
   56-128 MB, and every render of a line scroll is reused in every mode (a record of each render's reuse decision).
-  On VBR 0 a render that ran into the next frame, with the beam (VPOSR, VHPOSR) read by the program since the render
-  before, leaves that frame undrawn (cart/vecs.c beam_rd): the renders start at the same line each frame, so one of
-  nearly a frame left a program that polls the beam with its interrupts off the same few lines every frame (WHDLoad
-  20.1's takeover waits for V8 set, then clear: it saw lines 29-40 only and waited for ever, test whdload_wbs).
-  A render that ends within its frame hides the same lines each time too. So a program below level 3 that only polls the beam
-  gets every 17th frame undrawn (cart/vecs.c beam_n): Lemmings waits for one line so.
-  Counted as such a program: one that took the machine over, and the system's code while INTENA's master bit is off (exec's Disable()).
-  timer.device of the AROS ROM waits in Disable() for line 0. A tick comes at each frame's line 0, and with no display the render starts
-  in it: with lines 0 to 12 hidden in every frame it saw lines 17 to 311 only and waited for ever.
-  One frame in 17 is too few for a program whose interrupt handlers blit, for the CPU does the blits here, inside the handler: Alien
-  Breed 3D II's fades wait for lines 128-144 once a step, and renders of 2.8 frames with a chain of three blits of some 100 lines
-  each kept them off those lines for up to 34 s. After a render that ran into the next frame, a program below level 3 that still
-  stands at its beam poll gets up to three frames more undrawn, until a tick finds it elsewhere or it was found at the poll in
-  each sixteenth of the frame (cart/vecs.c beam_hold).
-  The filling of the Mac's sound chip hides lines as well, 20 and more in a row (some 5 ticks of mixing). qemu's audio timer asks
-  for it every 10 ms, half a PAL frame, so it lay on the same lines for 40 frames and more, drawn or not: Worms waits for
-  line 240, gives up after 30,000 reads of the beam and stopped with its own error. While the beam is polled, two fillings
-  start at once and the next two 8 ticks later (cart/devices/audio.c macaudio_tick). The sound chip has 23 ms left when it asks.
-  Test vbr0 checks both: with a word-long loop on four channels a line off the picture went unread for 73 frames, now for 5.
+- A program that waits for a line of the beam (VPOSR, VHPOSR) below level 3 (cart/vecs.c beam_see, beam_lag; rnd_go, RND_PART). Renders, ticks, fillings of
+  the sound chip and the blits of a handler, which the CPU does here, stop the program for up to several frames. The position it reads stops with it:
+
+  | Subject | Rule |
+  |---|---|
+  | position read | the beam less the time the program stood still since it began to poll |
+  | catching up | each round of the loop (a read at the PC of the one before or above it) finds the beam at least a line further, so no line is left out; a frame behind, it goes on at the same line of the next one |
+  | end of the poll | half a millisecond of the program's own time and four ticks below level 3 without a read: the beam as it is |
+  | render over such a program, or one that polls INTREQR | in parts of 24 lines (1.5 ms); the next one when the program has caught up, after 40 lines at most; none in a frame's last 48 lines, where a program writes what is for the next frame |
+  | code at level 3 or above; a program's own beam (VARBEAMEN) | the beam as it is |
+
+  Lines are read late by a part of a render, not left out. Frames of CIA-A's TOD for 200 waits (qemu, -icount shift=5, 640 x 480 in 8 bits, each frame drawn whole):
+
+  | Wait | hires, 4 planes, before | now | hires HAM8, before | now |
+  |---|---|---|---|---|
+  | line $90, no interrupts | 453 | 200 | 1,371 | 200 |
+  | line $90, VERTB served | 642 | 200 | 781 | 201 |
+  | a line change followed by line 0 | 719 | 200 | 1,552 | 200 |
+  | V8 set, then clear | 417 | 200 | 691 | 201 |
+  | VERTB in INTREQR | 298 | 200 | 1,299 | 200 |
+  | line 290 | 550 | 200 | 701 | 201 |
+  | lines 128-143, three blits of 100 lines in every second VERTB handler (100 waits) | 201 | 100 | 395 | 100 |
+
+  Line $90 is read 5 to 24 lines late on the average and 43 at most, line 290 one line at most. With word-long loops on four channels (started from the
+  Mac ROM) 200 waits for line 240 take 201 frames, 315 before; of 60,000 lines read one after the other none is left out.
+  A read of VHPOSR takes 14.7 us in qemu, 12.0 before (HWProbe SPEED).
+- LOF in VPOSR goes over with the line: at line 0 also before the tick has ended the frame, and for a program behind the beam at its own line 0 (cart/vecs.c
+  LOF_OTHER). Before, 137 of 331 frames of an interlaced picture began with the last one's LOF for a program that read VPOSR in a loop.
 - The beam (cart/vecs.c beam_set; HRM Appendix C "New BEAMCON0 Register", "Multi-Sync and Bi-Sync Monitors"): PAL,
   313 lines of 227 colour clocks (a long field: VPOSR LOF set, below), 50.135 VIA clocks a line (49.92 Hz), unless an ECS
   or AGA Agnus is presented and BEAMCON0 says otherwise. BEAMCON0 takes effect when written (custom_write); its PAL
@@ -609,7 +618,7 @@ table", at address 0 as on a 68000.
   | Beginning and end of LACE | screen filled, both fields drawn anew |
   | LOF standing (lof_w): LACE off at the frame's end, whatever the list set further up, or LOF written back by VPOSW in every frame | as without LACE: all fields lie on the same rows |
   | Frame left undrawn, the next one due in its place, two in a row at most | begun in a render with VERTB's interrupt off; VERTB taken later than line 21; the field drawn last again |
-  | 8-bit screen, fields with colours of their own | fixed colour table (fld_clut); with the same colours the CLUT. A palette change that reaches the two fields one after the other: CLUT |
+  | 8-bit screen, fields with colours of their own | one palette made for both (fld_clut, "Colours on 8-bit video"); with the same colours the CLUT. A palette change that reaches the two fields one after the other: CLUT |
   | Border colours | rows of both fields from the list of the frame drawn (chips/chips.c bd_draw) |
   Measured (HWProbe SPEED, hires 16 colours, qemu -icount, two runs a build, 2026-12-26; before: both fields drawn in each render from one list):
   | Render | Before | After, a field |
@@ -632,7 +641,10 @@ table", at address 0 as on a 68000.
   one Mac pixel a lores pixel, as before, such a game was half as wide as it should be.
 - CLXDAT bit 0 (bitplane collision) from every shown line, also the lines a frame does not draw: with no plane
   enabled in CLXCON every shown line sets it; else each line is kept for it (Collisions on demand) and looked at
-  when CLXDAT is read, until one matches. A frame that draws no line (M bits) thus still sets it.
+  when CLXDAT is read, until one matches. A frame that draws no line (M bits) thus still sets it. A pixel of the
+  open window behind the fetch is 0 and counts; lines without bitplane fetch, and the window before the line's first BPL1DAT, do not (vAmigaTS
+  Denise/Sprites/collision sprcollbrd1 and sprcollbrd2, six photographs of an A500, an A500+ and an A1200; WinUAE drawing.cpp, bpl1dat_trigger). A line
+  whose window lies beside the Mac's picture has its collisions once the program has read CLXDAT; before that nothing is spent on it.
 - Two playfields with a scroll of their own (BPLCON1 PF1H and PF2H differ): the rows of the even planes are shifted by longs
   into line with the odd ones (cart/vecs.c pl_shift), and one conversion makes the line; no second conversion and no merge of
   the two pixel by pixel. The shifted rows stand in the renderer's line of 24-bit pixels, which is not in use yet. With a
@@ -647,15 +659,22 @@ table", at address 0 as on a 68000.
   drawing.cpp sprites_hidden). Before, the window was narrowed by the delay: with DDFSTRT $38 and scroll 15 (Cannon
   Fodder in play, DIW $3081/$10C1, BPLCON1 $00FF) 15 pixels were cut off at the left, and a third of the 48-pixel side panel of
   sprites 2-7 at H $80, $90 and $A0 with them, and a scroll moved the window instead of the pixels. A window wider than the
-  screen, or open to the line's end, is still limited to the fetch, now by the place without a delay (whole words of delay
-  kept at its right). On a screen of 640 pixels or more every lores window is doubled, one wider than half the screen cropped evenly, as hires
+  screen, or open to the line's end, is shown whole too: colour 0 of the playfield and sprites behind the fetch, as far as the
+  screen has room. Its place and scale go by the fetched part (whole words of delay and the wait for the fetch grid kept at its right), so that
+  a scroll does not move the picture; what lies behind that and right of the screen is not made. Under a variable beam, and without the module,
+  the window ends with the fetched part. On a screen of 640 pixels or more every lores window is doubled, one wider than half the screen cropped evenly, as hires
   overscan is (games batches 2 and 3); before, Project-X (334 pixels) and Agony's title (343) stood 1:1 on half the screen. Lines with blank pixels are
   reused by Scrolling in place only. Check: test windows ("scrolled window", "overscan window").
-- Display window edges (cart/vecs.c vecs_render): a horizontal stop at or below the start, or past 455, is not met
-  after the start on the line (the counter runs from 2 to 455 lores pixels; the window flip-flop set where it equals
-  the start, cleared where it equals the stop: Minimig Denise.v, WinUAE drawing.cpp calchdiw), so the window runs
-  to the line's end, and on the lines after its first also from 2 up to the stop (past 455: the whole line), shown
-  where that part lies in fetched pixels (the closed part between as colour 0). A screen wider than its display
+- Display window edges (chips/chips.c dw_scan): a flip-flop, set where the horizontal counter, 2 to 455 lores pixels on a line, equals
+  the start, cleared where it equals the stop, the start first at one place, and left as it is at a line's end (Minimig rtl/denise.v
+  307-318, WinUAE drawing.cpp do_hstrt_aga, do_hstop_aga). A stop at or below the start, or past 455, is not met after the start: the
+  window runs to the line's end and on the next line from 2 up to the stop (past 455: the whole line), the vertical window's first line
+  included. A start of 0, 1 or past 455 opens nothing, but on OCS: Denise's counter is not set back on the first lines of a frame there and meets
+  each value, so that DIWSTRT $2801 with DIWSTOP $30FF is open from line to line (Minimig rtl/agnus.v 512; vAmigaTS Agnus/DIW/OLDDIW diw10).
+  DIWSTRT, DIWSTOP and DIWHIGH count from the colour clock behind their move's (`ev_clk`; vAmigaTS Denise/DIW/DIWH minmax3).
+  dw_scan follows the flip-flop through the lines of a scanned frame and notes each window that differs from that of the line before
+  (dw_run, 640 at most); vecs_render lays a line out by it. A line has one closed part, the widest; it is colour 0 without sprites. Cost: 0.08 ms
+  a scanned frame of 300 moves. Without the module a line has its own registers' window, open to its end. A screen wider than its display
   gets such a stop: Intuition's DIWSTOP past $1FF, its H8 cleared by DIWHIGH (HWProbe SPEED's scrolling screens:
   DIWSTRT $2C81, DIWSTOP $390A, DIWHIGH $0100). The " diw " of the "[vecs] frame" line also shows DIWHIGH's cell, the
   "[vecs] aga line" DIWSTRT/DIWSTOP of the first shown line.
@@ -814,7 +833,7 @@ table", at address 0 as on a 68000.
   another copper list, asks for the way out, taken before the render's next line. The tick the render was begun in ends there and
   dispatches as any other: the handler has the program's stack and frame, and may switch tasks or never return. A later tick goes on with
   the render: below level 3 with nothing due, after 8 lines all the same, and at level 3 or above after 320 lines. Before that the program has a tick's
-  time behind each level 3 handler (l3_seen), and one that polls the beam below level 3 sees it go on for up to 320 lines in each render (rnd_go, rnd_see).
+  time behind each level 3 handler (l3_seen). A program that waits for a line, or polls INTREQR, has the render in parts ("A program that waits for a line").
 
   | Shared with the program's code meanwhile | Rule |
   |---|---|
@@ -1214,7 +1233,7 @@ every tick it cost a program without Akiko 1,050 ns of a tick's 24,000 and 500 n
   (READ CD, 2352 bytes) into a ring (Akiko 16 sectors, one a tick; cd.device 64, 16 at once) and the mixer adds them to Paula's
   sound (cart/devices/audio.c mix; the player is found through the handoff page's CDDA_SLOT). A track at full scale is as loud as
   two of Paula's voices of a side at full volume (MAME's mixture). The position told to the program is the sector the mixer is at.
-  Hardware Options, CD Audio: Automatic (Mac Sound) or CD-ROM Drive, which puts the drive's own PLAY AUDIO first, heard at its
+  Hardware Options, CD Audio: Automatic (Macintosh Sound) or CD-ROM Drive, which puts the drive's own PLAY AUDIO first, heard at its
   output only (HWINFO[17] bit 5). A way the drive refuses is followed by the other; when it refuses both, the play runs silent: position,
   subcode and end are counted. A pause ends up to 25 ms late, by what the sound chip's FIFO holds. A real drive's seek, and what the
   transfer costs on a real Mac, are not measured. Legends' music, 258 s in qemu, is its disc's track 2 (envelope and samples compared).
@@ -1340,6 +1359,10 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   Mac column, the pixels cropped at the left and those shown; dw_end, when the frame is drawn, works out the picture's move for the next one.
   Cost (HWProbe SPEED as below, two runs before, two after): a frame that goes through its lines about 0.1 ms more, some nine instructions
   a line (lores 32 colours unchanged with the rolling band 3.07 -> 3.16 ms, a scrolled frame 8.50 -> 8.61); an idle frame the same (220 us a render).
+- The window's flip-flop (dw_scan, the pixels behind the fetch): an unchanged frame 0-2 us, a scrolled one 0.12-0.18 ms of 16.2 to 22.7
+  (lores 32 colours 16.31 -> 16.46, hires 16 16.20 -> 16.32, HAM8 22.68 -> 22.92; lores 256 colours 20.60 -> 21.07), a full redraw at most 1.3 %
+  (lores 256 colours 59.41 -> 60.18; HWProbe SPEED as below, two runs before, two after, alike). The rows a scroll keeps are as many as before (46 of 48 frames reused). A frame scanned again
+  0.08 ms for a list of 300 moves.
 - The border's cost (HWProbe SPEED in qemu, 32 ns an instruction, 640x480 at 8 bits; three runs before, two after): an unchanged frame
   0-2 us, one step of the timer (219 us a render before and after on lores 32 colours, 280 on hires 16); a scrolled frame, whose
   copper list is new, 0.05 ms of 8.5; a full redraw 0.1-0.2 ms (lores 32 colours 34.09 -> 34.21 ms, HAM8 74.96 -> 75.12); with
@@ -1355,12 +1378,53 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   Denise/Registers/COLOR rulevern), so there a lores line with such moves is drawn with twice the pixels.
   A move in the last 16 lores pixels counts for the next line, as all registers' do, but carries its place (chips.h EV_LATE, EV_PL): lc_set
   shows a colour's in the last pixels of its line, bd_runs in the border. lc_top gives the frame its first palette when the first line with colours changes some
-  within it. On an 8-bit screen the frame CLUT has all these colours when they fit, else the line is shown in RGB332.
+  within it. On an 8-bit screen the frame CLUT has all these colours when they fit, else the line is shown in the palette made for the frame (Colours on 8-bit video, below).
   Not shown: a late colour on the picture's last line when no other colour changes in the picture.
   Cost (qemu, 32 ns an instruction, 640x480 at 8 bits, every frame drawn whole, the renderer's own time a frame; before -> after): 40 moves
   of COLOR00 on each of 256 lines 255 -> 295 ms, of which the lines 98 -> 141; the same without bitplanes, one colour a line before, 98 -> 173; 22
   colours on each line of 5 planes, half of them within it, 146 -> 196. A drawn line without such moves takes 7,092 instructions, before 7,055 (5 planes, a
   colour set at its start). The pieces take 74 KB of fast RAM.
+- Colours on 8-bit video whose CLUT the cartridge loads (DAFB), every chip set:
+
+  | Frame | CLUT | Pixels |
+  |---|---|---|
+  | one palette, half colours too | the Amiga's colours (index 32 + n: half of colour n) | the colour indexes |
+  | palette changed down the picture, lines with half colours beside others, 256 colours at most | frame CLUT (cart/vecs.c xm_build): each colour an entry | through the line's map; the indexes 32-63 have two meanings, half colours (xum_h) and their own (xum_p) |
+  | HAM; more than 256 colours; ECS super-hires whose colours change down the picture | 256 colours made from those shown (hp_make) | nearest entry, by the colour in 5 bits a gun (hp_inv) |
+  | the same without the module | RGB332 | the three guns cut |
+
+  Palette made from the frame (hp_make, hp_end):
+
+  | Subject | Data |
+  |---|---|
+  | Colours counted | every 8th pixel of each line drawn, by 5 bits a gun (hp_at) |
+  | Palette | boxes of colours, cut at the mean of their longest side, entries shared out by size and the root of the count; an entry is the mean of its box, or the colour of most of its pixels |
+  | First palette | RGB332; the frame after it is drawn whole with its own |
+  | Made again | a frame drawn whole with other colours and a larger error, at most every 4th to 64th such frame when that brings little; colours of a part of the frame: that frame is drawn whole once to count them |
+  | Pictures in turn | the next palettes keep the colours of the last one; a picture that stands for 8 frames gets its own |
+  | Numbers of the entries | that of the like colour in the last palette, so that rows not drawn yet stay alike |
+  | Time | 6 ms (92 colours counted) to 15 ms (341); the count itself is in the line's time |
+  | Memory | 152 KB of fast RAM with the table below |
+
+  Super-hires shown 2:1 (mx_make, mx_dec): a table of 65,536 pairs of pixels gives the entry of the mean of their colours. Up to 64 colours the means take
+  entries that no line shows, as the border's colours do; with none free, or more colours, the nearest entry. A palette change that gives a mean another
+  entry has the frame drawn whole. At 16 and 32 bits every second pixel is shown.
+
+  Measured (test pictures of 320 x 256 on 640 x 480, mean difference from the Amiga's colours, of 255 a gun):
+
+  | Picture | Before | After |
+  |---|---|---|
+  | half colours above 5 planes, 32 colours each | 13.27 | 0 |
+  | 5 planes, 32 colours, on ECS | 11.76 | 0 |
+  | HAM6, 517 colours | 18.00 | 0.31 |
+  | HAM6, 122 colours | 14.83 | 0.00 (234 pixels of 307,200 differ) |
+  | HAM6 above 80 lines of 5 planes | 16.05 | 0.50 |
+  | HAM8, 8,683 and 5,761 colours | 19.57, 16.91 | 2.91, 2.97 |
+  | 5 planes, 4 colours changed on each of 250 lines | 13.50 | 1.79 |
+  | super-hires of 4 and 16 colours, columns of 1 and 2 pixels (against the mean of each pair) | 73.63, 64.32 | 0 |
+
+  Cost (HWProbe SPEED, qemu, 32 ns an instruction, two runs each; before -> after): full frame of HAM6 79.2 -> 77.6 ms, hires HAM8 107.7 -> 103.0, super-hires
+  of 4 colours 96.5 -> 89.1; every other 8-bit frame 0.7 to 1.1 % more (lores 32 colours 54.9 -> 55.3), for the questions a drawn line asks.
 - CPU writes at their line (cart.S cpu_write and vecs_render call it): cw_write notes a write in the picture with its line and the
   register's value before and after (cw_r, 640 in each of the last two frames that had any); cw_start finds the line for the first
   of a burst; cw_irq keeps when a level 3 handler is entered and for which line. A colour stands with all its bits under its

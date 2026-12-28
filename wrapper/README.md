@@ -70,7 +70,7 @@ Both files: the same bytes on a BlueSCSI and in qemu. SCSI ID in the file name: 
 | Compatibility | Picasso96, archives, extras per partition; for an installer CD the extras are chosen in the installer |
 | Kickstarts | files for DEVS:Kickstarts |
 | Destination | image file or hard drive |
-| QEMU | Mac ROM, QEMU program, `Start in QEMU` |
+| QEMU | Macintosh ROM, QEMU program, `Start in QEMU` |
 | Copy | block copy of disks |
 
 - Mark `!` after the name of a tab: a field is missing or not accepted. A click on the message selects the field named.
@@ -97,8 +97,8 @@ Both files: the same bytes on a BlueSCSI and in qemu. SCSI ID in the file name: 
   | a volume image of the list | copy of the volume; the volume names the partition |
   | `Volume Image...` | a further volume image, added to the list |
   | `Add Image...` | further partitions, one per volume image, added to the list |
-  | `Work (empty, for data)` | empty AmigaDOS volume |
-  | `Mac (HFS, for data)` | empty HFS volume |
+  | `Work (empty)` | empty AmigaDOS volume |
+  | `Macintosh (HFS)` | empty HFS volume |
   | `Not formatted` | partition without a volume |
 
   `Boot`: mark of the partition that AmigaOS starts from. Gadgets: `New Partition`, `Delete Partition` (the partition selected, its number in bold),
@@ -177,10 +177,10 @@ Output: a Kickstart as a file on the host. Window: `Kickstart Export...`. Comman
 | Window | Option | Result |
 |---|---|---|
 | `As in the file` | none | the Kickstart of the file, decrypted, in byte order |
-| `As a disk image starts from it (decrypted, in byte order, with the changes of this port)` | `--adapted` | with the changes of this port |
+| `As in a disk image (decrypted, in byte order, with the changes of this port)` | `--adapted` | with the changes of this port |
 | `Size:` | `--size` | 256 KB, 512 KB or 1024 KB; default: size in the file |
-| `Bytes of each word swapped, for an EPROM programmer` | `--swap` | bytes of each word swapped |
-| `Two files for two chips: the first word of each long (_hi) and the second (_lo)` | `--pair` | _hi: first word of each long; _lo: second word |
+| `Bytes of each word swapped` | `--swap` | bytes of each word swapped |
+| `Two files: first word of each long (_hi), second word (_lo)` | `--pair` | _hi: first word of each long; _lo: second word |
 
 The source is not written to. Replacement of an existing file: requester; on the command line `--replace`.
 
@@ -356,7 +356,7 @@ One image file, default HD00_512.hda (BlueSCSI name for SCSI ID 0, LUN 0, 512-by
 
 | Part | Contents |
 |---|---|
-| Mac part | Apple partition map, Mac driver, HFS boot volume |
+| Macintosh part | Apple partition map, Mac driver, HFS boot volume |
 | Payload | loader, cartridge, ROM |
 | AmigaOS partition | copy of the Workbench volume; ShutDown, Floppy, LoadRecords, MacFileSystem with its DOSDrivers entries; with `--p96` Picasso96 2.0 and Mac.card |
 | Work | empty partition; with a size given |
