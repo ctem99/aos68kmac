@@ -6,7 +6,10 @@ CC     = m68k-elf-gcc
 CF     = -mcpu=68040 -O2 -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-delete-null-pointer-checks -nostdlib -Wall \
          -Wno-array-bounds -fno-auto-inc-dec -fomit-frame-pointer $(CDEF) -I$(OS31SRC)/v40/include -Wno-int-conversion -Wno-pointer-sign
 PARTS  = low drivers main find disk screen video clock input adb scsi shell image gate rom map trap
-OBJ    = $(PARTS:%=$(O)/%.o)
+OBJ    = $(PARTS:%=$(O)/%.o) $(O)/charset.o $(O)/embed.o
+# the opener: a Mac application, its resource fork inside the program; linked at two addresses, which shows that it runs at any
+OPCF   = -mcpu=68040 -mpcrel -msoft-float -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-auto-inc-dec -fomit-frame-pointer -nostdlib -Wall \
+         -Wno-multichar -Wno-pointer-sign
 all: $(O)/OpenMacProgram
 $(O)/%.o: %.c macprog.h Makefile
 	@mkdir -p $(O)
@@ -14,6 +17,20 @@ $(O)/%.o: %.c macprog.h Makefile
 $(O)/%.o: %.S Makefile
 	@mkdir -p $(O)
 	$(CC) $(CF) -c $< -o $@
+$(O)/charset.o: $(B)/macfs/charset.c
+	@mkdir -p $(O)
+	$(CC) $(CF) -c $< -o $@
+$(O)/shell.o: opener/opener.h
+$(O)/opener.rsrc: opener/opener.c opener/glue.S opener/opener.h opener/opener.ld opener/mkopener.py test/mkapp.py Makefile
+	@mkdir -p $(O)
+	$(CC) $(OPCF) -c opener/opener.c -o $(O)/op_c.o
+	$(CC) $(OPCF) -c opener/glue.S -o $(O)/op_s.o
+	for a in 0 0x12340; do m68k-elf-ld -q -T opener/opener.ld --section-start=.text=$$a -o $(O)/opener_$$a.elf $(O)/op_s.o $(O)/op_c.o || exit 1; \
+	  m68k-elf-objcopy -O binary $(O)/opener_$$a.elf $(O)/opener_$$a.bin || exit 1; done
+	cmp $(O)/opener_0.bin $(O)/opener_0x12340.bin
+	python3 -I opener/mkopener.py $(O)/opener_0.bin $@
+$(O)/embed.o: opener/embed.S $(O)/opener.rsrc
+	$(CC) $(CF) -I$(O) -c $< -o $@
 $(O)/OpenMacProgram: $(OBJ) $(B)/bench/hwprobe/hwprobe.ld $(B)/p96/elf2hunk.py
 	m68k-elf-ld -q -T $(B)/bench/hwprobe/hwprobe.ld -o $(O)/macprog.elf $(OBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	python3 -I $(B)/net/chkautoinc.py $(O)/macprog.elf

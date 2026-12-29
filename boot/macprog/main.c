@@ -1,6 +1,6 @@
 /* This program's host process: a Mac OS in a task of its own beside AmigaOS's programs. The Mac's code runs on the CPU as it is, in user
  * mode (trap.c); this process does what needs AmigaOS. Here: the start, the memory, the two tasks, the tick, the end, the log; the rest is in the parts (macprog.h).
- * Usage: OpenMacProgram UNIT [SECONDS [UNIT2 [KEEP]]]: the units of macscsi.device that hold the Mac volumes; or OpenMacProgram FILE ... */
+ * Usage: OpenMacProgram FILE ...: programs and documents of the Mac volumes; for tests before them UNIT [SECONDS [UNIT2 [KEEP]]]: the units of macscsi.device */
 #include <exec/types.h>
 #include <exec/tasks.h>
 #include <devices/timer.h>
@@ -20,7 +20,7 @@ extern u32 trap_n[8], trap_last[8];
 static u32 my_req, stack0[8192];
 static struct { s32 (*volatile fn)(u32 *a); u32 *volatile a; volatile s32 err; const char *volatile stop; } rq;
 /* the order of the opening; the closing goes backwards */
-static const struct part *const parts[] = { &find_part, &disk_part, &clock_part, &screen_part, &input_part, &shell_part, &image_part };
+static const struct part *const parts[] = { &shell_part, &find_part, &disk_part, &clock_part, &screen_part, &input_part, &image_part };
 #define PARTS (sizeof parts / sizeof *parts)
 
 void *memcpy(void *d, const void *s, unsigned long n) { u8 *a = d; const u8 *b = s; while (n--) *a++ = *b++; return d; }
@@ -99,6 +99,7 @@ static void parse(struct args *a, const char *arg)
 		*n[i] = x;
 		while (*arg == ' ') arg++;
 	}
+	if (*arg && *arg != '\n') a->files = arg;
 }
 /* one piece of memory: the Mac's RAM from a page's start with the picture at its end, its low memory, the ROM's copy, the chips' cells, the map's tables */
 static const char *memory(void)
@@ -165,7 +166,7 @@ int mp_main(const char *arg, u32 len)
 	u32 i; const char *no = 0; struct args a;
 	(void)len;
 	SysBase = *(void **)4;
-	parse(&a, arg);
+	arg = shell_first(arg); parse(&a, arg); if (shell_files()) a.files = "";
 	me = (struct Task *)FindTask(0); my_req = 1u << lc(SysBase, -330, -1, 0, 0, 0, 0, 0, 0, 0);
 	DOSBase = (void *)exec(-552, 36, 0, 0, (u32)"dos.library"); IntuitionBase = (void *)exec(-552, 37, 0, 0, (u32)"intuition.library"); GfxBase = (void *)exec(-552, 37, 0, 0, (u32)"graphics.library");
 	port = (void *)exec(-666, 0, 0, 0, 0); tr = (void *)exec(-654, sizeof *tr, 0, (u32)port, 0);
@@ -173,7 +174,7 @@ int mp_main(const char *arg, u32 len)
 	for (i = 0; i < PARTS && !no; i++) if (parts[i]->open) no = parts[i]->open(&a);
 	if (!no) no = memory();
 	for (i = 0; i < PARTS && !no; i++) if (parts[i]->start) no = parts[i]->start();
-	if (no) mlog("not started: %s\n", no);
+	if (no) { if (*no) mlog("not started: %s\n", no); }
 	else {
 #ifdef SHARE
 		share_start();
@@ -189,6 +190,6 @@ int mp_main(const char *arg, u32 len)
 	for (i = PARTS; i--;) if (parts[i]->close) parts[i]->close();
 	exec(-450, 0, 0, 0, (u32)tr);
 	if (mem) FreeMem(mem, memsz);
-	mlog("program ended\n"); lflush();
-	return no ? 20 : 0;
+	mlog("program ended\n"); lflush(); shell_last();
+	return no && *no ? 20 : 0;
 }

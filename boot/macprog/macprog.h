@@ -48,7 +48,7 @@ extern void *SysBase, *DOSBase, *IntuitionBase, *GfxBase;
 #define AllocMem(s, f)  exec(-198, s, f, 0, 0)
 #define FreeMem(p, s)   exec(-210, s, 0, 0, (u32)(p))
 
-/* the command: UNIT [SECONDS [UNIT2 [KEEP]]] for tests (units of macscsi.device, the run's length, when the image is kept), or the names of files */
+/* the command: the names of files; for tests before them, or alone, UNIT [SECONDS [UNIT2 [KEEP]]] (units of macscsi.device, the run's length, when the image is kept) */
 struct args { u32 unit, secs, unit2, keep; const char *files; };
 
 /* A part: what main.c calls of a file, in the host process.
@@ -56,7 +56,7 @@ struct args { u32 unit, secs, unit2, keep; const char *files; };
  * start: the Mac's memory, the ROM's copy and the map are there, the Mac's code has not begun
  * tick:  60 times a second, n counts them; the Mac task stands meanwhile
  * close: in the reverse order, the Mac task is gone; also of a part that did not open, so it gives back what it has and no more
- * open and start give 0, or in words why there is no going on. 0 in the table: nothing to do */
+ * open and start give 0, or in words why there is no going on; "": another start of this program has taken the files over. 0 in the table: nothing to do */
 struct part {
 	const char *(*open)(const struct args *a), *(*start)(void);
 	void (*tick)(u32 n), (*close)(void);
@@ -102,10 +102,17 @@ extern u32 rom_from;                                     /* the ROM's address */
 #define DRIVE   5
 #define NO_UNIT 0xFFFFFFFFu
 extern struct vol { u32 unit, off, blocks; } vols[VOLS];
+int disk_read(u32 v, u32 off, u32 len, u32 to);          /* in the host process, the layer over it; 0: read */
 extern u32 layer_n, disk_n, disk_bytes;                  /* for the log: blocks in the layer, requests, bytes */
 /* screen.c. fb_w to fb_bpr are set by its open; main.c takes fb_bpr * fb_h bytes for the picture and sets fb_base before start */
 extern u32 fb_base, fb_w, fb_h, fb_bpr;
 extern struct Window *mac_window;                        /* 0: none */
+/* shell.c; the screen is opened behind the others: shell.c brings it to the front with the first Mac window */
+const char *shell_first(const char *arg);                /* the first call of all: the Workbench's message; the command, "" from the Workbench */
+void shell_last(void);                                   /* the last call of all */
+int shell_files(void);                                   /* the Workbench gave files */
+u32 shell_unit(u32 i);                                   /* the unit of macscsi.device that file i lies on, after shell_part.open, which comes first; NO_UNIT: none */
+void shell_lay(u32 v, u32 b, u32 n, u32 to);             /* disk.c has read n blocks of volume v from block b */
 /* video.c */
 void video_declaration(void);                            /* into the end of the ROM's copy; by rom.c */
 /* input.c, adb.c: key 1 a key (bit 7: up), 2 the button (bit 7: up); the pointer's place, in_move when it is new */
