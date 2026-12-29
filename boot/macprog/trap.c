@@ -4,6 +4,7 @@
  * Runs in supervisor mode: the system's page 0 is at 0 there, so addresses of the Mac's go through ha(); what they name is looked at first (mine),
  * because the map protects nothing in supervisor mode. UM: M68040 User's Manual. */
 #include "macprog.h"
+u8 gate_code;
 struct frame { u16 sr; u32 pc; u16 fv; } __attribute__((packed));
 #define R mp_regs
 #define SP mp_regs[15]
@@ -283,7 +284,7 @@ void trap_c(u32 vec, struct frame *f)
 			struct gate *g = (struct gate *)mp_hsp;
 			for (i = 0; i < 16; i++) R[i] = g->r[i];
 			f->sr = (f->sr & 0x3F00) | g->sr; f->pc = g->pc;
-			if ((g->op & 0xF0) == 0x10) cache_push(0);     /* a disk's blocks may be code; the data cache alone has them (UM 4.5) */
+			if ((g->op & 0xF0) == 0x10 || (g->op & 0xF0) == 0x90 || gate_code) { gate_code = 0; cache_push(0); }     /* a disk's blocks may be code; the data cache alone has them (UM 4.5) */
 			mp_hsp = (u32)(g + 1); mp_host = 0; map_load(&mp_mac);
 			goto out;
 		}

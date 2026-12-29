@@ -1,7 +1,7 @@
 /* What the Mac OS is told and asked about its volumes. In the Mac task, from gates: the Mac's own calls through mac_trap.
  *
  * | When                                | What                                                                                                      |
- * | a program waits for an event        | the first times: the drives not mounted yet are mounted; in each program _Pack3 and _Write get a gate before them |
+ * | a program waits for an event        | the first times: the drives not mounted yet are mounted; _Pack3, and in each program _Write get a gate before them |
  * |                                     | every half second: a volume with changes is flushed (_FlushVol), which is a point (disk.c)                |
  * | the first save dialog of a program  | it opens in Documents: SFSaveDisk ($214, the volume's number negated) and CurDirStore ($398), Inside Macintosh: Files, "Standard File Package" |
  * | a program writes a file of a volume that is not written | said once for each layer, by the Notification Manager: where the file is kept, and that Documents is there |
@@ -9,13 +9,14 @@
  * Offsets: Inside Macintosh: Files, "Volume Control Blocks", "File Control Blocks", "The Volume Parameter Block". */
 #include "macprog.h"
 static const u16 t_FlushVol[] = { 0xA013, 0x4E75 }, t_MountVol[] = { 0xA00F, 0x4E75 }, t_NewPtrSysClear[] = { 0xA71E, 0x4E75 }, t_NMInstall[] = { 0xA05E, 0x4E75 };
-static const u16 t_GetOS[] = { 0xA346, 0x4E75 }, t_GetTool[] = { 0xA746, 0x4E75 }, t_SetOS[] = { 0xA247, 0x4E75 }, t_SetTool[] = { 0xA647, 0x4E75 };
+static const u16 t_GetOS[] = { 0xA346, 0x4E75 }, t_GetTool[] = { 0xA746, 0x4E75 }, t_SetOS[] = { 0xA247, 0x4E75 };
 /* memory of the Mac's: a parameter block, an answer, NOTES notification records with their texts */
 #define PB    mem
 #define ANS   (mem + 128)
 #define NOTE  (mem + 144)
 #define NOTES 4
 #define NLEN  300
+static u32 pack_at; static u16 pack_was;
 static u32 mem, stage, next_t, tried, notes, said, busy;
 /* files written to volumes that are only read: to be judged when the program waits */
 static struct wrote { u32 dir, type; u8 place, name[32]; } wrote[8];
@@ -24,7 +25,7 @@ static volatile u32 wr_in, wr_out;
 
 static u32 place_of(u32 vcb) { u32 c = MW(vcb + 72) - DRIVE; return c < VOLS && vols[c].blocks ? c : NO_UNIT; }
 static u32 vcb_of(u32 place) { u32 v, i; for (v = ML(0x358), i = 0; v && i < 64; v = ML(v), i++) if (place_of(v) == place) return v; return 0; }
-void saves_start(void) { stage = next_t = tried = notes = said = busy = 0; wr_in = wr_out = mp_old3 = mp_oldw = 0; mac_trap(t_NewPtrSysClear, 0, 144 + NOTES * NLEN); mem = trap_a0; }
+void saves_start(void) { stage = next_t = tried = notes = said = busy = 0; wr_in = wr_out = mp_oldw = pack_at = 0; mac_trap(t_NewPtrSysClear, 0, 144 + NOTES * NLEN); mem = trap_a0; }
 
 /* a text on the screen, by the Mac OS (Inside Macintosh: Processes, "Notification Manager"): nmStr alone, nmResp -1 takes it out of the queue again */
 static u32 add(u32 to, const char *s) { u32 n = MB(to); while (*s && n < 250) MB(to + ++n) = *s++; MB(to) = n; return to; }
@@ -100,12 +101,18 @@ static void flush(void)
 	}
 }
 void saves_end(void) { if (mem && stage) flush(); }
-/* the gates in front of _Pack3 and _Write. Each program has dispatch tables of its own (Inside Macintosh: Operating System Utilities, "Trap Manager"), so this is
+/* the gate in front of _Write. Each program has dispatch tables of its own (Inside Macintosh: Operating System Utilities, "Trap Manager"), so this is
  * asked for in every one that waits; one that has a patch of its own before ours is left as it is */
+/* the gate in _Pack3 itself: the first word of the System's routine, which all programs' tables lead to, so that a dialog at a program's very start meets it. A call that goes on to the Mac's dialog gets the word
+ * back (saves_gate); the next time a program waits it is the gate again */
+void pack3(void)
+{
+	if (!pack_at) { mac_trap(t_GetTool, 0, 0xA9EA); pack_at = trap_a0; pack_was = MW(pack_at); mlog("saves: _Pack3 at %x: %x\n", pack_at, pack_was); }
+	if (MW(pack_at) == pack_was) { MW(pack_at) = 0x7115; gate_code = 1; }
+}
 static void gates(void)
 {
-	mac_trap(t_GetTool, 0, 0xA9EA);
-	if (trap_a0 != (u32)mp_pack3 && (!mp_old3 || trap_a0 == mp_old3)) { mp_old3 = trap_a0; mac_trap(t_SetTool, (u32)mp_pack3, 0xA9EA); }
+	pack3();
 	mac_trap(t_GetOS, 0, 0xA003);
 	if (trap_a0 != (u32)mp_write && (!mp_oldw || trap_a0 == mp_oldw)) { mp_oldw = trap_a0; mac_trap(t_SetOS, (u32)mp_write, 0xA003); }
 }
@@ -142,6 +149,7 @@ void saves_idle(void)
 	busy = 1;
 	if (stage < 3) setup();
 	else {
+		drives_idle();
 		gates();
 		flush(); next_t = ML(0x16A) + 30;
 		for (; wr_out != wr_in; wr_out++) {
@@ -158,10 +166,11 @@ void saves_gate(struct gate *g)
 	static u32 seen[16][2], at; u32 i, v, f, b, c; struct wrote *w;
 	if ((g->op & 15) == 5) {                                /* 1 SFPutFile, 3 SFPPutFile, 5 StandardPutFile, 7 CustomPutFile */
 		i = MW(g->r[15] + 4);
-		if (i > 7 || !(i & 1) || !(v = vcb_of(DOCS)) || mac_trap(mp_psn, ANS, 0) & 0xFFFF) return;
-		for (i = 0; i < 16; i++) if (seen[i][0] == ML(ANS) && seen[i][1] == ML(ANS + 4)) return;
-		seen[at][0] = ML(ANS); seen[at][1] = ML(ANS + 4); at = (at + 1) & 15;
-		MW(0x214) = -MW(v + 78); ML(0x398) = 2;
+		if (i <= 7 && i & 1 && (v = vcb_of(DOCS)) && !(mac_trap(mp_psn, ANS, 0) & 0xFFFF)) {
+			for (i = 0; i < 16 && !(seen[i][0] == ML(ANS) && seen[i][1] == ML(ANS + 4)); i++) ;
+			if (i == 16) { seen[at][0] = ML(ANS); seen[at][1] = ML(ANS + 4); at = (at + 1) & 15; MW(0x214) = -MW(v + 78); ML(0x398) = 2; }
+		}
+		if (!requester_gate(g)) { MW(pack_at) = pack_was; gate_code = 1; g->pc = pack_at; }
 		return;
 	}
 	if ((g->op & 15) != 6) mac_stop("a gate word without a meaning");

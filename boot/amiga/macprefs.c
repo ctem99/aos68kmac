@@ -75,7 +75,7 @@ static const char *const str[TEXTS] = {
 	[T_R_OPEN] = "Open Macintosh Compatibility Settings", [T_R_SAVE] = "Save Macintosh Compatibility Settings", [T_R_IMAGE] = "Image File", [T_R_PROGRAM] = "Macintosh Program",
 	[T_NOT_READ] = "Not read: %s (%s)", [T_NOT_WRITTEN] = "Not written: %s (%s)", [T_FOREIGN] = "no settings of Macintosh Compatibility",
 	[T_NOT_ADDED] = "Not added: %s (no Macintosh program)", [T_FULL] = "Not changed: the settings (no room for more)", [T_NOT_DELETED] = "Not deleted: %s (%s)",
-	[T_ASK_ONE] = "The changes kept for %s are deleted.\nFiles saved on it by Macintosh programs are lost.", [T_ASK_ALL] = "The changes kept for all Macintosh volumes are deleted.\nFiles saved on them by Macintosh programs are lost.",
+	[T_ASK_ONE] = "The changes kept for %s are to be deleted,\nfiles that Macintosh programs saved on it included.", [T_ASK_ALL] = "The changes kept for all Macintosh volumes are to be deleted,\nfiles that Macintosh programs saved on them included.",
 	[T_B_DISCARD] = "Discard|Cancel", [T_LATER] = "Macintosh programs are running. Some of the changes\nare used from the next start of the Mac OS on.",
 	[T_ABOUT] = "Macintosh Compatibility\nPreferences of Macintosh Software Support", [T_OK] = "OK", [T_LONG] = "Not used: %s (name too long)",
 };
@@ -111,8 +111,7 @@ static char prog_path[256], docs[DOCS_NAME], scr_name[140], *pub;
 static struct MsgPort *app; static void *app_win; static struct MsgPort meet;
 static u32 kept_size = 640u << 16 | 480, font_mode = 1;            /* what "Own" and the fonts' check mark begin with */
 #ifdef HAVE_EXT
-#define EXTS 96
-static struct ext exts[EXTS]; static s32 exts_n; static struct row erows[EXTS]; static struct List l_ext;
+static struct ext *exts; static s32 exts_n; static struct row *erows; static struct List l_ext;              /* EXTS of each */
 #endif
 
 /* ---- small things */
@@ -272,7 +271,9 @@ static void where(void)                                          /* below the vo
 static void exts_read(void)
 {
 	s32 i; char *p, kind[32], state[64], name[64];
-	list_new(&l_ext); exts_n = line_sys < 0 ? 0 : ext_list(systems_blocks, (void *)line_sys, work, exts, EXTS);
+	list_new(&l_ext);
+	if (!exts) { exts = (void *)AllocMem(EXTS * (sizeof *exts + sizeof *erows), 1); erows = (void *)(exts + EXTS); }
+	exts_n = line_sys < 0 || !exts ? 0 : ext_list(systems_blocks, (void *)line_sys, work, exts, EXTS);
 	if (exts_n < 0) exts_n = 0;
 	for (i = 0; i < exts_n; i++) {
 		mac_name_to_latin(exts[i].name + 1, exts[i].name[0], name, sizeof name); ext_text(exts + i, kind, state);
@@ -287,14 +288,14 @@ static void page_system(void)
 	if (!dry) { line_sys = systems_chosen(work); where(); }
 	text(4, y, w - 4, systems_columns, 0, &mono); y += mh + 1;
 	g_sys = list(0, y, w, 4 + tall, dry ? 0 : systems_list(), G_SYS, line_sys); y += LIST_H(4 + tall) + 2;
-	g_place = text(4, y, w - 4, t_place, 0, attr); y += fh + 2;
+	g_place = text(4, y, w - 4, t_place, 0, attr); y += fh + 1;
 	button(0, y, b, T_IMAGE, G_IMAGE, 0); x = b + 8; b = button_w(T_RESCAN); button(x, y, b, T_RESCAN, G_RESCAN, 0);
-	column(mem, 1, x + b + 24, y, 0, 0, 0); y += bh + 4;
+	column(mem, 1, x + b + 24, y, 0, 0, 0); y += bh + 3;
 	if (!there(SET_EXTENSIONS)) return;
-	text(0, y, w, str[T_EXT], 0, attr); y += fh + 1;
 #ifdef HAVE_EXT
+	text(0, y, w, str[T_EXT], 0, attr); y += fh + 1;
 	if (!dry) exts_read();
-	g_ext = list(0, y, w, 3 + tall, &l_ext, G_EXT, line_ext); y += LIST_H(3 + tall) + 3;
+	g_ext = list(0, y, w, 3 + tall, &l_ext, G_EXT, line_ext); y += LIST_H(3 + tall) + 2;
 #endif
 	r = column(ext, 1, 0, y, 0, 0, 0);
 #ifdef HAVE_EXT
@@ -771,6 +772,9 @@ static void run(struct WBStartup *wb)
 		page_on(); loop();
 	}
 	window_close(); systems_close();
+#ifdef HAVE_EXT
+	if (exts) FreeMem(exts, EXTS * (sizeof *exts + sizeof *erows));
+#endif
 end:
 	if (rd) dos(-858, rd, 0, 0);
 	if (wb) dos(-126, was, 0, 0);

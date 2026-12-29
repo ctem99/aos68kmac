@@ -11,6 +11,8 @@
  * | documents.c, kept.c | the volume Documents: its image file, how blocks come into it, where it lies | disk.c        |       |
  * | settings.c, setpart.c | the preferences' settings (settings.h)                     | every part that has one                |       |
  * | saves.c    | what the Mac OS is told and asked about its volumes                | disk.c; gate.c; the Mac's _Pack3, _Write | $15, $16 |
+ * | drives.c   | the Amiga's volumes as disks of the Mac OS                          | main.c; the Mac's File Manager; saves.c, shell.c | $9x |
+ * | requester.c| AmigaOS' file requester for the Mac's open and save dialogs         | saves.c's gate before _Pack3; the processes of its own |  |
  * | screen.c   | the Amiga's screen and window, the picture drawn on it             | main.c, adb.c                          |       |
  * | video.c    | the display as the Mac has it: declaration ROM, driver, colours    | rom.c; the Mac's Device Manager        | $2x   |
  * | changes.c  | what of the picture has changed since the last look                | screen.c                               |       |
@@ -28,7 +30,7 @@
  * | trap.c, low.S | exceptions, interrupts, tc_Launch and tc_Switch                 | exec                                   | $Fx   |
  * | drivers.S  | what of the drivers and of ADBOp the Mac's code enters             | the Mac's code                         |       |
  *
- * Free groups of gates: 9 to E. */
+ * Free groups of gates: A to E. */
 #ifndef MACPROG_H
 #define MACPROG_H
 typedef unsigned char u8;
@@ -79,7 +81,7 @@ u32 mmu_read(u32 v), cache_push(u32 v);
 u32 map_load(struct map *m);
 void do_fsave(void *b), do_frest(void *b), mac_jsr(u32 *r, u32 pc);
 extern void mp_launch(void), mp_switch(void), mp_trap(void), mp_gend(void), mp_jret(void), mp_adbop(void), mac_entry(void);
-extern u16 mp_pack3[], mp_write[], mp_psn[], mp_folder[]; extern u32 mp_old3, mp_oldw;
+extern u16 mp_write[], mp_psn[], mp_folder[]; extern u32 mp_oldw;
 extern u8 drv_disk[], drv_disk_end[], drv_video[], drv_video_end[];
 extern u32 mp_usp, mp_regs[16], mp_first[18], mp_low, mp_hsp, mp_nal, mp_nsw, mp_ring[256];
 extern struct map mp_sys, mp_mac, *mp_cur;
@@ -141,6 +143,15 @@ u32 disk_state(u32 place);                               /* DS_ */
 #define DS_USER 1                                        /* a program's file is in the layer */
 #define DS_LOST 2                                        /* the layer is in memory alone */
 #define DS_OLD  4                                        /* a layer with a program's file did not fit its volume any more and was put aside */
+extern u32 disk_ref;                                     /* the driver's reference number, once the Mac OS has it */
+/* drives.c: the Amiga's volumes as disks of the Mac OS, drives DRIVE + VOLS and on. In the Mac task: new ones mounted, those that are gone let go of */
+extern const struct part drives_part;
+void drives_idle(void), drives_gate(struct gate *g);
+#define NAMES_MAX 108                                    /* a name of AmigaOS' with its 0 */
+/* requester.c: before the Mac's _Pack3; 1: AmigaOS' file requester has answered, the gate goes back to the program */
+extern const struct part requester_part;
+int requester_gate(struct gate *g);
+int requester_disk(u32 port);                            /* a disk of the Mac's, shown to AmigaOS by requester.c: this process must not ask it, it would wait for itself */
 /* kept.c */
 u32 volume_id(const u8 *mdb);                            /* the number of a volume, by its master directory block: a layer's file is Changes-NUMBER.1, .2 or, put aside, .old */
 struct layer { char name[32]; u32 id, kb, user; u8 old, busy; };      /* user: a program's file is in it */
@@ -160,6 +171,8 @@ void saves_start(void);                                  /* at the opening of th
 void saves_idle(void);                                   /* a program waits for an event */
 void saves_end(void);                                    /* before an end by the Mac OS's own hand: everything written */
 void saves_gate(struct gate *g);
+void pack3(void);                                        /* the gate at the Mac's open and save dialogs, before the first program starts */
+extern u8 gate_code;                                     /* a gate has changed code of the Mac's: trap.c pushes the caches behind it */
 /* screen.c. Its open sets fb_w, fb_h, fb_depth (the deepest the Mac may use: 1, 2, 4, 8) and fb_bpr (a row's bytes at that depth); main.c takes fb_bpr * fb_h
  * bytes for the picture and sets fb_base before start */
 extern u32 fb_base, fb_w, fb_h, fb_bpr, fb_depth;
@@ -167,6 +180,7 @@ extern struct Window *mac_window;                        /* 0: none */
 void screen_now(void);                                   /* a gate: what has changed is shown at once, not at the next tick */
 /* shell.c; the screen is opened behind the others: shell.c brings it to the front with the first Mac window */
 u32 shell_unit(u32 i);                                   /* the unit of macscsi.device that file i lies on, after shell_part.open, which comes first; NO_UNIT: none */
+void shell_front(void);                                  /* host process: the Mac's screen to the front, where it is not yet */
 void shell_lay(u32 v, u32 b, u32 n, u32 to);             /* disk.c has read n blocks of volume v from block b */
 /* video.c: the picture's form now and its colours (8 bits a part); pic_rgb_new: they have changed */
 extern u32 pic_depth, pic_bpr;
