@@ -52,7 +52,7 @@ Above 16 MB: past the last RAM, and what the Mac answers with a bus error from $
 | Any, with a handler of the program's own in vector 2 (WHDLoad, MMU tools) | that handler | cart.S acc_fault |
 | Any, by a task whose trap code has the long $42455252 before it | exception $02 for that trap code: the probes of HWProbe and macether.device | vecs.c TRAP_MARK |
 | By the cartridge's code, or in one of its handlers | exception $02, crash record, restart | vecs.c exc_report |
-| In a system function that the cartridge called (development builds) | exception $02, crash record: a return address into the cartridge in the 96 bytes from the stack pointer on | vecs.c nothing_there |
+| In a system function that the cartridge called (development builds) | exception $02, crash record: a return address into the cartridge (behind a JSR or BSR of its code) in the 96 bytes from the stack pointer on | vecs.c nothing_there |
 
 The first 16 are in the log: `[mmu] nothing at ADDRESS: pc PC ssw SSW task NAME`. A driver of the port on the disk (Mac.card, macether.device) counts as a
 program: its wild access is in the log alone.

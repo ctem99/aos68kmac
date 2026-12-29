@@ -1,7 +1,7 @@
 /* This program's host process: a Mac OS in a task of its own beside AmigaOS's programs. The Mac's code runs on the CPU as it is, in user
  * mode (trap.c); this process does what needs AmigaOS. Here: the start, the memory, the two tasks, the tick, the end, the log; the rest is in the parts (macprog.h).
  * Usage: OpenMacProgram FILE ...: programs and documents of the Mac volumes, from the Shell or an icon; for tests alone or before them UNIT [SECONDS [UNIT2 [KEEP]]]:
- * the units of macscsi.device that hold the Mac volumes. OpenMacProgram COPY FILE TO: copy.c, without the Mac OS. OpenMacProgram DISCARDCHANGES: what Mac
+ * the units of macscsi.device that hold the Mac volumes. OpenMacProgram COPY FILE TO: copy.c, without the Mac OS; so is OpenMacProgram REMOVE [ALL]: remove.c. OpenMacProgram DISCARDCHANGES: what Mac
  * programs have changed on Mac volumes is thrown away (disk.c).
  * Ends: by the last program (shell.c), Ctrl-C, Ctrl Amiga Esc (input.c), the Mac's shutting down, restart or system error (gate.c), a fault that comes back (trap.c). */
 #include <exec/types.h>
@@ -216,9 +216,11 @@ const char *error_name(u32 n)      /* the names of Inside Macintosh: Operating S
 		n == 28 ? "Stack overflow" : n == 41 ? "Finder not found" : n == 100 ? "Can't mount the startup volume" : "";
 }
 s32 mac_copy(void *sys, void *dosb, const char *from, const char *to);        /* copy.c */
+s32 mac_remove(void *sys, void *dosb, int all);                               /* remove.c */
+static int word(const char *s, const char *w) { while (*w && *s == *w) { s++; w++; } return *s == *w; }
 int mp_main(const char *arg, u32 len)
 {
-	u32 i, avail; const char *no = 0; struct args a;
+	u32 i, avail; s32 rc = 0; const char *no = 0; struct args a;
 	(void)len;
 	SysBase = *(void **)4;
 	me = (struct Task *)FindTask(0);
@@ -230,6 +232,11 @@ int mp_main(const char *arg, u32 len)
 	if (!wbmsg && a.files && a.files[0] && a.files[1] && a.files[2] && !a.files[3] && L(a.files[0]) == 0x434F5059 && !a.files[0][4]) {      /* COPY file file */
 		i = mac_copy(SysBase, DOSBase, a.files[1], a.files[2]);
 		if (i) { dos(-474, i, (u32)"COPY", 0); no = ""; }                /* PrintFault */
+		parse_end();
+		goto libs;
+	}
+	if (!wbmsg && a.files && a.files[0] && word(a.files[0], "REMOVE") && (!a.files[1] || (word(a.files[1], "ALL") && !a.files[2]))) {      /* REMOVE [ALL] */
+		rc = mac_remove(SysBase, DOSBase, a.files[1] != 0); no = "";
 		parse_end();
 		goto libs;
 	}
@@ -276,5 +283,5 @@ libs:	mlog("program ended; free memory %d, before %d\n", exec(-216, 0, 0, 0, 0),
 	if (IntuitionBase) exec(-414, 0, 0, 0, (u32)IntuitionBase);
 	if (DOSBase) exec(-414, 0, 0, 0, (u32)DOSBase);
 	if (wbmsg) { exec(-132, 0, 0, 0, 0); exec(-378, 0, 0, 0, wbmsg); }                               /* Forbid, ReplyMsg: the program's memory goes with it */
-	return no && *no ? 20 : 0;
+	return no && *no ? 20 : rc;
 }

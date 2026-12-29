@@ -252,17 +252,37 @@ static void mount(void)
 	u32 q;
 	for (q = *(volatile u32 *)0x30A; q; q = L(q, 0)) { zero(pb, sizeof pb); W(pb, 22) = W(q, 6); PBMountVol(pb); }
 }
+/* the processes that live, for the Amiga's windows */
+static u32 run[32][2]; static u32 nrun;
+static int one(void *a) { (void)a; if (nrun < 32) { run[nrun][0] = in.at; run[nrun++][1] = in.size; } return 0; }
+static void alive(void)
+{
+	struct psn f; u32 at = 0;
+	nrun = 0; processes(one, 0, &f);
+	if (!GetFrontProcess2(&f, -1)) { zero(&in, sizeof in); in.length = sizeof in; if (!GetProcessInformation(&f, &in)) at = in.at; }
+	gate_alive(nrun, run, (void *)at);
+}
+/* a window that is never seen has the standard window definition: documentProc 0, rDocProc 16 */
+static void definition(int which)
+{
+	static u8 w[156]; static const s16 r[4] = { 40, 40, 80, 80 }; static const u8 t[2];
+	if (!NewWindow(w, r, t, 0, which * 16, ~0u, 0, 0)) return;
+	gate_def(which, (void *)L(w, 126), 0); CloseWindow(w);
+}
 void opener(void)
 {
 	static struct event ev; struct psn f, any; int n;
 	GetCurrentProcess(&self);
 	AEInstallEventHandler('****', '****', ae_entry, 0, 0);
 	mount();
+	definition(0); definition(1);
 	gate_ready(0, 0, 0);
 	for (;;) {
 		WaitNextEvent(-1, &ev, 15, 0);
 		if (ev.what == 23) AEProcessAppleEvent(&ev);                /* kHighLevelEvent */
+		if (ev.what == 15 && ev.message >> 24 == 1 && ev.message & 1 && processes(is_psn, &last, &f)) gate_amiga(0, 0, 0);      /* resumed while the last program lives */
 		requests();
+		alive();
 		n = processes(0, 0, &any);
 		if (grace) grace--;
 		if (!n && !grace && gate_none(0, 0, 0)) leave();

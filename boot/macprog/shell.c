@@ -19,7 +19,7 @@ static struct hand { struct Message m; u32 n, late; struct item *it; } hand;
 static struct MsgPort *port, *back;
 static volatile u8 up, at, ready, opened, closing, shown;    /* how often the application has come up; it is at a request; its start is done; a program was launched; the end has begun; the screen is in front */
 static volatile u32 idle; static u32 quits;                  /* quits: how often the application was asked to go */
-static u8 active;
+static u8 active; static volatile u8 amiga;          /* the user has chosen the opener in the Mac's application menu */
 
 /* ---- the files */
 static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
@@ -205,6 +205,9 @@ void shell_gate(struct gate *g)
 	case 4: mac_name_to_latin((const u8 *)r[8] + 1, B(r[8]), b, sizeof b); r[0] = ci_eq(b, (s32)r[0] < 0 ? cur.path : r[0] < cn_n ? cn[r[0]] : ""); break;
 	case 5: idle++; break;
 	case 6: mac_end(r[0] ? E_RESTART : E_QUIT, 0);
+	case 7: windows_alive(r[8], r[0], r[9]); break;
+	case 9: amiga = 1; break;
+	case 8: windows_def(r[0], r[8]); break;
 	default: mac_stop("a gate word without a meaning");
 	}
 }
@@ -213,6 +216,7 @@ void shell_gate(struct gate *g)
 void shell_show(void)
 {
 	shown = 1;
+	if (win_on) { windows_show(); return; }
 	if (!mac_window) return;
 	lc(IntuitionBase, -252, 0, 0, 0, 0, (u32)mac_window->WScreen, 0, 0, 0);
 	lc(IntuitionBase, -450, 0, 0, 0, 0, (u32)mac_window, 0, 0, 0);
@@ -246,6 +250,7 @@ static const char *reason(struct say *s, u32 *a)
 }
 static void shell_tick(u32 n)
 {
+	if (amiga) { amiga = 0; if (mac_window) lc(IntuitionBase, -246, 0, 0, 0, 0, (u32)mac_window->WScreen, 0, 0, 0); }        /* ScreenToBack */
 	static u32 a[3], since; struct hand *h; u32 i;
 	if (!active) { if (n == 1) shell_show(); return; }
 	if (!ready) {                              /* the Shift key held while the Mac OS starts: no extensions (Operating System Utilities, "Start Manager") */

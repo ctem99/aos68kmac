@@ -4,10 +4,10 @@ AmigaOS port for 68k Macintosh computers. Bare metal, SCSI boot, Kickstart in RA
 
 | | |
 |---|---|
-| Version | 0.1, in development |
+| Version | 0.1, prerelease |
 | Machines | Quadra 800, Macintosh SE/30 |
 | Kickstart, volumes | any release; identified by content |
-| Pending | function not contained in the present source |
+| Pending for version 0.1 | Macintosh SE/30; one startup disk and one installer CD for both machines |
 
 ## Machines
 
@@ -15,7 +15,7 @@ AmigaOS port for 68k Macintosh computers. Bare metal, SCSI boot, Kickstart in RA
 |---|---|---|---|
 | Quadra 800 | 68040, 33 MHz (boot/docs/test-results.md) | built-in colour video, further display cards | target of the present build |
 | Quadra 610, 650; Centris 610, 650 | 68040 or 68LC040 | built-in colour video | same ROM as the Quadra 800; accepted by the loader, not tested |
-| Macintosh SE/30 (compact Macintosh [GMFH p. 8]) | 68030, 15.7 MHz [GMFH p. 22] | built-in black-and-white display, 512 x 342 pixels, 1 bit per pixel [GMFH p. 399, 409] | pending |
+| Macintosh SE/30 | 68030, 15.7 MHz [GMFH p. 22] | built-in black-and-white display, 512 x 342 pixels, 1 bit per pixel [GMFH p. 399, 409] | pending |
 | other Macs | | | not supported; returned to the Mac's ROM with a message (boot/docs/loader.md "Other Macs") |
 
 [GMFH] Apple Computer, *Guide to the Macintosh Family Hardware*, 2nd edition, 1990.
@@ -158,6 +158,7 @@ Document: boot/docs/devices.md.
 | Control-Command-F11 | restart, also while a program has taken over the machine |
 | Command-Control-J | joystick layer on or off |
 | Command-Control-O | status overlay on or off |
+| Control-Tab | from the screen of the Mac programs to the Workbench and back |
 | Command-Control-S | save state written to RAM |
 | Command-Control-L | save state loaded from RAM |
 | Command-Control-Shift-1 to -4 | save state written to file 1 to 4 on the startup disk |
@@ -173,7 +174,7 @@ Documents: boot/docs/serial-midi.md, boot/docs/network.md.
 | MIDI | interfaces that supply a clock of 0.5 MHz, 1 MHz or 2 MHz; CAMD driver macmidi |
 | Serial link over Wi-Fi | UDP connection between two machines or a machine and a host program |
 | Kermit | C-Kermit 5A(188) |
-| Printing | ImageWriter II on the modem port |
+| Printing | printer.device with the printer drivers of the Workbench, for printers with a serial port; ImageWriter II set up by an extra |
 | macether.device | SANA-II driver of the Quadra 800's Ethernet port |
 | daynaport.device | SANA-II driver of the BlueSCSI v2's Wi-Fi |
 | macppp.device | SANA-II driver for PPP and SLIP over a serial port with dialling |
@@ -181,7 +182,7 @@ Documents: boot/docs/serial-midi.md, boot/docs/network.md.
 
 ### Programs
 
-Documents: boot/docs/cartridge.md, boot/docs/cd-hfs.md "CD32 programs".
+Documents: boot/docs/cartridge.md, boot/docs/cd-hfs.md "CD32 programs", boot/docs/macintosh-software.md.
 
 | Function | Extent |
 |---|---|
@@ -189,6 +190,23 @@ Documents: boot/docs/cartridge.md, boot/docs/cd-hfs.md "CD32 programs".
 | Save states | under WHDLoad: one state in RAM, four in files on the startup disk |
 | CD32 | start of a CD32 disc in the drive; cd.device, freeanim.library; saved games in the emulated NVRAM and through nonvolatile.library |
 | Program records | ENVARC:Records; optional |
+| Programs for the 68k Mac OS | "Macintosh Software Support" below |
+
+### Macintosh Software Support
+
+Extra for programs of the 68k Mac OS on AmigaOS. Document: boot/docs/macintosh-software.md.
+
+| Subject | Extent |
+|---|---|
+| Execution | the program's code on the Mac's processor; calls answered by the Mac's ROM and a Mac OS supplied by the user, in a task of AmigaOS |
+| Mac OS | 7.6.1, on a Mac partition, a CD or in an image file; not written |
+| Processor, ROM | 68040 with MMU; ROM of the Quadra 610, 650 and 800 |
+| Memory | more than 7 MB free, 4 MB of it in one piece |
+| Start of a program | its icon or that of its document on a Mac volume; its name in the Shell; several programs at a time |
+| Display | a screen of its own in the size of the Workbench; 256 colours with Picasso96, 16 on the chip set |
+| Documents | saved on the volume Documents (SYS:Macintosh/Documents); changes to other Mac volumes kept in files under SYS:Macintosh |
+| Crash of a program | the program ended, a requester with its name and the error; the other Mac programs run on |
+| Not contained | sound, serial ports, network, clipboard shared with AmigaOS, extensions of the Mac OS |
 
 ### Early Startup Control
 
@@ -226,6 +244,7 @@ Installation: installer CD, image tool, `InstallExtras`. Document: boot/docs/ins
 | Hardware Check | Workbench | recommended |
 | Macintosh Floppy Drive | Workbench | recommended |
 | Writing on HFS+ Volumes | Workbench | optional |
+| Macintosh Software Support | Software | recommended |
 | CD32 Disc Support | Software | optional |
 | AHI Sound | Software | recommended |
 | Internet (AmiTCP) | Connections | recommended |
@@ -275,6 +294,7 @@ Requirements: Python 3.7 or later; window: tkinter with Tk 8.6 or later. Packed 
 | `wrapper.py build` | startup image with one volume | wrapper/README.md "Use" |
 | `wrapper.py drive` | hard drive with several partitions, as an image file or on an attached drive | boot/docs/install.md "Installation on the host" |
 | `wrapper.py cd` | installer CD | boot/docs/install.md "Install CD" |
+| `wrapper.py aros` | AROS, ROM and system: download of the latest release, or its package; list of what is kept of it | boot/docs/aros.md |
 | `wrapper.py copy` | block copy of a disk or an image | wrapper/README.md "Copy" |
 | `wrapper.py qemu` | the qemu command for an image or an installer CD | wrapper/README.md |
 | `wrapper.py list` | the Kickstarts in a file and the modules of one | wrapper/README.md "Kickstart export" |
@@ -289,7 +309,6 @@ Requirements: Python 3.7 or later; window: tkinter with Tk 8.6 or later. Packed 
 | Installer | partitioning of hard drives of at least 32 MB; volumes of the CD to Workbench partitions, extras per partition; extras on an existing Workbench partition; drives not marked: no write access |
 | BlueSCSI | image name `HDx0_512.hda`, x: SCSI ID (bluescsi.com/docs/Usage) |
 | qemu | build by `boot/qemupatches/build_qemu.sh`, command line by `wrapper.py qemu` |
-| Pending | one startup disk and one installer CD for the Quadra 800 and the SE/30 |
 
 ## Files not included
 
@@ -300,6 +319,7 @@ Requirements: Python 3.7 or later; window: tkinter with Tk 8.6 or later. Packed 
 | AmigaDOS volume image (FFS or OFS) | optional for a hard drive, at least one for an installer CD |
 | Picasso96 2.0, the Aminet archive | optional; RTG screens |
 | Quadra 800 ROM image | needed for qemu only |
+| Mac OS 7.6.1 | optional; Macintosh Software Support |
 
 - **Volumes.** Accepted regardless of release; name, size and version numbers as read; conditions that prevent a start reported
   (wrapper/README.md "What is read from a volume").
@@ -312,16 +332,19 @@ Requirements: Python 3.7 or later; window: tkinter with Tk 8.6 or later. Packed 
 - Processor time: shared by program, trapped accesses and renderer. Display: frames omitted when a render exceeds the frame time.
 - Instruction timing: that of the Mac's processor, independent of the CPU presented.
 - Disk DMA: about 60 times the speed of a drive (boot/docs/floppy.md).
-- Not supported: 68080 instructions, PowerPC programs.
+- Not supported: PowerPC programs.
+- Macintosh Software Support: boot/docs/macintosh-software.md "Limits", "Programs tried".
 
 ## Status
 
 | Subject | State |
 |---|---|
-| Release | none |
+| Release | prerelease of version 0.1 |
 | qemu 11.1.2 with the project's patches | test machine (boot/docs/bench.md); results in the document of each function; speed and memory figures in boot/docs/test-results.md, counted in instructions, not bus cycles |
 | Quadra 800 | earlier version, before the custom chip emulation: Workbench reached (date not recorded); present version: no run recorded |
 | BlueSCSI, ADB game pads, MIDI interfaces, modems, printers, Ethernet, built-in floppy drive, further display cards | no run recorded on the hardware |
+| Macintosh Software Support | qemu only |
+| WHDLoad packages, games on disk images, CD32 discs | not run on the prerelease's version |
 | SE/30 | insert-disk screen in an emulator; pending: disk driver, sound, floppy drive, renderer for the black-and-white display |
 
 ## Build

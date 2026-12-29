@@ -22,13 +22,16 @@ enum {
 	SET_SIZE,        /* that screen's size, WIDTHxHEIGHT: the value is width << 16 | height, 0: the Workbench's (screen.c) */
 	SET_DEPTH,       /* AUTOMATIC 1 2 4 8: its bits a pixel (screen.c) */
 	SET_FRAMES,      /* AMIGA MACINTOSH: window frame, close, zoom, size (windows.c) */
-	SET_MENUS,       /* AMIGA MACINTOSH (menus.c) */
+	SET_MENUS,       /* BAR BUTTON: in AmigaOS' bar, the names always there and opened by the left button too, or by the menu button alone (menus.c) */
 	SET_REQUESTER,   /* AMIGA MACINTOSH: open and save (drives) */
 	SET_ALERTS,      /* AMIGA MACINTOSH (elements) */
 	SET_CONTROLS,    /* AMIGA MACINTOSH: buttons, check boxes, radio buttons, scroll bars, pop-up menus (elements) */
 	SET_GROUND,      /* MACINTOSH AMIGA: a dialog's background: white, or the screen's background pen (elements) */
 	SET_POINTER,     /* AMIGA MACINTOSH: the arrow (windows.c) */
 	SET_NOTICES,     /* AMIGA MACINTOSH: beep and the Notification Manager's notices (elements) */
+	SET_NAME,        /* SHORT FULL: the program's name in the screen's bar: 14 characters at most, or whole (menus.c) */
+	SET_FONTS,       /* OFF AUTOMATIC ALWAYS EVERYWHERE: the Amiga's font in buttons, check boxes, radio buttons and messages: where the text fits its rectangle; without a fallback; those
+	                  * places and what a program writes itself in the Mac's system and application font. Never in a document (elements) */
 	SET_FORMATS,     /* AMIGA MACINTOSH: date, time, number, money, first day of the week (elements) */
 	SET_CLIPBOARD,   /* SHARED SEPARATE (clipboard) */
 	SET_INPUT,       /* AMIGA MACINTOSH: double click and key repeat times (clock.c) */
@@ -41,6 +44,7 @@ enum {
 #define SF_THERE   1
 #define SF_PROGRAM 2
 #define SF_START   4
+#define SF_LAST    8            /* the last of its values works as well: set by the part that makes it; until then it is not shown (SET_FONTS: EVERYWHERE) */
 struct set_def { const char *key, *words; u8 def, flags; };       /* words: divided by a space; 0: a size */
 extern const struct set_def set_defs[SETTINGS];
 
