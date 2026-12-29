@@ -32,6 +32,7 @@ static const u8 ami2adb[128] = {
 static void adb_send(u32 a, u32 b1, u32 b2)
 {
 	static u8 buf[4]; u32 t = ML(0xCF8), i, j[16];
+	if (t - ram_base >= ram_size - 192) return;            /* the Mac's start has not made it yet */
 	for (i = 0; i < 16; i++, t += 12) if (MB(t) && MB(t + 2) == a) {
 		if (!ML(t + 4)) return;
 		buf[0] = 2; buf[1] = b1; buf[2] = b2;

@@ -50,7 +50,7 @@ extern void *SysBase, *DOSBase, *IntuitionBase, *GfxBase;
 #define FreeMem(p, s)   exec(-210, s, 0, 0, (u32)(p))
 
 /* the command: UNIT [SECONDS [UNIT2 [KEEP]]] for tests (units of macscsi.device, the run's length, when the image is kept; test is 1), or files: their
- * names, 0 behind the last, from the Shell or from the Workbench (there with the whole path) */
+ * names, 0 behind the last, from the Shell (there also behind the numbers) or from the Workbench (there with the whole path) */
 struct args { u32 unit, secs, unit2, keep, test; char **files; };
 
 /* A part: what main.c calls of a file, in the host process.
@@ -100,6 +100,7 @@ void host_idle(void);                                    /* a gate: nothing to d
 enum { E_QUIT = 1, E_BREAK, E_KEY, E_TIME, E_OFF, E_RESTART, E_ERROR, E_FAULT };
 void mac_end(u32 how, u32 n);
 void mac_stop(const char *why);
+const char *error_name(u32 n);                           /* a system error's name, "": without one */
 extern volatile u32 host_ticks;
 
 /* find.c */
@@ -109,12 +110,16 @@ extern u32 rom_from;                                     /* the ROM's address */
 #define DRIVE   5
 #define NO_UNIT 0xFFFFFFFFu
 extern struct vol { u32 unit, off, blocks; } vols[VOLS];
+int disk_read(u32 v, u32 off, u32 len, u32 to);          /* in the host process, the layer over it; 0: read */
 extern u32 layer_n, disk_n, disk_bytes;                  /* for the log: blocks in the layer, requests, bytes */
 /* screen.c. Its open sets fb_w, fb_h, fb_depth (the deepest the Mac may use: 1, 2, 4, 8) and fb_bpr (a row's bytes at that depth); main.c takes fb_bpr * fb_h
  * bytes for the picture and sets fb_base before start */
 extern u32 fb_base, fb_w, fb_h, fb_bpr, fb_depth;
 extern struct Window *mac_window;                        /* 0: none */
 void screen_now(void);                                   /* a gate: what has changed is shown at once, not at the next tick */
+/* shell.c; the screen is opened behind the others: shell.c brings it to the front with the first Mac window */
+u32 shell_unit(u32 i);                                   /* the unit of macscsi.device that file i lies on, after shell_part.open, which comes first; NO_UNIT: none */
+void shell_lay(u32 v, u32 b, u32 n, u32 to);             /* disk.c has read n blocks of volume v from block b */
 /* video.c: the picture's form now and its colours (8 bits a part); pic_rgb_new: they have changed */
 extern u32 pic_depth, pic_bpr;
 extern u8 pic_rgb[256][3]; extern volatile u8 pic_rgb_new;

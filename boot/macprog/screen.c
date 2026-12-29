@@ -1,4 +1,4 @@
-/* The Amiga's screen of the Mac programs: one of its own with one window, as large as the Workbench's. What changes.c finds new in the Mac's picture is drawn
+/* The Amiga's screen of the Mac programs: one of its own with one window, as large as the Workbench's, opened behind the others (shell.c shows it). What changes.c finds new in the Mac's picture is drawn
  * on it: into a screen of a graphics card by Picasso96, into the bitplanes of a chip set screen by the CPU.
  * The Mac does not draw into the card's memory itself: Picasso96 gives its address only under a lock, moves the bit map between two locks, and
  * switches no screen while one is held (Picasso96API autodoc, "bitmaps").
@@ -202,11 +202,12 @@ static void pointer(int amiga)            /* SetPointer, ClearPointer: over its 
 }
 static int covered(void)
 {
-	static u8 behind; struct Screen *s; int c = 0; u8 b;
+	static u8 behind = 1; struct Screen *s; int c = 0; u8 b;
 	exec(-132, 0, 0, 0, 0);                   /* Forbid */
 	s = ((struct IntuitionBase *)IntuitionBase)->FirstScreen;
 	b = s != scr;
 	for (; s && s != scr; s = s->NextScreen) if (s->TopEdge <= 0) c = 1;
+	if (scr->FirstWindow != mac_window || mac_window->NextWindow) c = 1;            /* a requester of shell.c's lies on it: the bitplanes know no windows */
 	exec(-138, 0, 0, 0, 0);
 	if (b != behind) pointer(behind = b);
 	return c;
@@ -238,10 +239,10 @@ void screen_now(void) { host_call(draw, 0); }
 #undef draw
 static const char *screen_start(void)
 {
-	struct TagItem t[] = { { SA_Width, P96 ? 0 : fb_w }, { SA_Height, fb_h }, { SA_Depth, planes }, { SA_DisplayID, id }, { SA_Quiet, 1 }, { SA_ShowTitle, 0 },
+	struct TagItem t[] = { { SA_Width, P96 ? 0 : fb_w }, { SA_Height, fb_h }, { SA_Depth, planes }, { SA_DisplayID, id }, { SA_Quiet, 1 }, { SA_Behind, 1 }, { SA_ShowTitle, 0 },
 		{ SA_Title, (u32)"Macintosh Software Support" }, { TAG_DONE, 0 } };
 	struct TagItem w[] = { { WA_CustomScreen, 0 }, { WA_Left, left }, { WA_Top, top }, { WA_Width, fb_w }, { WA_Height, fb_h }, { WA_Backdrop, 1 }, { WA_Borderless, 1 },
-		{ WA_Activate, 1 }, { WA_RMBTrap, 1 }, { WA_ReportMouse, 1 }, { WA_IDCMP, IDCMP_RAWKEY | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE }, { TAG_DONE, 0 } };
+		{ WA_Activate, 0 }, { WA_RMBTrap, 1 }, { WA_ReportMouse, 1 }, { WA_IDCMP, IDCMP_RAWKEY | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE }, { TAG_DONE, 0 } };
 	if (P96) { t[0].ti_Data = p96_id(id, 0); t[1].ti_Data = p96_id(id, 1); }
 	none = (u16 *)AllocMem(16, 0x10002);
 	line = (u32 *)AllocMem(fb_w * LINES, 0);
@@ -252,7 +253,6 @@ static const char *screen_start(void)
 	if (P96) gfx(-234, 255, 0, 0, (u32)&scr->RastPort);                     /* SetRast: black round a smaller picture (the Mac's last colour) */
 	w[0].ti_Data = (u32)scr;
 	if (!(mac_window = (void *)intui(-606, 0, 0, 0, (u32)w))) return "The window for Macintosh programs could not be opened.";
-	pointer(0);
 #ifdef DRAWTIME
 	TB = (void *)exec(-276, 0, 0, (u32)SysBase + 350, (u32)"timer.device");
 	mlog("picture at %d,%d of its screen; bitplanes %x, a row %d\n", left, top, P96 ? 0 : (u32)scr->RastPort.BitMap->Planes, P96 ? 0 : scr->RastPort.BitMap->BytesPerRow);

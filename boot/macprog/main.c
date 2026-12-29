@@ -1,6 +1,7 @@
 /* This program's host process: a Mac OS in a task of its own beside AmigaOS's programs. The Mac's code runs on the CPU as it is, in user
  * mode (trap.c); this process does what needs AmigaOS. Here: the start, the memory, the two tasks, the tick, the end, the log; the rest is in the parts (macprog.h).
- * Usage: OpenMacProgram UNIT [SECONDS [UNIT2 [KEEP]]]: the units of macscsi.device that hold the Mac volumes; or OpenMacProgram FILE ..., from the Shell or an icon.
+ * Usage: OpenMacProgram FILE ...: programs and documents of the Mac volumes, from the Shell or an icon; for tests alone or before them UNIT [SECONDS [UNIT2 [KEEP]]]:
+ * the units of macscsi.device that hold the Mac volumes.
  * Ends: by the last program (shell.c), Ctrl-C, Ctrl Amiga Esc (input.c), the Mac's shutting down, restart or system error (gate.c), a fault that comes back (trap.c). */
 #include <exec/types.h>
 #include <dos/dosextens.h>
@@ -24,7 +25,7 @@ static struct { s32 (*volatile fn)(u32 *a); u32 *volatile a; volatile s32 err; }
 static volatile struct { u32 how, n; const char *why; } over;            /* the end: E_... */
 volatile u32 host_ticks;
 /* the order of the opening; the closing goes backwards */
-static const struct part *const parts[] = { &find_part, &disk_part, &clock_part, &screen_part, &input_part, &shell_part, &image_part };
+static const struct part *const parts[] = { &shell_part, &find_part, &disk_part, &clock_part, &screen_part, &input_part, &image_part };
 #define PARTS (sizeof parts / sizeof *parts)
 
 void *memcpy(void *d, const void *s, unsigned long n) { u8 *a = d; const u8 *b = s; while (n--) *a++ = *b++; return d; }
@@ -109,6 +110,7 @@ static void parse(struct args *a, const char *arg)
 		if (x) a->files = wb->files;
 		return;
 	}
+	if ((rdargs = dos(-798, (u32)"FILE/M", (u32)res, 0))) a->files = (char **)res[0];        /* ReadArgs */
 	while (*arg == ' ') arg++;
 	if (*arg >= '0' && *arg <= '9') {
 		a->test = 1;
@@ -117,7 +119,8 @@ static void parse(struct args *a, const char *arg)
 			*n[i] = x;
 			while (*arg == ' ') arg++;
 		}
-	} else if ((rdargs = dos(-798, (u32)"FILE/M", (u32)res, 0))) a->files = (char **)res[0];        /* ReadArgs */
+		if (a->files && !*(a->files += i)) a->files = 0;               /* the numbers are the first of the names */
+	}
 }
 static void parse_end(void)
 {
@@ -199,7 +202,7 @@ static void say(const char *f, u32 n, const char *t)
 	es.es_TextFormat = (void *)f;
 	if (IntuitionBase) lc(IntuitionBase, -588, 0, 0, 0, 0, 0, (u32)&es, 0, (u32)v);                  /* EasyRequestArgs */
 }
-static const char *error_name(u32 n)      /* the names of Inside Macintosh: Operating System Utilities, "System Errors" */
+const char *error_name(u32 n)      /* the names of Inside Macintosh: Operating System Utilities, "System Errors" */
 {
 	static const char *const t[] = { "Bus error", "Address error", "Illegal instruction", "Zero divide", "Check exception", "TrapV exception", "Privilege violation",
 		"Trace exception", "A-line exception", "F-line exception", "Miscellaneous exception", "Unimplemented core routine", "Spurious interrupt", "I/O system error",
@@ -224,7 +227,7 @@ int mp_main(const char *arg, u32 len)
 	for (i = 0; i < PARTS && !no; i++) if (parts[i]->open) no = parts[i]->open(&a);
 	if (!no) no = memory();
 	for (i = 0; i < PARTS && !no; i++) if (parts[i]->start) no = parts[i]->start();
-	if (no) mlog("not started: %s\n", no);
+	if (no) { if (*no) mlog("not started: %s\n", no); }
 	else {
 #ifdef SHARE
 		share_start();
@@ -256,5 +259,5 @@ libs:	mlog("program ended; free memory %d, before %d\n", exec(-216, 0, 0, 0, 0),
 	if (IntuitionBase) exec(-414, 0, 0, 0, (u32)IntuitionBase);
 	if (DOSBase) exec(-414, 0, 0, 0, (u32)DOSBase);
 	if (wbmsg) { exec(-132, 0, 0, 0, 0); exec(-378, 0, 0, 0, wbmsg); }                               /* Forbid, ReplyMsg: the program's memory goes with it */
-	return no ? 20 : 0;
+	return no && *no ? 20 : 0;
 }
