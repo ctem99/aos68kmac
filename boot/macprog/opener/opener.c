@@ -242,8 +242,8 @@ static void leave(void)
 /* the drives of the queue ($30A its first element; dQDrive at 6) whose volumes the start has not mounted */
 static void mount(void)
 {
-	u32 q, drvq = 0x30A;
-	for (q = *(volatile u32 *)drvq; q; q = L(q, 0)) { zero(pb, sizeof pb); W(pb, 22) = W(q, 6); PBMountVol(pb); }
+	u32 q;
+	for (q = *(volatile u32 *)0x30A; q; q = L(q, 0)) { zero(pb, sizeof pb); W(pb, 22) = W(q, 6); PBMountVol(pb); }
 }
 void opener(void)
 {

@@ -8,7 +8,7 @@ CF     = -mcpu=68040 -O2 -ffreestanding -fno-builtin -fno-tree-loop-distribute-p
 PARTS  = low drivers main find disk screen video clock input adb scsi shell image gate rom map trap
 OBJ    = $(PARTS:%=$(O)/%.o) $(O)/charset.o $(O)/embed.o
 # the opener: a Mac application, its resource fork inside the program; linked at two addresses, which shows that it runs at any
-OPCF   = -mcpu=68040 -mpcrel -msoft-float -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-auto-inc-dec -fomit-frame-pointer -nostdlib -Wall \
+OPCF   = -mcpu=68040 -fno-delete-null-pointer-checks -Wno-array-bounds -mpcrel -msoft-float -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-auto-inc-dec -fomit-frame-pointer -nostdlib -Wall \
          -Wno-multichar -Wno-pointer-sign
 all: $(O)/OpenMacProgram
 $(O)/%.o: %.c macprog.h Makefile
