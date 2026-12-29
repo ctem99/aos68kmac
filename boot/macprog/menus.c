@@ -153,9 +153,10 @@ static void bar_set(struct strip *s, struct Window *a);
 static u32 text_len(const char *t, u32 n) { return lc(GfxBase, -54, n, 0, 0, 0, (u32)t, (u32)&scr->RastPort, 0, 0) & 0xFFFF; }       /* TextLength */
 static void bar_make(struct strip *s)
 {
-	struct Menu *m; u32 max, first = 32, n, i, gap, room = scr->Width - 40;
+	struct Menu *m; u32 max, first = 32, n, i, gap, room = scr->Width - 40, clock = room; struct Window *w;            /* clock: where a window of the bar's height begins; the names keep clear of it as long as only gaps and the program's name give way */
 	gap = text_len(" ", 1); gap = gap ? (15 + gap) / gap : 2;                /* 16 pixels between two names */
-	for (max = 32; ; gap = 1, first > 6 ? (first -= 2) : (max -= 2)) {        /* the program's name gives way before the others */
+	for (w = scr->FirstWindow; w; w = w->NextWindow) if (!(w->Flags & WFLG_BACKDROP) && w->TopEdge < scr->BarHeight && w->Height <= scr->BarHeight + 4 && w->LeftEdge > scr->Width / 3 && w->LeftEdge < (s32)clock) clock = w->LeftEdge;
+	for (max = 32; ; gap > 1 ? gap-- : first > 6 ? (first -= 2) : (max -= 2)) {        /* the program's name gives way before the others */
 		for (n = 0, m = s->m; m; m = m->NextMenu) {
 			u32 max_ = max; if (m == s->m && first < max) max = first;
 			for (i = 0; m->MenuName[i] && i < max && n < sizeof s->bar - 3; i++) s->bar[n++] = m->MenuName[i];
@@ -163,7 +164,7 @@ static void bar_make(struct strip *s)
 			if (m->NextMenu) for (i = 0; i < gap && n < sizeof s->bar - 1; i++) s->bar[n++] = ' ';
 		}
 		s->bar[n] = 0;
-		if (max <= 4 || (n < sizeof s->bar - 3 && text_len(s->bar, n) <= room)) break;
+		if (max <= 4 || (n < sizeof s->bar - 3 && text_len(s->bar, n) + 12 <= (gap > 1 || first > 6 ? clock : room))) break;
 	}
 	for (n = 0, m = s->m; m; m = m->NextMenu) {
 		for (i = 0; m->MenuName[i] && i < (m == s->m && first < max ? first : max); i++) ;

@@ -535,7 +535,7 @@ static void ask(void)
 {
 	struct want *q = &wants[wa_out & 7]; struct mw *m; s32 x, y;
 	if (wa_t && (wa_done || !--wa_t || !mw_of(q->w))) {
-		if (!wa_done) mlog("windows: %d of %x not taken\n", q->kind, q->w);
+		if (!wa_done && mw_of(q->w)) mlog("windows: %d of %x not taken\n", q->kind, q->w);
 		if ((m = mw_of(q->w))) m->ask = wa_done ? 6 : 0;
 		wa_t = 0; wa_out++;
 	}
