@@ -467,15 +467,16 @@ with it.
 
 | Part | Bytes | Source |
 |---|---|---|
-| code, data and bss, one hunk (macfs.ld), once | 75,448 | hunks (out/macfs/macfs.elf .text 75,440, release build; cd-hfs.md "Code size") |
-| the HFS+ back end, L:MacFileSystem.hfsplus, once while an HFS+ volume is mounted | 30,236 | hunks (out/macfs/hfsplus.elf .text 30,228; cd-hfs.md "Back ends loaded when used") |
-| in its place with the extra HFSPlusWrite: the back end that also writes, L:MacFileSystem.hfspluswrite | 76,504, and the nodes of the volume's trees that it holds: those changed, and up to 64 others (16 where they come to more than 256 KB) | hunks (out/macfs/hfspluswrite.elf .text 76,496; macfs/hfspw.c cache_trim) |
-| the ISO 9660 back end, L:MacFileSystem.iso, once while an ISO 9660 volume is mounted | 7,460 | hunks (out/macfs/iso.elf .text 7,452, release build of 2026-12-26) |
+| code, data and bss, one hunk (macfs.ld), once | 84,412 | hunks (out/macfs/macfs.elf .text 84,404, release build; cd-hfs.md "Code size") |
+| the HFS+ back end, L:MacFileSystem.hfsplus, once while an HFS+ volume is mounted | 30,492 | hunks (out/macfs/hfsplus.elf .text 30,484; cd-hfs.md "Back ends loaded when used") |
+| in its place with the extra HFSPlusWrite: the back end that also writes, L:MacFileSystem.hfspluswrite | 76,764, and the nodes of the volume's trees that it holds: those changed, and up to 64 others (16 where they come to more than 256 KB) | hunks (out/macfs/hfspluswrite.elf .text 76,496; macfs/hfspw.c cache_trim) |
+| the ISO 9660 back end, L:MacFileSystem.iso, once while an ISO 9660 volume is mounted | 7,464 | hunks (out/macfs/iso.elf .text 7,456, release build of 2026-12-26) |
 | the server's own stack, once | 65,536 (AllocVec) | macfs/handler.c handler_entry |
 | the server process's stack from its mount entry, once | 8,192 | cdfs/install.py macfs() StackSize |
 | the memory pool, once | puddles of 65,536 bytes, taken as malloc needs them (none while no volume is mounted); requests above 16,384 bytes on their own | handler.c handler_main CreatePool, libc.c 20 |
 | per mount entry: its struct unit with its message port | 184 (AllocVec of 176 bytes) | macfs/handler.c unit_open |
 | per mounted volume of a back end in a load file of its own: the read cache | up to 8 chunks of 32 KB, 262,144 bytes, each taken when first read | macfs.h 137-139 NCHUNK, CH_SIZE; vfs.c 37 |
+| per mounted HFS or HFS+ volume, once a drawer with Mac files is listed or an icon opened: the files of the drawer listed last; the pictures of documents; the volume's programs | up to 128 files of 292 bytes (more only for files shown under a shortened name); up to 12 pictures of 2,112; 48 for each creator | macfs/icons.c SEEN_MAX, NKEPT, struct app; sizeof with m68k-elf-gcc |
 | per mounted HFS volume: libhfs's block cache | 69,776 (one bcache: 128 buckets of 32 bytes, 32 hash slots, 128 blocks of 512 bytes; sizeof with m68k-elf-gcc) | libhfs/libhfs.h 76-90, block.c 49 |
 
 Measured with no medium in any drive (ramfree):
