@@ -37,6 +37,7 @@
 #include <intuition/intuition.h>
 #include <intuition/intuitionbase.h>
 #include <libraries/locale.h>
+#include <workbench/workbench.h>
 #include <resources/filesysres.h>
 #include <stdlib.h>
 #include <string.h>
@@ -110,6 +111,7 @@ struct unit {
 	struct notify *notifies;
 	u32 opts, unit, disktype;
 	int part, inhibited, timer_on, removable, use32, dying, pending, sought;
+	struct Message *held;            /* packets that wait for the drawer icon (E_WAIT), linked by mn_Node.ln_Succ, the last first */
 };
 
 /* Process-wide state, shared by every unit the process serves; the process runs one packet or event at a
@@ -169,6 +171,105 @@ void sys_lognum(const char *s, u32 v)
 void sys_log(const char *s) { (void)s; }
 void sys_lognum(const char *s, u32 v) { (void)s; (void)v; }
 #endif
+
+/* Kickstart 3.1's icon.library refuses a name of more than 25 characters (its entry.c). The library that is in memory is asked, at each listing: a newer one
+ * can come with the startup */
+int sys_shorticons(void)
+{
+	struct Library *l;
+	int old;
+	Forbid();
+	l = FindName(&((struct ExecBase *)g_sys)->LibList, "icon.library");
+	old = l && l->lib_Version < 44;
+	Permit();
+	return old;
+}
+
+/* The icon file that this system gives a drawer without one. icon.library's GetDefDiskObject has it: ENV:sys/def_drawer.info, else a picture in the library
+ * (3.1: icon_def.c). The file is taken as it is, with what later versions put behind the picture; the library's own is put together
+ * here. A process of its own reads it (drawer_main), since ENV: and the library can lie on a volume of this one; the packets that need it are held
+ * meanwhile (E_WAIT; handler_main), all others are served. A listing has it read again after DEF_AGE seconds, so a changed one is shown. */
+#define DEF_AGE 5
+#define DEF_MAX 32768
+static struct { volatile int state; u32 when, len; u8 *file; } def;      /* state: 0 = never read, 1 = being read, 2 = there; len 0 = none found */
+
+static u8 *def_built(u32 *len)
+{
+	void *lib = OpenLibrary("icon.library", 36);
+	struct DiskObject *o;
+	struct Image *im;
+	u8 *b = 0, *p;
+	if (!lib) return 0;
+	if ((o = (struct DiskObject *)X(lib, -120, WBDRAWER, 0, 0, 0, 0))) {
+		if ((im = o->do_Gadget.GadgetRender) && im->ImageData && im->Width > 0 && im->Height > 0 && im->Depth > 0 && im->Depth <= 8) {
+			u32 n = (u32)((im->Width + 15) >> 4) * 2 * (u32)im->Height * (u32)im->Depth;
+			*len = 78 + 56 + 20 + n + 6;
+			if (*len <= DEF_MAX && (b = AllocVec(*len, MEMF_PUBLIC | MEMF_CLEAR))) {
+				struct DiskObject *t = (struct DiskObject *)b;
+				memcpy(t, o, 78);
+				t->do_Gadget.NextGadget = 0; t->do_Gadget.SelectRender = 0; t->do_Gadget.GadgetText = 0;
+				t->do_Gadget.Flags = GFLG_GADGIMAGE | GADGBACKFILL;
+				t->do_Gadget.UserData = (APTR)1;             /* WB_DISKREVISION */
+				t->do_DefaultTool = 0; t->do_ToolTypes = 0; t->do_ToolWindow = 0;
+				t->do_DrawerData = (struct DrawerData *)1;
+				p = b + 78;
+				if (o->do_DrawerData) memcpy(p, o->do_DrawerData, 56);
+				memcpy(p + 56, im, 20);
+				((struct Image *)(p + 56))->NextImage = 0;
+				memcpy(p + 76, im->ImageData, n);
+			}
+		}
+		X(lib, -90, 0, 0, 0, (u32)o, 0);             /* FreeDiskObject */
+	}
+	CloseLibrary(lib);
+	return b;
+}
+
+static void drawer_main(void)
+{
+	struct Process *me = FindTask(0);
+	u8 *b = 0, *old;
+	u32 fh, len = 0;
+	me->pr_WindowPtr = (APTR)-1;
+	if ((fh = X(g_dos, -30, 0, (u32)"ENV:sys/def_drawer.info", MODE_OLDFILE, 0, 0))) {
+		if ((b = AllocVec(DEF_MAX, MEMF_PUBLIC))) {
+			len = dos_read(fh, b, DEF_MAX);
+			if ((s32)len < 78 + 56 || len == DEF_MAX || *(u32 *)b != 0xE3100001 || b[48] != WBDRAWER) { FreeVec(b); b = 0; }
+			else if ((old = AllocVec(len, MEMF_PUBLIC))) { memcpy(old, b, len); FreeVec(b); b = old; }      /* no longer than it is */
+		}
+		X(g_dos, -36, 0, fh, 0, 0, 0);               /* Close */
+	}
+	if (!b) b = def_built(&len);
+	if (b) { ((struct DiskObject *)b)->do_CurrentX = ((struct DiskObject *)b)->do_CurrentY = NO_ICON_POSITION; }
+	else len = 0;
+	old = def.file;
+	def.file = b; def.len = len; def.when = sys_time();
+	FreeVec(old);
+	Forbid();                                         /* until this process has left the code */
+	def.state = 2;
+	Signal(pub->mp_SigTask, 1u << pub->mp_SigBit);
+}
+
+int sys_drawer(int again, const u8 **file, u32 *len)
+{
+	u32 tag[17], *g = tag;
+	if (def.state == 1) return E_WAIT;
+	if (def.state == 2 && !(again && sys_time() - def.when > DEF_AGE)) { *file = def.file; *len = def.len; return 0; }
+	def.state = 1;
+	*g++ = NP_Entry; *g++ = (u32)drawer_main;
+	*g++ = NP_Name; *g++ = (u32)"MacFileSystem drawer icon";
+	*g++ = NP_StackSize; *g++ = 8192;
+	*g++ = NP_Priority; *g++ = 5;
+	*g++ = NP_Input; *g++ = 0;
+	*g++ = NP_Output; *g++ = 0;
+	*g++ = NP_CurrentDir; *g++ = 0;
+	*g++ = NP_CopyVars; *g++ = 0;
+	*g = TAG_DONE;
+	if (CreateNewProc(tag)) return E_WAIT;
+	def.state = 2; def.when = sys_time();
+	*file = def.file; *len = def.len;
+	return 0;
+}
 
 u32 sys_time(void)
 {
@@ -658,6 +759,7 @@ static void lock_free(struct unit *u, struct mlock *l)
 	for (pp = &u->locks; *pp; pp = &(*pp)->next) if (*pp == l) { *pp = l->next; break; }
 	if (l->fl.fl_Access == EXCLUSIVE_LOCK) l->n->excl--; else l->n->shared--;
 	vfs_freelist(l->snap);
+	if (!l->n->gone && !l->n->shared && !l->n->excl) vfs_left(l->n);
 	node_put(l->n);
 	l->magic = 0;
 	free(l);
@@ -892,7 +994,8 @@ static void info(struct unit *u, struct InfoData *id)
 	id->id_NumBlocks = (LONG)total; id->id_NumBlocksUsed = (LONG)used; id->id_BytesPerBlock = (LONG)bsize;
 }
 
-static void packet(struct unit *u, struct DosPacket *dp)
+/* 0: it has no result yet and is to be served again (E_WAIT) */
+static int packet(struct unit *u, struct DosPacket *dp)
 {
 	struct mlock *l, *nl;
 	struct node *n, *dir, *dir2;
@@ -1169,7 +1272,7 @@ static void packet(struct unit *u, struct DosPacket *dp)
 		res1 = (s32)u->startup;
 		break;
 	case ACTION_DIE:
-		if (u->locks || u->files || u->notifies) { err = E_INUSE; break; }
+		if (u->locks || u->files || u->notifies || u->held) { err = E_INUSE; break; }
 		u->dying = 1;
 		res1 = DOSTRUE;
 		break;
@@ -1177,11 +1280,13 @@ static void packet(struct unit *u, struct DosPacket *dp)
 		err = E_UNKNOWN;
 		break;
 	}
+	if (err == E_WAIT) return 0;
 	dp->dp_Res1 = res1;
 	dp->dp_Res2 = err;
 	if (err == E_WRPROT && u->cur && !quiet(dp)) explain(u->cur);
 	if (u->cur && ((u->cur->v.dirty && u->cur->v.rw) || !gmtoff_set)) timer_start(u, 1, 0);      /* without a zone: read_gmtoff again */
 	if (u->vols && !u->pending) doslist_sync(u);
+	return 1;
 }
 
 static void reply(struct MsgPort *port, struct DosPacket *dp)
@@ -1192,6 +1297,13 @@ static void reply(struct MsgPort *port, struct DosPacket *dp)
 	m->mn_Node.ln_Name = (char *)dp;
 	m->mn_Node.ln_Succ = m->mn_Node.ln_Pred = 0;
 	PutMsg(to, m);
+}
+
+static void serve(struct unit *u, struct Message *m)
+{
+	struct DosPacket *dp = (struct DosPacket *)m->mn_Node.ln_Name;
+	if (packet(u, dp)) reply(u->port, dp);
+	else { m->mn_Node.ln_Succ = (struct Node *)u->held; u->held = m; }
 }
 
 /* A message port on the server's signal (exec/ports.h; not in the public list) */
@@ -1415,7 +1527,7 @@ static void notify_back(struct NotifyMessage *m)
 static void handler_main(void)
 {
 	struct Process *me = FindTask(0);
-	struct Message *msg;
+	struct Message *msg, *next;
 	struct DosPacket *dp;
 	struct unit *u, **pp;
 
@@ -1431,10 +1543,9 @@ static void handler_main(void)
 		while ((msg = GetMsg(pub))) { start(msg, me); work = 1; }
 		for (u = units; u; u = u->next) {
 			if (u->chgdata[2]) { u->chgdata[2] = 0; media_change(u); work = 1; }
+			if (def.state != 1) for (msg = u->held, u->held = 0; msg; msg = next) { next = (struct Message *)msg->mn_Node.ln_Succ; serve(u, msg); work = 1; }
 			while (!u->dying && (msg = GetMsg(u->port))) {
-				dp = (struct DosPacket *)msg->mn_Node.ln_Name;
-				packet(u, dp);
-				reply(u->port, dp);
+				serve(u, msg);
 				work = 1;
 			}
 		}
@@ -1454,7 +1565,7 @@ static void handler_main(void)
 			else pp = &u->next;
 		}
 		be_trim();
-		if (!units) {
+		if (!units && def.state != 1) {
 			Forbid();
 			if (pub->mp_MsgList.lh_TailPred == (struct Node *)&pub->mp_MsgList) { RemPort(pub); break; }
 			Permit();

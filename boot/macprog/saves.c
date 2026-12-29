@@ -1,7 +1,7 @@
 /* What the Mac OS is told and asked about its volumes. In the Mac task, from gates: the Mac's own calls through mac_trap.
  *
  * | When                                | What                                                                                                      |
- * | a program waits for an event        | the first times: the drives not mounted yet are mounted, _Pack3 and _Write get a gate in front of them    |
+ * | a program waits for an event        | the first times: the drives not mounted yet are mounted; in each program _Pack3 and _Write get a gate before them |
  * |                                     | every half second: a volume with changes is flushed (_FlushVol), which is a point (disk.c)                |
  * | the first save dialog of a program  | it opens in Documents: SFSaveDisk ($214, the volume's number negated) and CurDirStore ($398), Inside Macintosh: Files, "Standard File Package" |
  * | a program writes a file of a volume that is not written | said once for each layer, by the Notification Manager: where the file is kept, and that Documents is there |
@@ -24,7 +24,7 @@ static volatile u32 wr_in, wr_out;
 
 static u32 place_of(u32 vcb) { u32 c = MW(vcb + 72) - DRIVE; return c < VOLS && vols[c].blocks ? c : NO_UNIT; }
 static u32 vcb_of(u32 place) { u32 v, i; for (v = ML(0x358), i = 0; v && i < 64; v = ML(v), i++) if (place_of(v) == place) return v; return 0; }
-void saves_start(void) { stage = next_t = tried = notes = said = busy = 0; wr_in = wr_out = 0; mac_trap(t_NewPtrSysClear, 0, 144 + NOTES * NLEN); mem = trap_a0; }
+void saves_start(void) { stage = next_t = tried = notes = said = busy = 0; wr_in = wr_out = mp_old3 = mp_oldw = 0; mac_trap(t_NewPtrSysClear, 0, 144 + NOTES * NLEN); mem = trap_a0; }
 
 /* a text on the screen, by the Mac OS (Inside Macintosh: Processes, "Notification Manager"): nmStr alone, nmResp -1 takes it out of the queue again */
 static u32 add(u32 to, const char *s) { u32 n = MB(to); while (*s && n < 250) MB(to + ++n) = *s++; MB(to) = n; return to; }
@@ -84,6 +84,15 @@ static void flush(void)
 	}
 }
 void saves_end(void) { if (mem && stage) flush(); }
+/* the gates in front of _Pack3 and _Write. Each program has dispatch tables of its own (Inside Macintosh: Operating System Utilities, "Trap Manager"), so this is
+ * asked for in every one that waits; one that has a patch of its own before ours is left as it is. $400 and $E00: the tables */
+static void gates(void)
+{
+	u32 now = ML(0xE00 + 0x1EA * 4);
+	if (now != (u32)mp_pack3 && (!mp_old3 || now == mp_old3)) { mac_trap(t_GetTool, 0, 0xA9EA); if (!mp_old3 || trap_a0 == mp_old3) { mp_old3 = trap_a0; mac_trap(t_SetTool, (u32)mp_pack3, 0xA9EA); } }
+	now = ML(0x400 + 3 * 4);
+	if (now != (u32)mp_write && (!mp_oldw || now == mp_oldw)) { mac_trap(t_GetOS, 0, 0xA003); if (!mp_oldw || trap_a0 == mp_oldw) { mp_oldw = trap_a0; mac_trap(t_SetOS, (u32)mp_write, 0xA003); } }
+}
 static void setup(void)
 {
 	u32 c, a;
@@ -100,8 +109,6 @@ static void setup(void)
 		}
 		stage = 2; return;
 	}
-	mac_trap(t_GetTool, 0, 0xA9EA); mp_old3 = trap_a0; mac_trap(t_SetTool, (u32)mp_pack3, 0xA9EA);
-	mac_trap(t_GetOS, 0, 0xA003); mp_oldw = trap_a0; mac_trap(t_SetOS, (u32)mp_write, 0xA003);
 	for (c = 0; c < DOCS; c++) if (disk_state(c) & DS_OLD && (a = note())) {
 		u32 v = vcb_of(c), k; u8 vn[28];
 		if (!v) continue;
@@ -112,12 +119,14 @@ static void setup(void)
 }
 void saves_idle(void)
 {
-	u32 t = ML(0x16A);
+	u32 t = ML(0x16A); static u32 a5;
+	if (ML(0x904) != a5) { a5 = ML(0x904); next_t = t; }                       /* CurrentA5: another program, at once */
 	if (!mem || busy || mp_srh & 7 || (s32)(t - next_t) < 0) return;
 	if (!stage) { if (!MB(0x910) || MB(0x910) > 31) return; stage = 1; }      /* CurApName: a program runs */
 	busy = 1;
 	if (stage < 3) setup();
 	else {
+		gates();
 		flush(); next_t = ML(0x16A) + 30;
 		for (; wr_out != wr_in; wr_out++) {
 			struct wrote *w = &wrote[wr_out & 7];

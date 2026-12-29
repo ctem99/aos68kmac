@@ -230,7 +230,7 @@ static int layer_make(u32 v)
 {
 	struct st *s = &st[v]; u32 now[3], l;
 	if (s->lost || s->taken) { s->lost = 1; return 1; }
-	l = docs_free() / 32; if (l < 2048) l = 2048; if (l > 16384) l = 16384;      /* a 32nd of what is free, 1 to 8 MB */
+	l = docs_free() / 64; if (l < 2048 || v) l = 2048; if (l > 8192) l = 8192;      /* the start volume's: a 64th of what is free, 1 to 4 MB; another's: 1 MB */
 	layer_name(&s->j, ".1");
 	dos(-192, (u32)now, 0, 0); s->j.gen = s->j.id ^ now[0] << 24 ^ now[1] << 13 ^ now[2]; s->j.era = 0; s->j.base = s->base; s->j.user = s->user;
 	if (jr_make(&s->j, l)) { s->j.fh = 0; s->lost = 1; mlog("disk: no file %s: the layer is in memory alone\n", s->j.name); return 1; }
