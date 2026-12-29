@@ -134,6 +134,7 @@ static int look(u32 v, u32 b, u32 n, u8 *to)
 		else if (jr_io(st[v].j.fh, 0, e->pos, to + i * 512, 1)) return -36;
 	}
 	shell_lay(v, b, n, (u32)to);                         /* the opener in the Finder's place: read, never written */
+	pic_wrote((u32)to, n * 512);
 	return 0;
 }
 #ifdef COVER

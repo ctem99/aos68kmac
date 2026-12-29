@@ -10,9 +10,10 @@
  * | disk.c     | the volumes, the layer over them, the Mac's disk driver            | main.c; the Mac's Device Manager       | $1x   |
  * | documents.c| the volume Documents: its image file, how blocks come into it         | disk.c                                 |       |
  * | saves.c    | what the Mac OS is told and asked about its volumes                | disk.c; gate.c; the Mac's _Pack3, _Write | $15, $16 |
- * | screen.c   | the Amiga's screen and window, the picture drawn on it             | main.c                                 |       |
- * | video.c    | the display as the Mac has it: declaration ROM, driver             | rom.c; the Mac's Device Manager        | $2x   |
- * | clock.c    | date and time, parameter RAM, Time Manager, the sound driver       | main.c; the ROM's copy                 | $0x   |
+ * | screen.c   | the Amiga's screen and window, the picture drawn on it             | main.c, adb.c                          |       |
+ * | video.c    | the display as the Mac has it: declaration ROM, driver, colours    | rom.c; the Mac's Device Manager        | $2x   |
+ * | changes.c  | what of the picture has changed since the last look                | screen.c                               |       |
+ * | clock.c    | date, parameter RAM, VIA1's timer and interrupts, the sound chip   | main.c; the ROM's copy                 | $0x   |
  * | input.c    | keys and mouse out of the window into inq                          | main.c                                 |       |
  * | adb.c      | keys and mouse out of inq into the Mac                             | the ROM's copy                         | $6x   |
  * | scsi.c     | the SCSI Manager: a bus with nothing on it                         | the ROM's copy                         | $5x   |
@@ -142,14 +143,27 @@ void saves_start(void);                                  /* at the opening of th
 void saves_idle(void);                                   /* a program waits for an event */
 void saves_end(void);                                    /* before an end by the Mac OS's own hand: everything written */
 void saves_gate(struct gate *g);
-/* screen.c. fb_w to fb_bpr are set by its open; main.c takes fb_bpr * fb_h bytes for the picture and sets fb_base before start */
-extern u32 fb_base, fb_w, fb_h, fb_bpr;
+/* screen.c. Its open sets fb_w, fb_h, fb_depth (the deepest the Mac may use: 1, 2, 4, 8) and fb_bpr (a row's bytes at that depth); main.c takes fb_bpr * fb_h
+ * bytes for the picture and sets fb_base before start */
+extern u32 fb_base, fb_w, fb_h, fb_bpr, fb_depth;
 extern struct Window *mac_window;                        /* 0: none */
+void screen_now(void);                                   /* a gate: what has changed is shown at once, not at the next tick */
 /* shell.c; the screen is opened behind the others: shell.c brings it to the front with the first Mac window */
 u32 shell_unit(u32 i);                                   /* the unit of macscsi.device that file i lies on, after shell_part.open, which comes first; NO_UNIT: none */
 void shell_lay(u32 v, u32 b, u32 n, u32 to);             /* disk.c has read n blocks of volume v from block b */
-/* video.c */
+/* video.c: the picture's form now and its colours (8 bits a part); pic_rgb_new: they have changed */
+extern u32 pic_depth, pic_bpr;
+extern u8 pic_rgb[256][3]; extern volatile u8 pic_rgb_new;
 void video_declaration(void);                            /* into the end of the ROM's copy; by rom.c */
+void video_pram(u8 *pram);                               /* by clock.c, which holds the parameter RAM */
+/* changes.c */
+#define PIC_TABS 12                                      /* page tables for the picture: 256 KB each */
+extern u32 pic_tab[PIC_TABS], pic_tab_p[PIC_TABS];
+extern const u8 *pic_seen;                               /* the picture as show is to draw it, in the form of video.c */
+int changes_open(void); void changes_close(void);
+void changes(void (*show)(u32 x, u32 y, u32 w, u32 h)); /* host process */
+void pic_wrote(u32 a, u32 n);                            /* n bytes at a written by this program itself: any address */
+void pic_new(void);
 /* input.c, adb.c: key 1 a key (bit 7: up), 2 the button (bit 7: up); the pointer's place, in_move when it is new */
 extern struct inp { u8 key, code; } inq[64];
 extern volatile u8 in_h, in_t, in_move; extern volatile u16 in_x, in_y;
@@ -165,6 +179,17 @@ void last_traps(void);                                   /* into the log: the la
 #define ML(a) L(ha(a))
 /* a gate's registers: d0-d7, a0-a7 of the Mac's code, its flags, the gate word, the place it goes on at. gate_c may change them */
 struct gate { u32 r[16]; u16 sr, op; u32 pc; };
+
+/* clock.c: the interrupts of VIA1 and of the sound chip, VIA1's timer; trap.c, main.c, adb.c */
+extern u32 clock_sig;                                    /* the host process waits for it as well: clock_due */
+void clock_due(void);
+u32 clock_next(void);                                    /* microseconds to the next vertical blank: 60.15 a second, none lost by a late waking */
+extern volatile u8 chip_open;                            /* a chip's page is open for one instruction: no interrupt now */
+int chip_fault(u32 frame), chip_step(void);              /* an access fault, a trace: 0: not of the chips */
+void clock_ask(void);                                    /* supervisor mode, the Mac's code lets interrupts in: the timer's end, when it has been set */
+u32 clock_set(void);                                     /* supervisor mode, the word $7105; the address to go on at */
+u32 irq_level(void);                                     /* of the interrupt that is due; 0: none */
+void irq_taken(u32 level), via_ack(u32 bits);
 
 /* gate.c. A group's function gets its gate whole; its number is op & 15 */
 void gate_c(struct gate *g);
