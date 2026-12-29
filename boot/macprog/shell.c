@@ -230,7 +230,7 @@ static const char *reason(struct say *s, u32 *a)
 	case NO_CODE: return "\"%s\" has no program code: the file's resource fork is missing or empty.";
 	case NO_VOLUME: return "\"%s\" is not on a volume that the Mac OS has.";
 	case NOT_A_FILE: return "\"%s\" is a drawer or a volume.";
-	case LOST: return "\"%s\" was not opened: the program that opens it had an error.";
+	case LOST: return "\"%s\" was not opened: an error in Macintosh Software Support itself.";
 	case ENDED: a[1] = s->want; a[2] = (u32)error_name(s->want); return "\"%s\" has ended with an error: %ld.\n%s\nWhat was not saved in it is lost.";
 	case -108: case -601: a[1] = s->least >> 10; a[2] = s->free >> 10; return s->least ? "\"%s\" needs %ld KB of memory.\nThe Mac OS has %ld KB free." : "There is not enough memory for \"%s\".";
 	case -605: return "\"%s\" needs more memory than its own settings give it.";
