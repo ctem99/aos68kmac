@@ -29,6 +29,16 @@ lcall:
 	movem.l	(%sp)+,%d2-%d7/%a2-%a6
 	rts
 
+| u32 dos_read(u32 fh, void *buf, u32 len): dos.library Read (LVO -42), whose third argument is in d3
+	.globl	dos_read
+dos_read:
+	movem.l	%d2-%d3/%a6,-(%sp)
+	movem.l	16(%sp),%d1-%d3
+	move.l	g_dos,%a6
+	jsr	-42(%a6)
+	movem.l	(%sp)+,%d2-%d3/%a6
+	rts
+
 | u32 run_on_stack(void (*fn)(void), struct StackSwapStruct *sss): fn on the stack sss describes
 | (exec.library StackSwap, LVO -732, a0 = the structure; the second call swaps back)
 	.globl	run_on_stack
