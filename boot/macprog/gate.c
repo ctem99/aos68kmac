@@ -23,7 +23,7 @@ static void start_gate(struct gate *g)
 		break;
 	case 2: ML(0x1EF8) = ram_size; ML(0x1EF4) = ram_size - (ram_base + ram_size - ML(0x10C)); break;
 	case 3: mp_srh = 0x20; mp_go = 1; break;
-	case 4: host_idle(); break;        /* trap.c: a program that only asks for events */
+	case 4: saves_idle(); host_idle(); break;        /* trap.c: a program that only asks for events */
 	default: mac_stop("a gate word without a meaning");
 	}
 }

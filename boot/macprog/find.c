@@ -4,7 +4,7 @@ u32 rom_from = ROM_AT;
 static const char *find_open(const struct args *a)
 {
 	u32 v;
-	for (v = 0; v < VOLS; v++) vols[v].unit = NO_UNIT;
+	for (v = 0; v < VOLS; v++) vols[v].unit = NO_UNIT, vols[v].file = 0;
 	vols[0].unit = a->unit; if (a->unit2) vols[1].unit = a->unit2;
 	return 0;
 }

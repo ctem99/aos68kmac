@@ -53,3 +53,39 @@ mp_adbop:
 
 	DRIVER	drv_disk, 0x4F00, 0x10, ".AmigaDisk"
 	DRIVER	drv_video, 0x4C00, 0x20, ".AmigaDisplay"
+
+/* In front of the Mac's _Pack3 and _Write (saves.c): the gate, then the routine that was there */
+	.globl	mp_pack3, mp_write, mp_old3, mp_oldw, mp_psn, mp_folder
+	.balign	4
+mp_pack3:
+	.word	0x7115
+	move.l	mp_old3, -(%sp)
+	rts
+	.balign	4
+mp_write:
+	.word	0x7116
+	move.l	mp_oldw, -(%sp)
+	rts
+/* GetCurrentProcess (Inside Macintosh: Processes, _OSDispatch $0037): the process's number to a0 */
+mp_psn:	subq.l	#2, %sp
+	move.l	%a0, -(%sp)
+	move.w	#0x37, -(%sp)
+	.word	0xA88F
+	move.w	(%sp)+, %d0
+	rts
+/* FindFolder on the startup disk (Macintosh Toolbox Essentials, _AliasDispatch $0000): d0 the type; to a0 the directory's ID, behind it the volume */
+mp_folder:
+	subq.l	#2, %sp
+	move.w	#0x8000, -(%sp)
+	move.l	%d0, -(%sp)
+	clr.w	-(%sp)
+	pea	4(%a0)
+	move.l	%a0, -(%sp)
+	moveq	#0, %d0
+	.word	0xA823
+	move.w	(%sp)+, %d0
+	rts
+	.bss
+	.balign	4
+mp_old3:	.space	4
+mp_oldw:	.space	4

@@ -15,7 +15,7 @@ NDK     = -I$(OS31SRC)/v40/include -Wno-int-conversion -Wno-pointer-sign -Wno-in
 LHFS    = block btree data file hfs low medium mend node record volume version
 LHFSFL  = -Ilibhfs -w
 HFSPFL  = -Ihfsplus -w '-D__KERNEL_RCSID(a,b)='
-OBJ     = $(O)/start.o $(O)/handler.o $(O)/vfs.o $(O)/charset.o $(O)/be_hfs.o $(O)/libc.o $(patsubst %,$(O)/lh_%.o,$(LHFS))
+OBJ     = $(O)/start.o $(O)/handler.o $(O)/filedev.o $(O)/vfs.o $(O)/charset.o $(O)/be_hfs.o $(O)/libc.o $(patsubst %,$(O)/lh_%.o,$(LHFS))
 HFSPOBJ = $(O)/bemod_hfsp.o $(O)/be_hfsp.o $(O)/hp_libhfs.o $(O)/hp_unicode.o
 # with writing: be_hfsp.c in its other form and the engine
 HFSPWOBJ = $(O)/bemod_hfsp.o $(O)/be_hfsp_w.o $(O)/hfspw.o $(O)/hp_libhfs.o $(O)/hp_unicode.o
@@ -38,6 +38,7 @@ OPT_HFSP ?=
 OPT_ISO  ?=
 # each object's flags after $(CFLAGS) in CF (../deps.mk)
 $(O)/handler.o: CF = $(NDK) $(OPT_CORE)
+$(O)/filedev.o: CF = $(NDK) $(OPT_CORE)
 $(O)/bh_handler.o: CF = $(NDK) $(OPT_CORE) -DBOOT_ISO
 $(O)/cdboot.o: CF = $(NDK) $(OPT_CORE)
 $(O)/vfs.o $(O)/charset.o: CF = $(OPT_CORE)
