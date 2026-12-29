@@ -16,7 +16,7 @@ static struct request rq;
 static u8 name[256];
 static u32 pb[32];                        /* a parameter block, 108 bytes at most */
 static struct { struct psn p; u8 name[32]; } started[16]; static u32 nstarted;
-static u8 grace;
+static u8 grace, again;                     /* again: the end is for a restart */
 static u8 *who;                           /* the name of what a result is about */
 
 static void zero(void *p, u32 n) { u8 *b = p; while (n--) *b++ = 0; }
@@ -156,7 +156,7 @@ static int program_of(struct fsspec *doc, struct fsspec *app)
 	type = L(pb, 32); sign = L(pb, 36);
 	for (t = sign == 0x3F3F3F3F || !sign; t < 2; t++) {               /* ????: a file of no program */
 		if (t) {                           /* a text or a picture without its program: the Mac OS's own reader, as the Finder offers it */
-			if (type != 'TEXT' && type != 'ttro' && type != 'PICT') return 0;
+			if (type != 'TEXT' && type != 'ttro' && type != 'PICT' && type != 'MooV') return 0;
 			sign = 'ttxt';
 		}
 		if (creator_on(doc->vol, sign, app)) return 1;
@@ -222,7 +222,7 @@ int apple_event(void *ev, void *reply)
 		return 0;
 	}
 	if ((cls == 'FNDR' && (id == 'shut' || id == 'rest')) || (cls == 'aevt' && id == 'quit')) {
-		p.hi = p.lo = 0;
+		p.hi = p.lo = 0; again = id == 'rest';
 		while (!GetNextProcess(&p)) if (!same(&p, &self)) {
 			struct desc who, q, r = { 'null', 0 };
 			if (AECreateDesc('psn ', &p, 8, &who)) break;
@@ -242,7 +242,7 @@ static void leave(void)
 		zero(pb, sizeof pb); W(pb, 22) = v[n]; PBFlushVol(pb);
 		if (n) { zero(pb, sizeof pb); W(pb, 22) = v[n]; PBUnmountVol(pb); }
 	}
-	gate_end(0, 0, 0);
+	gate_end(again, 0, 0);
 }
 /* the drives of the queue ($30A its first element; dQDrive at 6) whose volumes the start has not mounted */
 static void mount(void)

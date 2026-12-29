@@ -203,7 +203,7 @@ void shell_gate(struct gate *g)
 	case 3: r[0] = it_in == it_out && say_in == say_out && !req; if (r[0]) closing = 1; break;
 	case 4: mac_name_to_latin((const u8 *)r[8] + 1, B(r[8]), b, sizeof b); r[0] = ci_eq(b, (s32)r[0] < 0 ? cur.path : r[0] < cn_n ? cn[r[0]] : ""); break;
 	case 5: idle++; break;
-	case 6: mac_end(E_QUIT, 0);
+	case 6: mac_end(r[0] ? E_RESTART : E_QUIT, 0);
 	default: mac_stop("a gate word without a meaning");
 	}
 }

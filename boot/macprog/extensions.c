@@ -15,7 +15,7 @@ u32 ext_back, ext_dead;                                                        /
 extern u32 trap_n[8];
 static struct ext *list; static s32 n_list; static u32 fh, since, now, last_disk, last_wait;
 static struct ext_mark m; static volatile u32 count; static volatile u8 up; static u8 held, off, seen; static u32 vectors[4]; static char told[320];
-#define STILL (45 * 60)                                              /* so long without a block read, an extension or an event asked for: it stands still */
+#define STILL (30 * 60)                                              /* so long without a block read, an extension or an event asked for: it stands still */
 
 static void flush_file(u32 f) { lc(DOSBase, -240, 0, L(f * 4 + 8), 27, 0, 0, 0, 0, 0); }      /* DoPkt to the file's handler: ACTION_FLUSH */
 static u32 shift(void)                       /* PeekQualifier (input.device -42): either Shift key */
@@ -112,12 +112,15 @@ void ext_up(void) { up = 1; mp_ext = 0; mlog("extensions: %d loaded, system heap
 int ext_shift(void) { return off || held; }
 static void ext_tick(u32 n)
 {
-	static u32 at; u32 w = trap_n[7];
+	static u32 at, asked; u32 w = trap_n[7];
 	now = n;
 	if (up) { if (!seen) { seen = 1; m.state = 0; mark(0); } return; }
 	held = shift() != 0;
 	if (disk_n != last_disk || count != at) { last_disk = disk_n; at = count; since = n; last_wait = w; return; }
-	if (w - last_wait > 120 && n - since > 150) { shell_show(); since = n; last_wait = w; return; }        /* it asks something: its picture to the front */
+	if (w - last_wait > 120 && n - since > 150) {
+		since = n; last_wait = w; if (asked == count + 1) return;
+		asked = count + 1; mlog("extensions: it asks: its picture to the front\n"); shell_show(); return;
+	}        /* it asks something: its picture to the front */
 	if (n - since > STILL && m.state == 1) mac_stop("Its start stands still");
 }
 static void ext_close(void)
