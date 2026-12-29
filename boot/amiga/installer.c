@@ -24,8 +24,9 @@
  *   and nothing is missing. Return code 0, 10 (extras not installed, named in the output), 20.
  * Extras: the command Install/InstallExtras (extras.c) describes them for a partition (LIST) and puts them on it. What an
  * extra is, when it counts as installed and what it needs is told by LIST's lines only.
- * Partitions: from the first 1 MB boundary after the Mac part, each a whole number of MB, all below 4 GB
- * (FFS of Kickstart 3.1 addresses bytes with 32 bits). A drive with Mac volumes only does not boot: it gets the partition map and
+ * Partitions: from the first 1 MB boundary after the Mac part, each a whole number of MB, anywhere on the drive and none
+ * larger than 4 GB (FFS of Kickstart 3.1 addresses bytes with 32 bits; one that ends past the drive's first 4 GB is on a
+ * unit of its own, ../partunit.h). A drive with Mac volumes only does not boot: it gets the partition map and
  * the Mac disk driver alone, and its volumes start at 1 MB. A Mac volume's unit of macscsi.device is made when the port starts
  * (cart/scsi.c add_macpart), so AmigaOS has it after a restart. The source partitions are found among the
  * macscsi.device DOS devices by their first block. The new ones are mounted as INST0: ... (MakeDosNode,
@@ -51,6 +52,7 @@
 #include <workbench/startup.h>
 #include <utility/tagitem.h>
 #include "machfs.h"
+#include "../partunit.h"
 
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -66,7 +68,7 @@ enum {
 	S_ALL, S_NONE, S_RECOMMENDED, S_VOLNAME, S_SIZE, S_OK, S_H_START, S_H_DISKS, S_H_PARTS, S_H_COMPAT, S_H_SUMMARY,
 	S_WAY_DISK, S_WAY_ADD, S_P_NOVOL, S_NOTYET, S_NOERASE, S_FRESH, S_KEPT, S_DISKLINE, S_DISKLINE2, S_STATEMB, S_IDMB,
 	S_MBWRONG, S_NUMBER, S_NUMBERED, S_NUMBEREDSYS, S_NAMEN, S_WORK, S_EMPTY, S_UNREAD, S_NONAME, S_BADNAME, S_TWICE,
-	S_MB, S_KB, S_LEAST, S_MOST, S_NOROOM, S_B_MAC, S_B_FREE, S_B_KEPT, S_B_LOST, S_NOWON, S_ANEW, S_I_USED, S_I_EMPTY,
+	S_MB, S_KB, S_LEAST, S_MOST, S_NOROOM, S_B_MAC, S_B_FREE, S_B_KEPT, S_LARGE, S_NOWON, S_ANEW, S_I_USED, S_I_EMPTY,
 	S_LEFT, S_LEFTBOOT, S_LEFTBOOTON, S_STARTSIT, S_STARTSON, S_NOSTART, S_P_NODISK, S_P_NOVOLUME, S_P_SIZE, S_P_WRONG,
 	S_P_FULL, S_P_NOLIST, S_ALLSYS, S_STAR, S_SOME, S_IN, S_NEEDS, S_ALWAYS, S_LACKS, S_NODISKS, S_X_START1, S_X_START2,
 	S_X_DISKS1, S_X_DISKS2, S_X_PARTS1, S_X_PARTS2, S_X_PARTS3, S_X_PARTS4, S_X_COMP1, S_X_COMP2, S_X_COMP3, S_X_SUM1,
@@ -142,12 +144,12 @@ static const char *const str[S_COUNT] = {
 	[S_MB] = "%ld MB",
 	[S_KB] = "%ld KB",
 	[S_LEAST] = "at least %ld MB",
+	[S_LARGE] = "at most %ld MB",
 	[S_MOST] = "%ld MB too much",
 	[S_NOROOM] = "no room for it",
 	[S_B_MAC] = "Macintosh part",
 	[S_B_FREE] = "Unused",
 	[S_B_KEPT] = "Kept",
-	[S_B_LOST] = "Above 4 GB, not for AmigaOS",
 	[S_NOWON] = "On ID %ld, %s:",
 	[S_ANEW] = "Hard drives partitioned anew: %ld, kept: %ld",
 	[S_I_USED] = "%ld %s: %ld MB, %ld MB in use",
@@ -180,7 +182,7 @@ static const char *const str[S_COUNT] = {
 	[S_X_PARTS1] = "Contents, on the right, apply to the selected partition. Workbench: system files, one entry for each release on this CD. Work: data. Macintosh: data, shared with Mac OS; the volume can be used after the restart, and the Workbench partitions installed with it write to Macintosh volumes.",
 	[S_X_PARTS2] = "Bar: the hard drive of the selected partition; the filled strip is the part in use. The right edge of a partition can be dragged: it takes unused space first, then space of the partition beside it. New Partition: a further Work partition. Use Entire Drive: equal parts for all partitions. Fit Sizes: corrects sizes that are too small, and takes what is too much from Work.",
 	[S_X_PARTS3] = "Mark in the list: the boot partition, which becomes the first partition of its hard drive. Each hard drive with a Workbench partition boots on its own; the Startup Disk control panel of the Macintosh sets which one.",
-	[S_X_PARTS4] = "AmigaOS uses the first 4 GB of a hard drive.",
+	[S_X_PARTS4] = "A partition has at most 4 GB (4095 MB). A larger hard drive takes several partitions.",
 	[S_X_COMP1] = "Additions are chosen for one Workbench partition or for all of them. Essential additions are always installed. \"some\" marks an addition chosen for a part of the partitions.",
 	[S_X_COMP2] = "Each addition can be installed alone, also later. The text below the lists names what is missing for the selected one.",
 	[S_X_COMP3] = "All, None and Recommended apply to the selection on the left.",
@@ -219,7 +221,7 @@ static const char *const str[S_COUNT] = {
 	[S_R_FORMATARGS] = "FORMAT, AS, NAME or SIZE not understood",
 	[S_R_NOTFOUND] = "hard drive not found",
 	[S_R_NOSYS] = "no Workbench partition chosen",
-	[S_R_TOOBIG] = "partitions larger than the hard drive or above 4 GB",
+	[S_R_TOOBIG] = "partitions larger than the hard drive",
 	[S_R_MACBOOT] = "Install/Mac Boot not read",
 	[S_R_SYSTEMS] = "Install/Systems not read",
 	[S_R_WRITE] = "hard drive with ID %ld not written",
@@ -494,12 +496,13 @@ static int bstr_eq(BSTR b, const char *s)
 /* the DOS devices of macscsi.device units of mask, their names without the colon and their units; amiga: those with an
  * AmigaDOS file system only (DosType "DOS") */
 #define MAXDEV (7 * 63)
-struct dev { char name[8]; s32 unit; u32 start; void *task; };     /* task: its handler's port */
+struct dev { char name[8]; s32 unit; u32 start; void *task; };     /* unit: the drive's; start: the first block on it; task: its handler's port */
 static struct dev *devs;                 /* [MAXDEV] */
+static s32 part_cmd(s32 unit, u32 cmd, u32 *at, u32 count);
 static int list_devs(u32 mask, int amiga)
 {
 	struct DosList *dl = LockDosList(LDF_DEVICES | LDF_READ);
-	int n = 0;
+	int n = 0, k;
 	while (n < MAXDEV && (dl = NextDosEntry(dl, LDF_DEVICES)) != 0) {
 		struct FileSysStartupMsg *fs = (struct FileSysStartupMsg *)BADDR(dl->dol_misc.dol_handler.dol_Startup);
 		struct DosEnvec *de;
@@ -508,7 +511,8 @@ static int list_devs(u32 mask, int amiga)
 		if ((u32)fs < 0x400 || !fs->fssm_Device || !bstr_eq(fs->fssm_Device, str[S_MACSCSI])) continue;
 		de = (struct DosEnvec *)BADDR(fs->fssm_Environ);
 		if (!de || de->de_TableSize < 10) continue;
-		if (fs->fssm_Unit > 31 || !(mask & (1u << fs->fssm_Unit))) continue;
+		i = fs->fssm_Unit < PU_FIRST ? fs->fssm_Unit : PU_DRIVE(fs->fssm_Unit);
+		if (i > 31 || !(mask & (1u << i))) continue;
 		if (amiga && (de->de_TableSize < DE_DOSTYPE || de->de_DosType >> 8 != ID_DOS_DISK >> 8)) continue;
 		p = (const u8 *)BADDR(dl->dol_Name);
 		l = p[0] < 7 ? p[0] : 7;
@@ -519,6 +523,11 @@ static int list_devs(u32 mask, int amiga)
 		devs[n++].start = de->de_LowCyl * de->de_Surfaces * de->de_BlocksPerTrack;
 	}
 	UnLockDosList(LDF_DEVICES | LDF_READ);
+	for (k = 0; k < n; k++) if (devs[k].unit >= PU_FIRST) {
+		u32 at = 0;
+		(void)part_cmd(devs[k].unit, PU_PLACE, &at, 0);
+		devs[k].start += at; devs[k].unit = PU_DRIVE(devs[k].unit);
+	}
 	return n;
 }
 /* the DOS device on a macscsi.device unit of mask whose partition starts at block start (DosEnvec: LowCyl
@@ -550,11 +559,32 @@ static int dev_open(s32 unit)
 	return OpenDevice(str[S_MACSCSI], unit, io, 0) ? -1 : 0;
 }
 
-static s32 read_blocks(u32 lba, u8 *buf, u32 bytes)
+/* a command of partunit.h on a unit, with a request of its own (io may be open): *at the first block, given and
+ * returned in io_Offset and io_Actual; 0, or the error */
+static s32 part_cmd(s32 unit, u32 cmd, u32 *at, u32 count)
 {
-	io->io_Command = CMD_READ; io->io_Data = buf; io->io_Length = bytes; io->io_Offset = lba * 512;
+	struct IOStdReq *q;
+	s32 e = -1;
+	if (!port && !(port = CreateMsgPort())) return -1;
+	if (!(q = CreateIORequest(port, sizeof *q))) return -1;
+	if (!OpenDevice(str[S_MACSCSI], unit, q, 0)) {
+		q->io_Command = (UWORD)cmd; q->io_Offset = *at; q->io_Length = count;
+		if (!(e = DoIO(q))) *at = q->io_Actual;
+		CloseDevice(q);
+	}
+	DeleteIORequest(q);
+	return e;
+}
+
+/* bytes from block lba on: TD_READ64 and TD_WRITE64, the offset's high part in io_Actual, past the first 4 GB */
+static s32 move_blocks(int write, u32 lba, APTR buf, u32 bytes)
+{
+	u32 hi = lba >> 23;
+	io->io_Command = hi ? (write ? 25 : 24) : write ? CMD_WRITE : CMD_READ;
+	io->io_Data = buf; io->io_Length = bytes; io->io_Offset = lba << 9; io->io_Actual = hi;
 	return DoIO(io);
 }
+static s32 read_blocks(u32 lba, u8 *buf, u32 bytes) { return move_blocks(0, lba, buf, bytes); }
 /* a SCSI command of six bytes that reads up to 36 bytes into to: the bytes read, 0 when it fails */
 static u32 scsi_in(u8 op, u8 pagecode, u8 *to)
 {
@@ -768,15 +798,14 @@ static int write_blocks(u32 lba, const u8 *buf, u32 bytes)
 {
 	while (bytes) {
 		u32 n = bytes > 65536 ? 65536 : bytes;
-		io->io_Command = CMD_WRITE; io->io_Data = (APTR)buf; io->io_Length = n; io->io_Offset = lba * 512;
-		if (DoIO(io)) return -1;
+		if (move_blocks(1, lba, (APTR)buf, n)) return -1;
 		buf += n; bytes -= n; lba += n / 512;
 	}
 	io->io_Command = CMD_UPDATE; io->io_Length = 0; (void)DoIO(io);
 	return 0;
 }
 
-/* INSTn: on blocks [start, start + count) of unit id; DosEnvec as cart/scsi.c mount_part1: cylinders of
+/* INSTn: on blocks [start, start + count) of drive id; unit and DosEnvec as cart/scsi.c mount_part1: cylinders of
  * 2048 blocks (both are whole MB), 64 surfaces of 32 blocks; FFS of Kickstart 3.1 takes at most 65535
  * cylinders (fs/init.asm, MULU.W) */
 static int mount(s32 id, u32 start, u32 count, int n, char *name)
@@ -787,6 +816,10 @@ static int mount(s32 id, u32 start, u32 count, int n, char *name)
 	struct DeviceNode *dn;
 	{ u32 a[1] = { (u32)n }; fmt(dosname, str[S_INSTNAME], a); }
 	scpy(name, dosname, 8);
+	if (PU_PAST(start, count)) {
+		if (part_cmd(id, PU_MAKE, &start, count)) return -1;
+		id = (s32)start; start = 0;
+	}
 	for (i = 0; i < 24; i++) pkt[i] = 0;
 	pkt[0] = (u32)dosname; pkt[1] = (u32)str[S_MACSCSI]; pkt[2] = (u32)id; pkt[3] = 0;
 	pkt[4 + DE_TABLESIZE] = 16; pkt[4 + DE_SIZEBLOCK] = 128; pkt[4 + DE_NUMHEADS] = cyl / 32; pkt[4 + DE_SECSPERBLK] = 1;
@@ -1072,6 +1105,7 @@ static int put_extras(const char *dev, const char *title, const struct states *s
 enum { WORK = -1, MAC = -2 };            /* part.sys of the empty volumes */
 #define MAXPART (7 * 63)                 /* the partition maps of seven drives */
 #define EMPTY_MB 2                       /* the smallest empty volume */
+#define PART_MB 4095                     /* the largest partition: 4 GB, 1 MB less */
 struct part {
 	int disk, sys;                   /* the disk (dk), the release (sy), WORK or MAC */
 	int named, starts;               /* the user gave the name; this is the boot partition */
@@ -1096,7 +1130,7 @@ static u32 need_mb(const struct part *p) { return p->sys < 0 ? 0 : (2 * (sy[p->s
 static u32 smallest_mb(const struct part *p) { u32 n = need_mb(p); return p->sys < 0 ? EMPTY_MB : n + n / 100 + 2; }
 /* default: twice the files plus 100 MB, in 10 MB steps; a Work partition as it is */
 static u32 used_mb(const struct part *p) { return (sy[p->sys].blocks + 2 * extras_kb(&p->st) + 2047) / 2048; }
-static u32 default_mb(const struct part *p) { return p->sys < 0 ? p->mb : (2 * used_mb(p) + 100 + 9) / 10 * 10; }
+static u32 default_mb(const struct part *p) { u32 n = p->sys < 0 ? p->mb : (2 * used_mb(p) + 100 + 9) / 10 * 10; return n < PART_MB ? n : PART_MB; }
 /* a disk with Mac volumes only: it gets the partition map and the Mac disk driver, not the rest of the Mac part */
 static int mac_only(int d)
 {
@@ -1107,11 +1141,10 @@ static int mac_only(int d)
 /* blocks before its volumes; the first volume starts at the next 2048-block (1 MB) boundary */
 static u32 head_blocks(int d) { return mac_only(d) ? 2048 : macboot_blocks; }
 static u32 first_block(int d) { return (head_blocks(d) + 2047) / 2048 * 2048; }
-/* MB of a disk for volumes: after the Mac part, all below 4 GB; what is left of them, below 0 when there is too much */
+/* MB of a disk for volumes: after the Mac part; what is left of them, below 0 when there is too much */
 static u32 room_mb(int d)
 {
 	u32 fb = macboot && d >= 0 ? first_block(d) / 2048 : 0, all = d >= 0 ? dk[d].blocks / 2048 : 0;
-	if (all > 4095) all = 4095;
 	return all > fb ? all - fb : 0;
 }
 static s32 left_mb(int d)
@@ -1186,7 +1219,7 @@ static void drop_part(int at)
 }
 
 /* the sizes of a drive on which the user has set none: the default ones for the Workbench partitions and the rest in equal parts for
- * Work and Mac; where that is too much the smallest ones and a part of the rest, as large as what each lacks; the smallest ones when not
+ * Work and Mac, none above PART_MB; where that is too much the smallest ones and a part of the rest, as large as what each lacks; the smallest ones when not
  * even these fit */
 static void auto_sizes(int d)
 {
@@ -1200,14 +1233,15 @@ static void auto_sizes(int d)
 	rest = want <= room ? room - want : 0;
 	for (k = 0; k < npart; k++) if (pt[k].disk == d) {
 		m = smallest_mb(&pt[k]);
-		if (pt[k].sys < 0) { pt[k].mb = m + rest / works; rest -= rest / works; works--; }
+		if (pt[k].sys < 0) { pt[k].mb = m + rest / works; rest -= rest / works; works--; if (pt[k].mb > PART_MB) pt[k].mb = PART_MB; }
 		else pt[k].mb = want <= room ? default_mb(&pt[k]) : least >= room ? m : m + (default_mb(&pt[k]) - m) * (room - least) / (want - least);
 	}
 }
-/* the room of a disk in equal parts, none below its smallest size */
+/* the room of a disk in equal parts, none below its smallest size, none above PART_MB */
 static void whole_disk(int d)
 {
 	u32 left = room_mb(d), n = (u32)count_on(d);
+	if (left > n * PART_MB) left = n * PART_MB;
 	int k, again;
 	dk[d].own = 1;
 	for (k = 0; k < npart; k++) if (pt[k].disk == d) pt[k].mb = 0;           /* not given yet */
@@ -1218,7 +1252,7 @@ static void whole_disk(int d)
 	for (k = 0; k < npart; k++) if (pt[k].disk == d && !pt[k].mb) { pt[k].mb = (left + n - 1) / n; left -= pt[k].mb; n--; }
 }
 static int sel = -1;
-/* the sizes of a drive made right: those too small grown to the smallest size; what is too much taken from Work, then from the
+/* the sizes of a drive made right: those too small grown to the smallest size, those too large cut to PART_MB; what is too much taken from Work, then from the
  * others, and from the partition selected, whose size the user has just given, last */
 static u32 give_up(int k, u32 over)
 {
@@ -1233,6 +1267,7 @@ static void fit_sizes(int d)
 	int k, pass, named = -1;
 	for (k = 0; k < npart; k++) if (pt[k].disk == d) {
 		u32 m = smallest_mb(&pt[k]);
+		if (pt[k].mb > PART_MB) { pt[k].mb = PART_MB; dk[d].own = 1; }
 		if (pt[k].mb < m) { pt[k].mb = m; dk[d].own = 1; }
 		sum += pt[k].mb;
 		named = k;
@@ -1265,7 +1300,7 @@ static void keep_disk(int d)
 	for (k = npart - 1; k >= 0; k--) if (pt[k].disk == d) drop_part(k);
 	dk[d].fresh = 0;
 }
-/* a further Work partition: of all that is unused; on a drive whose sizes are not the user's, one more part of what is left for Work */
+/* a further Work partition: of all that is unused, PART_MB at most; on a drive whose sizes are not the user's, one more part of what is left for Work */
 static int can_add(int d)
 {
 	u32 least = EMPTY_MB;
@@ -1277,8 +1312,10 @@ static int can_add(int d)
 }
 static int new_part(int d)
 {
+	u32 left;
 	if (!can_add(d)) return -1;
-	return add_part(d, WORK, dk[d].own ? (u32)left_mb(d) : EMPTY_MB);
+	left = (u32)left_mb(d);
+	return add_part(d, WORK, !dk[d].own ? EMPTY_MB : left < PART_MB ? left : PART_MB);
 }
 
 /* what is wrong with a volume, as text (why) with a number; 0: nothing. sel: the volume selected, which has the message when
@@ -1300,6 +1337,7 @@ static int wrong(int k, u32 *a)
 		if (pt[j].disk == p->disk) last = j;
 	}
 	if (p->mb < least) return S_LEAST;
+	if (p->mb > PART_MB) { a[0] = PART_MB; return S_LARGE; }
 	if (sel >= 0 && sel < npart && pt[sel].disk == p->disk) last = sel;
 	if (left >= 0 || k != last) return 0;
 	a[0] = (u32)((s32)p->mb + left);
@@ -1820,7 +1858,7 @@ static int list_step(struct list *l, int d)
  * part is the part of it that is in use, a Mac volume with a striped strip, free room plain, what can not be used striped; the selected block has a thick outline.
  * The right edge of a volume can be dragged: it grows into the free room, down to its smallest size. The caller has the
  * sizes: it fills the list (n = 0, band_add for each), draws, and takes what band_press and band_drag return */
-enum { B_FIXED, B_PART, B_MAC, B_FREE, B_KEPT, B_LOST };
+enum { B_FIXED, B_PART, B_MAC, B_FREE, B_KEPT };
 #define IS_VOLUME(kind) ((kind) == B_PART || (kind) == B_MAC)
 struct block { int kind, no; const char *name; u32 mb, filled, least; };     /* no: its number, 0: none */
 #define MAXBLOCK 68                      /* a partition map of 63 entries, and what is not in it */
@@ -1884,7 +1922,6 @@ static void band_draw(struct band *d, int whole)
 		SetBPen(rp, 0);
 		SetAPen(rp, IS_VOLUME(b->kind) ? shinepen : b->kind == B_FREE || b->kind == B_KEPT ? 0 : textpen);
 		if (b->kind == B_FIXED) { rp->AreaPtrn = dots; rp->AreaPtSz = 1; }
-		if (b->kind == B_LOST) { rp->AreaPtrn = stripes; rp->AreaPtSz = 2; }
 		RectFill(rp, l + t, y + t, e - t, IS_VOLUME(b->kind) ? f - 8 : f - t);
 		rp->AreaPtrn = 0; rp->AreaPtSz = 0;
 		if (b->kind == B_PART) {
@@ -1906,10 +1943,9 @@ static void band_draw(struct band *d, int whole)
 		a[0] = (u32)b->no; a[1] = (u32)b->name;
 		fmt(no, str[S_NUMBER], a);
 		if (b->no) fmt(name, str[S_NUMBERED], a); else { scpy(name, b->name, sizeof name); no[0] = 0; }
-		if (b->kind == B_LOST) fill(l + 3, y + 2, l + 4 + (tw(name) < room ? tw(name) : room), y + 2 + lh, 0);
 		if (tw(name) <= room || room >= 10 * tw("0")) draw_text(l + 4, y + 3, room, name, textpen);
 		else if (tw(no) <= room + 2) draw_text(l + 4, y + 3, room + 2, no, textpen);
-		if (b->kind != B_LOST && tw(mb) <= room) draw_text(l + 4, y + 3 + lh, room, mb, textpen);
+		if (tw(mb) <= room) draw_text(l + 4, y + 3 + lh, room, mb, textpen);
 	}
 	SetAPen(rp, textpen);
 }
@@ -1936,9 +1972,10 @@ static int band_press(struct band *d, int x, int y)
 /* the MB of the block whose edge is dragged, with the pointer at x */
 static u32 band_drag(const struct band *d, int x)
 {
-	s32 mb = (s32)d->held_mb + (x - d->from) * (s32)d->held_scale / (s32)d->held_px, most = (s32)(d->held_mb + d->held_room);
+	s32 mb = (s32)d->held_mb + (s32)((long long)(x - d->from) * (s32)d->held_scale / (s32)d->held_px), most = (s32)(d->held_mb + d->held_room);
 	u32 least = d->b[d->held].least;
 	if (d->next >= 0 && d->next_mb > d->b[d->next].least) most += (s32)(d->next_mb - d->b[d->next].least);
+	if (most > PART_MB) most = PART_MB;
 	if (mb > most) mb = most;
 	return mb < (s32)least ? least : (u32)mb;
 }
@@ -2198,7 +2235,7 @@ static void break_text(int w)
 	}
 }
 
-/* ---- the disk shown as a band, on the page Partitions: the Mac part, its partitions, what is unused, what lies above 4 GB */
+/* ---- the disk shown as a band, on the page Partitions: the Mac part, its partitions, what is unused */
 static struct band disk_band;
 static int block_part[MAXBLOCK];            /* the volume of a block, or -1 */
 static void draw_disk(int whole)
@@ -2222,7 +2259,6 @@ static void draw_disk(int whole)
 			band_add(d, p->sys == MAC ? B_MAC : B_PART, at[o] + 1, p->name, p->mb ? p->mb : 1, need_mb(p), smallest_mb(p));
 		}
 		if (left > 0) band_add(d, B_FREE, 0, str[S_B_FREE], (u32)left, 0, 0);
-		if (all > 4095) band_add(d, B_LOST, 0, str[S_B_LOST], all - 4095, 0, 0);
 	}
 	band_draw(d, whole);
 }
@@ -2274,7 +2310,7 @@ static void show_state(void)
 		if (!disks) { bad = 1; scpy(t, str[S_P_NODISK], sizeof t); }
 		for (k = 0; k < npart; k++) {
 			int id = wrong(k, a);
-			if (id == S_LEAST || id == S_MOST) spoiled = 1;
+			if (id == S_LEAST || id == S_LARGE || id == S_MOST) spoiled = 1;
 			if (!id || bad) continue;
 			bad = 1;
 			fmt(why, str[id], a);
