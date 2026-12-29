@@ -20,15 +20,13 @@ static u32 row(u32 depth) { return fb_w * depth / 8; }                          
 static u32 top_mode(void) { u32 m = 128, d; for (d = 1; d < fb_depth; d *= 2) m++; return m; }
 void video_declaration(void)
 {
-	u32 btype, bname, vend, vinf, board, vtype, vname, drv, dir, base, len, par[4], mode[4], video, top, pram, i, k, crc = 0, n, m = top_mode() - 127;
+	u32 btype, bname, vend, vinf, board, vtype, vname, drv, dir, base, len, par[4], mode[4], video, top, i, k, crc = 0, n, m = top_mode() - 127;
 	d0 = dp = dbuf;
 	btype = at_(); w_(1); w_(0); w_(0); w_(0);
 	bname = at_(); st("Amiga Display");
 	vend = at_(); st("aos68kmac");
 	vinf = at_(); of(1, vend); end_();
-	/* PRAMInitData (CARDS p. 176): the slot's parameter RAM, whose first free byte is the mode that the Mac's start sets (p. 200): the deepest */
-	pram = at_(); l_(12); w_(0); *dp++ = top_mode(); *dp++ = 0; l_(0);
-	board = at_(); of(1, btype); of(2, bname); rs(0x20, 0x4D52); of(0x21, pram); of(0x24, vinf); end_();
+	board = at_(); of(1, btype); of(2, bname); rs(0x20, 0x4D52); of(0x24, vinf); end_();
 	vtype = at_(); w_(3); w_(1); w_(1); w_(0x4D52);
 	vname = at_(); st("Display_Video_Amiga");
 	drv = at_(); n = drv_video_end - drv_video; l_(n + 4); for (i = 0; i < n; i++) *dp++ = drv_video[i];
@@ -49,6 +47,13 @@ void video_declaration(void)
 	dp[-12] = crc >> 24; dp[-11] = crc >> 16; dp[-10] = crc >> 8; dp[-9] = crc;
 	for (i = 0; i < n; i++) B(rom_copy + ROM_SIZE - n + i) = d0[i];
 	pic_bpr = row(1);
+}
+/* The mode the Mac's start sets is in the slot's 8 bytes of parameter RAM behind the board's number (CARDS p. 200). The ROM keeps slot 0's where slot B's
+ * would be, and clears them unless they name a board of the slot (ROM $6146): so they are there before it looks. The deepest mode, until the Mac has kept another */
+void video_pram(u8 *p)
+{
+	if (p[0x56] == 0x4D && p[0x57] == 0x52 && p[0x58] >= 128 && p[0x58] <= top_mode()) return;
+	p[0x56] = 0x4D; p[0x57] = 0x52; p[0x58] = top_mode();
 }
 /* the driver (CARDS chapter 9): op 0 open, 1 prime, 2 control, 3 status. c: csCode, t: csParam */
 static u16 col[256][3];                   /* the colours as they were given, for GetEntries */

@@ -113,6 +113,7 @@ void screen_now(void);                                   /* a gate: what has cha
 extern u32 pic_depth, pic_bpr;
 extern u8 pic_rgb[256][3]; extern volatile u8 pic_rgb_new;
 void video_declaration(void);                            /* into the end of the ROM's copy; by rom.c */
+void video_pram(u8 *pram);                               /* by clock.c, which holds the parameter RAM */
 /* changes.c */
 #define PIC_TABS 12                                      /* page tables for the picture: 256 KB each */
 extern u32 pic_tab[PIC_TABS], pic_tab_p[PIC_TABS];

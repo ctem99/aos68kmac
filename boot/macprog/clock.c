@@ -12,6 +12,7 @@ static const char *clock_start(void)
 	mac_time = 0xB0000000;
 	pram[0x8A] = 5;                   /* 32-bit addressing */
 	                                  /* $78-$7B, the default startup drive: 0, any in the drive queue */
+	video_pram(pram);
 	return 0;
 }
 static void clock_tick(u32 n) { if (n % 60 == 0) mac_time++; }
