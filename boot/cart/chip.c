@@ -1444,11 +1444,15 @@ static COLD __attribute__((noinline)) int prot_seen(u32 frame)
 	crash_prot(F32(2), tracing ? F16(0) & 0x2000 : F16(0), F32(0x14), acc_n((F16(0x0C) >> 5) & 3));
 	return 1;
 }
-static volatile u32 *void_tr2;      /* the second page of a MOVEM beside void_tr's */
-static u32 void_old2, nt_none;
+volatile u32 *void_tr2;            /* the second page of a MOVEM beside void_tr's */
+u32 void_old2;
+static u32 nt_none;
+u32 prot_pte;                       /* cart.S prot_go: the scratch page's descriptor for them, 0: nothing to do */
 /* a write to a page with nothing behind it, or a protected one: dropped (do_wb), or the instruction let through
  * once onto the scratch page, traced (qemu, MOVEM); trace_c puts the page back. The scratch page is zeroed, or holds what the
- * protected page holds, which the instruction may read, or run from (so the push) */
+ * protected page holds, which the instruction may read, or run from (so the push). A page of the cartridge's own code may hold the
+ * handlers that end this: cart.S prot_go, in its data, puts the scratch page there as the last thing before RTE (trap_irq, by irq_new),
+ * and vectors 2 and 9 lead to prot_v2 and prot_v9 meanwhile, which put the page back first */
 static __attribute__((noinline)) int void_fault(u32 frame, u32 pg)
 {
 	volatile u32 *d = mm_slot(&mt, pg, 0), *s = (volatile u32 *)MM_SCRATCH_PAGE;
@@ -1456,18 +1460,22 @@ static __attribute__((noinline)) int void_fault(u32 frame, u32 pg)
 	if (prot && !prot_seen(frame)) return 0;
 	voidfaults_c++;
 	if (wbs_done(frame, F16(0x0C))) return 1;
-	if (void_tr && void_tr != &nt_none) { void_tr2 = d; void_old2 = *d; }
-	else {
+	if (void_tr && void_tr != &nt_none) {
+		if (d != void_tr) { void_tr2 = d; void_old2 = *d; }
+	} else {
 		if (prot) {
 			longs(s, (volatile u32 *)pg, 1024);
 			__asm__ volatile("nop\n\tcpusha %%dc\n\tnop" ::: "memory");
 		} else for (i = 0; i < 1024; i++) s[i] = 0;
 		void_tr = d; void_old = *d;
 	}
-	*d = scratch_phys | MM_CB;
-	/* PFLUSHA: the descriptor may be in the page table that every empty 256 KB span shares (memmap.h mm_void),
-	 * so other logical pages use it too */
-	__asm__ volatile("nop\n\tpflusha" ::: "memory");
+	if (void_old & MM_UR || prot) { prot_pte = scratch_phys | MM_CB; irq_new = -1; }
+	else {
+		*d = scratch_phys | MM_CB;
+		/* PFLUSHA: the descriptor may be in the page table that every empty 256 KB span shares (memmap.h mm_void),
+		 * so other logical pages use it too */
+		__asm__ volatile("nop\n\tpflusha" ::: "memory");
+	}
 	trace_one(frame);
 	return 1;
 }

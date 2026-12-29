@@ -100,7 +100,7 @@
 #define C_H_WRITES "== Writes =="
 #define C_PROT     "Writes into protected memory (Kickstart, the Kickstart extension, the vectors at address 0) dropped; the programs ran on"
 #define C_AT       " s: address "
-#define C_BYTES    " bytes"
+#define C_SIZE     ", size "
 #define C_FULL     "Not recorded: further places"
 
 #define HWINFO ((volatile u32 *)0x00F7F000)
@@ -536,7 +536,7 @@ COLD void crash_prot(u32 pc_, u32 sr, u32 a, u32 n)
 		head_(C_H_WRITES);
 		drec(0x48454144, (u32)h, 32, 0);                       /* 'HEAD': the first write */
 	}
-	pd(frames_c / 50); ps(C_AT); ph(a, 8); pc(','); pc(' '); pd(n); ps(C_BYTES); ps(C_PC); ph(pc_, 8); ps(C_SR); ph(sr, 4); nl();
+	pd(frames_c / 50); ps(C_AT); ph(a, 8); ps(C_SIZE); pd(n); ps(C_PC); ph(pc_, 8); ps(C_SR); ph(sr, 4); nl();
 	segment(eb, task, pc_);
 	if (task) who(task);
 	nl();

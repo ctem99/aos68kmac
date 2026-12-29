@@ -737,6 +737,43 @@ ak_hook:
 	.word	0x6000, .Lacc_ak - .Lacc_frame - 2
 	.long	0x2F2F0010
 	.long	acc_orig, acc_fault, prot_w		/* the page of .Lacc_frame is write protected: chip.c prot_w writes there */
+	/* An instruction that writes the scratch page in place of a protected one (chip.c void_fault): the protected page may be
+	 * one that the handlers lie in, so its descriptor is changed here, before the RTE to the instruction (prot_go), and put
+	 * back at its trace or next access fault before trace_hook or acc_fault runs. The sp: the access fault's frame */
+prot_go:
+	movem.l	%d0/%a0, -(%sp)
+	move.l	void_tr, %a0
+	move.l	prot_pte, (%a0)
+	move.l	void_tr2, %d0
+	beq.s	1f
+	move.l	%d0, %a0
+	move.l	prot_pte, (%a0)
+1:	clr.l	prot_pte
+	nop
+	pflusha
+	move.l	#prot_v2, 0x00DFB008
+	move.l	#prot_v9, 0x00DFB024
+	movem.l	(%sp)+, %d0/%a0
+	rte
+prot_v2:
+	move.l	#acc_fault, -(%sp)
+	bra.s	1f
+prot_v9:
+	move.l	#trace_hook, -(%sp)
+1:	ori.w	#0x0700, %sr
+	movem.l	%d0/%a0, -(%sp)
+	move.l	void_tr, %a0
+	move.l	void_old, (%a0)
+	move.l	void_tr2, %d0
+	beq.s	2f
+	move.l	%d0, %a0
+	move.l	void_old2, (%a0)
+2:	nop
+	pflusha
+	move.l	#acc_fault, 0x00DFB008
+	move.l	#trace_hook, 0x00DFB024
+	movem.l	(%sp)+, %d0/%a0
+	rts
 	.popsection
 
 /* Bus errors that code expects (Linux __ex_table): fix_tab lists {first, end, resume}:
@@ -841,6 +878,8 @@ trace_hook:
  * that is due now (vecs.c vecs_enable) is dispatched, its level's frame (format 0, which l6_disp's handlers return with) made of the trap's at that one's end:
  * format 2 (the trace, 12 bytes) or 7 (the access fault, 60) */
 trap_irq:
+	tst.l	prot_pte
+	bne.s	.Lprot
 	move.l	16(%sp), %a0			/* the frame */
 	lea	4(%a0), %a1
 	btst	#6, 6(%a0)
@@ -864,6 +903,10 @@ trap_irq:
 	clr.w	6(%a1)
 	move.l	%a1, 16(%sp)
 	bra.w	l6_disp
+.Lprot:
+	movem.l	(%sp)+, %d0-%d1/%a0-%a1
+	move.l	(%sp), %sp
+	jmp	prot_go
 
 /* Line-A sites (vector 10, docs/cartridge.md "Line-A sites"): a write "move.w/move.l
  * Dn/An/#imm/d16(As),d16(Am)" or "...,abs.l" whose opcode word vbr.c aline_site replaced by an A-line word ($A000-$A7FF;
