@@ -107,6 +107,36 @@ mp_folder:
 	.word	0xA823
 	move.w	(%sp)+, %d0
 	rts
+/* the gates in front of Toolbox calls: windows.c's $7130 to $7139, menus.c's $7170 on, a word each; the gate says where it goes on */
+	.globl	mp_wins, mp_menus
+	.balign	4
+mp_wins:
+	.irp	n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
+	.word	0x7130+\n
+	.endr
+mp_menus:
+	.irp	n, 0, 1
+	.word	0x7170+\n
+	.endr
+/* menus.c's input handler: a0 the events; d0 the events for the next handler */
+	.globl	mp_input
+mp_input:
+	move.l	%a0, -(%sp)
+	jsr	menus_input
+	addq.l	#4, %sp
+	rts
+/* Toolbox calls for gate.c's mac_tool: the parameters lie behind the return address */
+	.macro	TOOL name, trap
+	.globl	mt_\name
+mt_\name:	move.l	(%sp)+, %a2
+	.word	\trap
+	jmp	(%a2)
+	.endm
+	TOOL	RectRgn, 0xA8DF
+	TOOL	SelectWindow, 0xA91F
+	TOOL	MoveWindow, 0xA91B
+	TOOL	SetCursor, 0xA851
+	TOOL	SystemMenu, 0xA9B5
 	.bss
 	.balign	4
 mp_old3:	.space	4

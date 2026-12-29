@@ -15,6 +15,8 @@
  * | video.c    | the display as the Mac has it: declaration ROM, driver, colours    | rom.c; the Mac's Device Manager        | $2x   |
  * | changes.c  | what of the picture has changed since the last look                | screen.c                               |       |
  * | clock.c    | date, parameter RAM, VIA1's timer and interrupts, the sound chip   | main.c; the ROM's copy                 | $0x   |
+ * | windows.c  | the Mac's windows among the Amiga's: the other form of screen.c        | screen.c, adb.c; the Mac's window definition, tracking and pointer calls | $3x |
+ * | menus.c    | the Mac's menus as the menu strips of those windows                 | windows.c; the Mac's MenuSelect        | $7x   |
  * | input.c    | keys and mouse out of the window into inq                          | main.c                                 |       |
  * | adb.c      | keys and mouse out of inq into the Mac                             | the ROM's copy                         | $6x   |
  * | scsi.c     | the SCSI Manager: a bus with nothing on it                         | the ROM's copy                         | $5x   |
@@ -26,7 +28,7 @@
  * | trap.c, low.S | exceptions, interrupts, tc_Launch and tc_Switch                 | exec                                   | $Fx   |
  * | drivers.S  | what of the drivers and of ADBOp the Mac's code enters             | the Mac's code                         |       |
  *
- * Free groups of gates: 3, 7, 9 to E. */
+ * Free groups of gates: 9 to E. */
 #ifndef MACPROG_H
 #define MACPROG_H
 typedef unsigned char u8;
@@ -179,8 +181,23 @@ int changes_open(void); void changes_close(void);
 void changes(void (*show)(u32 x, u32 y, u32 w, u32 h)); /* host process */
 void pic_wrote(u32 a, u32 n);                            /* n bytes at a written by this program itself: any address */
 void pic_new(void);
-/* input.c, adb.c: key 1 a key (bit 7: up), 2 the button (bit 7: up); the pointer's place, in_move when it is new */
-extern struct inp { u8 key, code; } inq[64];
+struct IntuiMessage; struct BitMap; struct Window; struct Screen;
+/* windows.c, instead of a screen of its own: win_on; its open says whether it is to be (0: a screen of its own). menus.c */
+extern u8 win_on;
+int windows_open(void); const char *windows_start(void); void windows_tick(u32 n), windows_close(void);
+void windows_show(void);                                 /* host process: a program was opened, its window becomes the active one */
+void windows_idle(void);                                 /* a program waits for an event */
+void windows_def(u32 i, u32 h), windows_alive(u32 a, u32 n, u32 at), windows_gate(struct gate *g), menus_gate(struct gate *g);
+void chunky_planar(const u32 *s, struct BitMap *b, u32 y, u32 n, u32 planes, u32 four);       /* screen.c: n pixels, a byte each or (four) two a byte, into row y */
+void tool_answer(struct gate *g, u32 par, u32 res, u32 v), tool_patch(const u16 *traps, u32 n, const u16 *stubs, u32 *olds);
+struct Window *windows_of(u32 zone, u32 i);              /* the Amiga windows of a process that have menus, from 0 on */
+int windows_modal(struct Window *a);                     /* a dialog without a title bar */
+void windows_click(s32 x, s32 y);                        /* a mouse-down and -up for the program, at a place of the Mac's */
+int menus_open(struct Screen *scr), menus_message(struct IntuiMessage *q), menus_tick(u32 n);        /* message: 1: it was the menus' */
+void menus_active(struct Window *a, u32 zone, int menus), menus_window(struct Window *a, u32 zone, int on), menus_look(u32 zone, u32 list, const u8 *name), menus_idle(void), menus_close(void);
+extern volatile u8 popup;
+/* input.c, windows.c, adb.c: key 1 a key (bit 7: up), 2 the button (bit 7: up), 3 the pointer's place at once, x, y; the pointer's place, in_move when it is new */
+extern struct inp { u8 key, code; u16 x, y; } inq[64];
 extern volatile u8 in_h, in_t, in_move; extern volatile u16 in_x, in_y;
 /* image.c */
 int image_load(void);                                    /* the Mac's memory out of the file: 1; image_resume then sets the task, after AddTask */
@@ -212,5 +229,6 @@ void irq_taken(u32 level), via_ack(u32 bits);
 void gate_c(struct gate *g);
 void clock_gate(struct gate *g), disk_gate(struct gate *g), video_gate(struct gate *g), scsi_gate(struct gate *g), adb_gate(struct gate *g), shell_gate(struct gate *g);
 extern u32 mac_sp, trap_a0;                              /* the Mac's stack at the running gate; a0 after mac_trap */
+u32 mac_tool(const u16 *t, const char *f, const u32 *v, u32 res);      /* a Toolbox call by drivers.S mt_: its parameters from the first on, f: l a long, w a word, b a byte; the result has res bytes */
 u32 mac_trap(const u16 *t, u32 a0, u32 d0);              /* t: an Operating System trap's word and an RTS. d0 back */
 #endif

@@ -64,6 +64,9 @@ _start:
 	PAS	ResError, 0xA9AF, 0, 0, w
 	PAS	Count1Resources, 0xA80D, 0, 0, w, l
 	PAS	NewAliasMinimal, 0xA823, d, 0x08, w, l, l
+/* Window Manager */
+	PAS	NewWindow, 0xA913, 0, 0, l, l, l, l, b, w, l, b, l
+	PAS	CloseWindow, 0xA92D, 0, 0, n, l
 /* Process Manager */
 	PAS	GetCurrentProcess, 0xA88F, s, 0x37, w, l
 	PAS	GetNextProcess, 0xA88F, s, 0x38, w, l
@@ -149,3 +152,6 @@ ae_entry:
 	GATE	gate_same, 4
 	GATE	gate_idle, 5
 	GATE	gate_end, 6
+	GATE	gate_alive, 7
+	GATE	gate_def, 8
+	GATE	gate_amiga, 9
