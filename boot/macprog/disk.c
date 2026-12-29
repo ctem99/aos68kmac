@@ -408,14 +408,15 @@ static void others(void)
 }
 static const char *disk_open(const struct args *a)
 {
-	u32 v;
+	u32 v, i;
 	/* OpenMacProgram DISCARDCHANGES: the layers thrown away; those that a running Mac OS has in use stay */
 	for (v = 0; a->files && a->files[0] && (a->files[0][v] & 0xDF) == "DISCARDCHANGES"[v]; v++) if (v == 13 && !a->files[0][14]) {
 		dos(-948, (u32)(disk_forget() ? "The changes kept for Macintosh volumes were deleted.\n" : "No changes to Macintosh volumes were deleted: there are none, or they are in use.\n"), 0, 0);
 		return "";
 	}
 	if (!(port = (void *)exec(-666, 0, 0, 0, 0)) || !(gb = (u32 *)AllocMem(JR_BUF, 1))) return "There is not enough free memory.";
-	for (lines = 32; lines >= 4 && !(line_mem = (u32 *)AllocMem(lines * LINE * 512, 1)); lines /= 2) ;
+	i = exec(-216, 0, 0, 0, 0) >> 20;                        /* the Mac's own memory comes after this (main.c) */
+	for (lines = i > 24 ? 32 : i > 12 ? 16 : 8; lines >= 4 && !(line_mem = (u32 *)AllocMem(lines * LINE * 512, 1)); lines /= 2) ;
 	if (lines < 4) lines = 0;
 	if (!enter(0, 0)) return "No Macintosh volume was found.";
 	others();
