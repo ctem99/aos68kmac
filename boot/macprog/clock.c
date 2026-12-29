@@ -322,7 +322,7 @@ static const char *clock_open(const struct args *a)
 }
 static const char *clock_start(void)
 {
-	mac_time = now();
+	mac_time = now(); video_pram(pram);
 	own_pri = task_pri(exec(-294, 0, 0, 0, 0), HOST_PRI);     /* FindTask */
 	V.ier = V.ifr = V.on = V.given = V.asc = 0; V.t2 = V.latch = 0; V.t0 = fresh();
 	B(io_cells + ASC + 0x800) = 0xB0;      /* the version (docs/macintosh/Enhanced_Apple_Sound_Chip_EASC.html) */

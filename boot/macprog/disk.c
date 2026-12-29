@@ -36,6 +36,7 @@ static s32 serve(u32 *a)
 	if (rd(v, vols[v].off + off, len, to)) return -36;
 	for (i = 0; i < n; i++) if ((l = lfind(v << 28 | (b + i)))) for (k = 0; k < 512; k += 4) L(to + i * 512 + k) = L(l->d + k);
 	shell_lay(v, b, n, to);
+	pic_wrote(to, len);
 	return 0;
 }
 int disk_read(u32 v, u32 off, u32 len, u32 to) { u32 a[5] = { v, 0, off, len, to }; return serve(a); }
