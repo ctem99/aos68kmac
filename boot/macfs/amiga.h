@@ -5,6 +5,7 @@
 struct regs { u32 d0, d1, d2, a0, a1; };    /* the registers the calls below take */
 u32 lcall(void *base, s32 lvo, struct regs *r);
 u32 run_on_stack(void (*fn)(void), void *sss);
+u32 dos_read(u32 fh, void *buf, u32 len);
 u32 hook_call(void *hook, void *object, void *message);
 u32 easy_request(void *intuition, void *easystruct, const void *args);
 void chg_stub(void);
