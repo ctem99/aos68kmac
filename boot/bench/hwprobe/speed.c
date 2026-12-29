@@ -1188,7 +1188,7 @@ static void sp_rtg(void)
 static u32 per_s(u32 n, u32 clk) { return clk ? (u32)(((u64)n * VIA_HZ + clk / 2) / clk) : 0; }
 static void sp_scsi(void)
 {
-	u32 io[12], buf, i, n, v[SMALL_N];
+	u32 io[12], buf, i, n, v[SMALL_N], dc = dx_addr(D_DCACHE), on = dc ? R32(dc) : 0, k;
 	s32 e;
 	struct tw t;
 	head(S_SP_H_SCSI);
@@ -1196,6 +1196,7 @@ static void sp_scsi(void)
 	buf = AllocMem(65536, MEMF_PUBLIC);
 	if (!buf) { notdone(S_NOT_MEASURED, S_SP_H_SCSI, T(S_R_NOMEM)); return; }
 	if (!scsi_open(O.unit, (u32)io, &e)) { notdone(S_NOT_OPENED, S_SP_H_SCSI, ioerr_text(e)); FreeMem(buf, 65536); return; }
+	if (dc) R32(dc) = 0;                            /* the drive itself: the disk cache off (diag.h D_DCACHE) */
 	for (n = 0; n < 2; n++) {                       /* reads, then writes of what was read */
 		if (n && !O.write) break;
 		/* 32 commands timed one by one, the median command as the value: a command that a frame's interrupt
@@ -1213,7 +1214,11 @@ static void sp_scsi(void)
 	}
 	/* 512-byte reads in SMALL_N rounds of 32 commands (a command takes about 56 VIA clocks, too few to time alone), the
 	 * median round as the value, the slowest and the fastest beside it: the driver polls while the drive serves the
-	 * read, and in qemu that is the host, whose load moves a single round by a factor of 5 */
+	 * read, and in qemu that is the host, whose load moves a single round by a factor of 5. Then the same reads with the disk cache
+	 * on: from the ninth round on every block is in it */
+	for (k = 0; k < (on ? 2 : 1); k++) {
+	const int name = k ? S_SPI_S_CACHED : S_SPI_S_SMALL;
+	if (k) R32(dc) = on;
 	e = 0; tof();
 	for (n = 0; n < SMALL_N && !e; n++) {
 		tw_start(&t);
@@ -1224,11 +1229,13 @@ static void sp_scsi(void)
 		}
 		v[n] = tw_clk(&t);
 	}
-	if (e) notdone(S_NOT_READ, S_SPI_S_SMALL, ioerr_text(e));
+	if (e) notdone(S_NOT_READ, name, ioerr_text(e));
 	else {
 		u32 m = median(v, SMALL_N);                                  /* v sorted: the fastest round first */
-		P(S_SP_SPREAD, T(S_SPI_S_SMALL), per_s(32, m), T(S_SPU_CPS), per_s(32, v[SMALL_N - 1]), per_s(32, v[0]), SMALL_N);
+		P(S_SP_SPREAD, T(name), per_s(32, m), T(S_SPU_CPS), per_s(32, v[SMALL_N - 1]), per_s(32, v[0]), SMALL_N);
 	}
+	}
+	if (dc) R32(dc) = on;
 	CloseDevice((u32)io);
 	FreeMem(buf, 65536);
 }

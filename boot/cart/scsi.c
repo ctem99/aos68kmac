@@ -33,6 +33,7 @@
 #include "vecs.h"
 #include "../caps.h"
 #include "../espclk.h"
+#include "../diskcache/diskcache.h"
 
 typedef signed char s8;
 
@@ -194,11 +195,26 @@ early:
  * DIR_ANY both ways (block I/O), DIR_IN data-out sends zeros, DIR_OUT data-in is discarded.
  * DIR_BLIND (with any of them; data in the direction dir allows): data of whole 512-byte blocks moves by blind transfer (esp_blind), the
  * rest of it, a phase the target changes to and every other phase polled.
+ * DIR_KEPT (with any of them): rw_bus's own command, whose blocks the disk cache looks after itself. Any other command that is not known
+ * to leave the medium as it is, and any that ends with CHECK CONDITION (a changed medium, a reset), marks what the cache holds of the
+ * drive as stale, at whatever level it is sent.
  * Returns 0 and the SCSI status byte, or E_*. *actual = bytes moved to/from buf. */
 #define DIR_ANY 0
 #define DIR_IN  1
 #define DIR_OUT 2
 #define DIR_BLIND 4
+#define DIR_KEPT  8
+static volatile u8 dc_stale[8];       /* the disk cache (diskcache/diskcache.c): by SCSI ID */
+u32 dcache[DC_N];                     /* its switch and counters (diskcache.h) */
+/* the commands that change nothing on a medium. SPC, SBC: READ(10), TEST UNIT READY, REQUEST SENSE, READ(6), INQUIRY, MODE SENSE(6),
+ * READ CAPACITY, MODE SENSE(10), READ(16), READ(12); MMC: READ SUB-CHANNEL, READ TOC, PLAY AUDIO (10) and MSF, PAUSE/RESUME, READ CD */
+static int cdb_keeps(u8 op)
+{
+	static const u8 keeps[] = { 0x28, 0x00, 0x03, 0x08, 0x12, 0x1A, 0x25, 0x5A, 0x88, 0xA8, 0x42, 0x43, 0x45, 0x47, 0x4B, 0xBE };
+	u32 i;
+	for (i = 0; i < sizeof keeps; i++) if (op == keeps[i]) return 1;
+	return 0;
+}
 volatile u32 scsi_act;                /* bus commands started << 3 | the last one's target ID (vecs.c ovl_draw) */
 volatile u8 esp_on;                   /* a command is on the bus: a restart waits for its end (adb.c adb_tick) or resets the bus (cart.S goaway) */
 static int esp_cmd_dir(int id, const u8 *cdb, int clen, u8 *buf, u32 len, u32 *actual, u8 *status, int dir)
@@ -208,6 +224,7 @@ static int esp_cmd_dir(int id, const u8 *cdb, int clen, u8 *buf, u32 len, u32 *a
 	int i, r = 0, guard = 0, blind = dir & DIR_BLIND;
 	esp_on = 1;
 	scsi_act = ((scsi_act + 8) & ~7u) | (u32)(id & 7);
+	if (!(dir & DIR_KEPT) && !cdb_keeps(cdb[0])) dc_stale[id & 7] = 1;
 	dir &= 3;
 	*status = 0xff;
 	EW(CMD, C_FLUSH);
@@ -288,6 +305,7 @@ fail:
 	esp_init();
 out:
 	esp_on = 0;
+	if (*status == 2) dc_stale[id & 7] = 1;
 	*actual = done > len ? len : done;
 	return r;
 }
@@ -517,12 +535,13 @@ COLD int scsi_file_unit(int id, const u32 *runs, u32 nruns, u32 blocks, int wpro
 	return NUNITS + nfu++;
 }
 
-static int rw_unit(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *act)
+/* count blocks of u's drive from its block lba on, by commands of up to 128 blocks */
+static int rw_bus(void *unit, int write, u32 lba, u32 count, u8 *buf, u32 *act)
 {
+	struct unit *u = unit;
 	u32 done = 0, bs = u->bsize;
-	if (u->file) return rw_file(u, write, lba, count, buf, act);
 	while (done < count) {
-		u32 n = count - done, a = 0, l = u->start + lba + done;
+		u32 n = count - done, a = 0, l = lba + done;
 		u8 cdb[10], st;
 		int r;
 		if (n > 128) n = 128;
@@ -531,12 +550,12 @@ static int rw_unit(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *
 		cdb[6] = 0; cdb[7] = (u8)(n >> 8); cdb[8] = (u8)n; cdb[9] = 0;
 		/* blind transfer of the blocks (esp_blind); a command that fails with it is sent again polled,
 		 * and the drive stays polled, as macdrv does with SCSIRBlind/SCSIWBlind */
-		r = do_scsi_ud(u, cdb, 10, buf + done * bs, n * bs, &a, &st, u->polled ? DIR_ANY : DIR_ANY | DIR_BLIND);
+		r = do_scsi_ud(u, cdb, 10, buf + done * bs, n * bs, &a, &st, u->polled ? DIR_ANY | DIR_KEPT : DIR_ANY | DIR_BLIND | DIR_KEPT);
 		if (!u->polled && (r == E_TIMEOUT || r == E_PHASE || (r == 0 && st == 0 && a != n * bs))) {
 			u->polled = 1;
 			logf_("[scsi] id \001: blind transfer failed, polled from now on\n", u->id);
 			a = 0;
-			r = do_scsi_u(u, cdb, 10, buf + done * bs, n * bs, &a, &st);
+			r = do_scsi_ud(u, cdb, 10, buf + done * bs, n * bs, &a, &st, DIR_ANY | DIR_KEPT);
 		}
 		*act += a;
 		if (r == E_NOTARGET) return u->removable ? 29 /* TDERR_DiskChanged */ : -1 /* IOERR_OPENFAIL */;
@@ -544,6 +563,22 @@ static int rw_unit(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *
 		done += n;
 	}
 	return 0;
+}
+/* The disk cache (diskcache/diskcache.c, loaded by bm_stub.c dv_stub_init), 0 without it. Every read and write of the device task comes
+ * through here with the drive's own block numbers. A drive with a removable medium is asked for it once a second before the cache may
+ * answer: after a change TEST UNIT READY ends with CHECK CONDITION. */
+dc_rw_t dc_rw;
+const struct dc_cart dc_cart = { rw_bus, dc_stale, dcache };
+static int rw_unit(struct unit *u, int write, u32 lba, u32 count, u8 *buf, u32 *act)
+{
+	extern volatile u32 frames_c;         /* vecs.c: 50 Hz */
+	static u32 seen[8];
+	struct unit *d;
+	if (u->file) return rw_file(u, write, lba, count, buf, act);
+	if (!dc_rw || u->id < 0) return rw_bus(u, write, u->start + lba, count, buf, act);
+	d = &devb->u[(int)u->id];
+	if (d->removable && frames_c - seen[(int)u->id] >= 50) { seen[(int)u->id] = frames_c; check_media(d); }
+	return dc_rw(u, (u32)u->id, write, u->start + lba, count, buf, act, u->bshift, d->blocks);
 }
 static int rw_blocks(int id, int write, u32 lba, u32 count, u8 *buf, u32 *act)
 {
@@ -858,8 +893,9 @@ static void perform(u32 io)
 	u16 cmd = IO_COMMAND(io);
 	switch (cmd) {
 	case 2: case 3:                                   /* CMD_READ, CMD_WRITE */
+	case 11:                                          /* TD_FORMAT: a write, as in Kickstart's scsi.device (scsidisk/iotask.asm) */
 	case 24: case 25: {                               /* TD_READ64, TD_WRITE64 (high word in io_Actual) */
-		u32 m = u->bsize - 1, hi = cmd >= 24 ? IO_ACTUAL(io) : 0, b512 = (IO_OFFSET(io) >> 9) | (hi << 23), wr = cmd == 3 || cmd == 25;
+		u32 m = u->bsize - 1, hi = cmd >= 24 ? IO_ACTUAL(io) : 0, b512 = (IO_OFFSET(io) >> 9) | (hi << 23), wr = cmd == 3 || cmd == 11 || cmd == 25;
 		if ((hi >> 9) || ((IO_OFFSET(io) | IO_LENGTH(io)) & 511)) { err = 26 /* TDERR_SeekError */; break; }
 		/* a Mac partition unit takes writes inside its volume only, and never to block 1, which it shows
 		 * as a partition map (make_pm) */
@@ -986,7 +1022,12 @@ static void perform(u32 io)
 			check_media(u);
 		}
 		break;
-	case 0: case 4: case 5: case 9: case 10: case 11: case 12: break;
+	case 1: case 5:                                   /* CMD_RESET, refused, and CMD_CLEAR: the next read comes from the medium */
+		if (u->id >= 0) dc_stale[(int)u->id] = 1;
+		win_drop(u);
+		if (cmd == 1) err = -3;
+		break;
+	case 0: case 4: case 9: case 10: case 12: break;
 	default: err = -3;                                /* IOERR_NOCMD */
 	}
 	IO_ERROR(io) = (u8)err;
@@ -1703,7 +1744,7 @@ static COLD void serlink_find(void)
 /* diagnostic table part (diag.h) */
 #include "diag.h"
 static const struct dx_ent dx_scsi[] = { DX_V(D_ESP_OK, esp_ok, DG_SCSI), DX_V(D_NBOOTVOL, nbootvol, DG_SCSI),
-	DX_A(D_SERLINK, serlink, DG_SCSI), { D_ESP_CLK, 2, 5, (unsigned int)&esp_clk, 2, DG_SCSI },
+	DX_A(D_SERLINK, serlink, DG_SCSI), DX_A(D_DCACHE, dcache, DG_SCSI), { D_ESP_CLK, 2, 5, (unsigned int)&esp_clk, 2, DG_SCSI },
 #ifndef RELEASE
 	DX_A(D_NETLOG, netlog, DG_SCSI),
 #endif

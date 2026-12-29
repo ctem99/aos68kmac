@@ -13,14 +13,16 @@ struct sv_ent;
 struct mb_set;
 struct mb_reg;
 struct ch_cart;
+struct dc_cart;
 #define BMC_MAGIC   0x424D4354              /* 'BMCT' */
-#define BMC_VERSION 14                      /* 6: the load of a file picked in the module; 7: file_unit,
+#define BMC_VERSION 15                      /* 6: the load of a file picked in the module; 7: file_unit,
                                              * diag_area, mod_load (the drives module); 8: goaway;
                                              * 9: what Akiko takes; 10: what Chunky takes;
                                              * 11: what the save states take;
                                              * 12: what the chips' module takes;
                                              * 13: the save states' way through a long stretch, a program's key;
-                                             * 14: the save states' end of a blit */
+                                             * 14: the save states' end of a blit;
+                                             * 15: what the disk cache takes */
 struct bm_calls {
 	unsigned int   magic;
 	unsigned short version, size;
@@ -136,6 +138,9 @@ struct bm_calls {
 	unsigned int (*rec_key)(char *k, unsigned int anchor, unsigned int task, unsigned int args);
 	/* version 14: the save states: chip.c, a blit that runs is finished */
 	void (*blit_all)(void);
+	/* version 15: the disk cache (diskcache/diskcache.c), resident; its entry returns its dc_rw_t. What it takes beside the above
+	 * stands in a table of its own (diskcache/diskcache.h) */
+	const struct dc_cart *dc_cart;
 };
 
 /* the modules on the boot disk (mkimage.py): each an AmigaDOS load file of one HUNK_CODE with
@@ -146,7 +151,7 @@ struct bm_calls {
  * image without them), [BMOD_PAY] the blocks of the payload in front of the menu module, [127] ~(sum of [0..126]). A module that is not on the disk has four zero longs. */
 #define BMOD_MAGIC  0x424D4F44              /* 'BMOD' */
 #define BMOD_TABLE  2                       /* blocks before the settings block */
-enum { BMOD_MENU, BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_KICK, BMOD_AKIKO, BMOD_CHUNKY, BMOD_SAVE, BMOD_CHIPS, BMOD_PAD, BMOD_N };   /* module indices: the Early Startup
+enum { BMOD_MENU, BMOD_DRIVES, BMOD_FOLDER, BMOD_MACFS, BMOD_KICK, BMOD_AKIKO, BMOD_CHUNKY, BMOD_SAVE, BMOD_CHIPS, BMOD_PAD, BMOD_DCACHE, BMOD_N };   /* module indices: the Early Startup
                                              * Control, the drives module (drives/drives.c), the folder
                                              * filesystem (folderfs/), the filesystem handler for Mac volumes (macfs/),
                                              * the Kickstart file module (kickfile/), the CD32's Akiko (cd32/akiko.c),

@@ -163,6 +163,9 @@ enum dx_id {
 	/* scsi.c: the SCSI chip's clock (espclk.h struct espclk): VIA clocks of the measure, kHz by them (0: none), the conversion
 	 * factor, time-out and Configuration 3 registers as set */
 	D_ESP_CLK,
+	/* scsi.c: the disk cache (diskcache/diskcache.h DC_ON to DC_DROPS): u32[8], the switch (1 on, 0 off), bytes held, reads, reads served
+	 * without a command, read commands, 512-byte blocks read ahead, times the memory was given back, times a drive's blocks were dropped */
+	D_DCACHE,
 	D_COUNT
 };
 /* the render's parts (D_RND_PART), in their order: its entry, the registers and the copper run; the signatures and the

@@ -136,7 +136,7 @@ int cfg_load(u32 scsi_id, u32 lba, struct cfg *c)
 	c->mach |= blk[1] >= 3 ? blk[14] & (CFG_CDDRV | CFG_CHIP2 | CFG_STICKS) : 0;
 	c->autom = AUTO_PAULA | AUTO_CPU | AUTO_CHIPRAM | AUTO_P96MEM;   /* versions 1-3: manual choices; Paula, CPU and the RAM layout came later */
 	c->paula = PAULA_MINIMUM;
-	if (blk[1] >= 4 && blk[54] == ~blk[53]) c->memx = blk[53] & 0x107;   /* memmap.h: HWX[7] */
+	if (blk[1] >= 4 && blk[54] == ~blk[53]) c->memx = blk[53] & 0x307;   /* memmap.h: HWX[7] */
 	if (blk[1] >= 4) { c->autom = blk[48]; c->paula = blk[49] < PAULA_LEVELS ? blk[49] : PAULA_MINIMUM; }
 	if (blk[1] < 5) c->autom |= AUTO_MIDICLK | AUTO_PAULASER;      /* settings added in version 5 */
 	if (blk[1] < 6) c->autom |= AUTO_UPDATES;                      /* and in version 6 */

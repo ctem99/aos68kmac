@@ -1764,7 +1764,7 @@ enum {
 	/* ADB transactions given up, the lost interrupt's test cell (diag.h D_ADB_LOST, D_ADB_DROP) */
 	S_DX_ADB_LOST, S_DX_ADB_DROP,
 	/* the SCSI chip's clock (diag.h D_ESP_CLK) */
-	S_DX_ESP_CLK, S_SC_CLOCK, S_SC_CLOCK0, S_SC_CLSET, S_SC_O_CLOCK,
+	S_DX_DCACHE, S_SPI_S_CACHED, S_DX_ESP_CLK, S_SC_CLOCK, S_SC_CLOCK0, S_SC_CLSET, S_SC_O_CLOCK,
 	S__COUNT
 };
 extern const char *const str_tab[S__COUNT];

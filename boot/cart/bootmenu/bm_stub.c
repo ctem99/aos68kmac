@@ -82,6 +82,8 @@ extern struct ak_ops *ak;
 extern struct sg_ops *sg;
 extern const struct ch_ops *co;                          /* vecs.c: the chips' module */
 extern const struct ch_cart ch_cart;
+extern const struct dc_cart dc_cart;                      /* scsi.c, with */
+extern void *dc_rw;                                       /* the disk cache's module */
 extern unsigned int mb_take(unsigned int id, unsigned int lo, unsigned int hi, unsigned int *bm);   /* chip.c */
 extern unsigned int pix24(unsigned int c);                /* vecs.c */
 extern void row_move(unsigned int d, unsigned int s, unsigned int n), clut_set(const unsigned int *rgb);
@@ -192,6 +194,7 @@ static const struct bm_calls calls = {
 	&ch_cart,
 	&in_render, &t2_last, rec_key,
 	blit_all,
+	&dc_cart,
 };
 
 static ULONG sum(const ULONG *l, ULONG n)
@@ -203,7 +206,7 @@ ULONG s = 0;
 	return s;
 }
 
-static const char modname[BMOD_N][8] = { "menu", "drives", "folder", "macfs", "kick", "akiko", "chunky", "save", "chips", "pad" };
+static const char modname[BMOD_N][12] = { "menu", "drives", "folder", "macfs", "kick", "akiko", "chunky", "save", "chips", "pad", "disk cache" };
 /* module index of the module table (bm_calls.h), relocated into allocated memory, those from the save states' on in fast RAM
  * (chip RAM is the program's own while they run): its entry, or 0 and *why */
 static ULONG *load(int index, ULONG *size, const char **why)
@@ -351,13 +354,15 @@ int          held = !(*(volatile UBYTE *)0xBFE001 & (1 << 6)), key = 0;
  * It is loaded at the first cold start after a Mac startup, when the record is still to be read from
  * the boot disk, and afterwards only while the record names something or a disc is in the CD-ROM drive.
  * Before it the chip set's module: Akiko's at an AGA start with a CD-ROM drive, too.
- * The chips' module (chips/chips.c) is loaded here at every cold start and kept. */
+ * The chips' module (chips/chips.c) and the disk cache (diskcache/diskcache.c) are loaded here at every cold start and kept. */
 ULONG dv_stub_init(void)
 {
 int cd = scsi_cd();
 
 	if (!co)
 		co = keep(BMOD_CHIPS);
+	if (HWX[0] == HWX_MAGIC && !(HWX[7] & 0x200))           /* Memory Options, Disk Cache (memmap.h MM_NODC) */
+		dc_rw = keep(BMOD_DCACHE);
 	if (chip_set >= 3 || (cd && chip_set == 2))
 		cs_load(chip_set == 2 ? 3 : chip_set);
 	if (HWINFO[22] & 0xF00)                 /* stage 2 found a game pad (pad/pad.h) */
