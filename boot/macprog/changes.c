@@ -49,6 +49,11 @@ static u32 same(const u32 *a, const u32 *b, u32 n)
 	__asm__ volatile("1: cmpm.l (%0)+,(%1)+\n\tdbne %2,1b\n\tsne %3" : "+a"(a), "+a"(b), "+d"(c), "=d"(ne) : : "cc", "memory");
 	return ne ? a - s - 1 : n;
 }
+static void copy(const u32 *a, u32 *b, u32 n)
+{
+	n--;                                     /* a row: less than 65536 longs */
+	__asm__ volatile("1: move.l (%0)+,(%1)+\n\tdbra %2,1b" : "+a"(a), "+a"(b), "+d"(n) : : "cc", "memory");
+}
 /* what has changed since the last call, as rectangles in pixels, their sides on whole longs of the picture; pic_seen holds the new picture when show is called */
 void changes(void (*show)(u32 x, u32 y, u32 w, u32 h))
 {
@@ -59,7 +64,7 @@ void changes(void (*show)(u32 x, u32 y, u32 w, u32 h))
 		u32 *f = (u32 *)fb_base;
 		whole = 0;
 		for (i = 0; i < PAGES; i++) page[i] = 0;
-		for (i = 0; i < nl * fb_h; i++) seen[i] = f[i];
+		for (y = 0; y < fb_h; y++) copy(f + y * nl, seen + y * nl, nl);
 		show(0, 0, fb_w, fb_h);
 		return;
 	}
@@ -72,10 +77,10 @@ void changes(void (*show)(u32 x, u32 y, u32 w, u32 h))
 		y1 = ((i << 12) + 0xFFF) / bpr + 1;
 		if (y1 > fb_h) y1 = fb_h;
 		for (; y < y1; y++) {
-			u32 *f = (u32 *)(fb_base + y * bpr), *s = seen + y * nl, k = same(f, s, nl), l = nl, j;
+			u32 *f = (u32 *)(fb_base + y * bpr), *s = seen + y * nl, k = same(f, s, nl), l = nl;
 			if (k == nl) continue;
 			while (f[l - 1] == s[l - 1]) l--;
-			for (j = k; j < l; j++) s[j] = f[j];
+			copy(f + k, s + k, l - k);
 			if (e) {                           /* with the rows above, unless two rectangles are clearly less */
 				u32 a1 = k < a ? k : a, b1 = l > b ? l : b;
 				if (y - e < 3 && (b1 - a1) * (y + 1 - t) <= 2 * ((b - a) * (e - t) + l - k) + 64) { a = a1; b = b1; e = y + 1; continue; }
