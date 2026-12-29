@@ -288,14 +288,14 @@ static void page_system(void)
 	if (!dry) { line_sys = systems_chosen(work); where(); }
 	text(4, y, w - 4, systems_columns, 0, &mono); y += mh + 1;
 	g_sys = list(0, y, w, 4 + tall, dry ? 0 : systems_list(), G_SYS, line_sys); y += LIST_H(4 + tall) + 2;
-	g_place = text(4, y, w - 4, t_place, 0, attr); y += fh + 2;
+	g_place = text(4, y, w - 4, t_place, 0, attr); y += fh + 1;
 	button(0, y, b, T_IMAGE, G_IMAGE, 0); x = b + 8; b = button_w(T_RESCAN); button(x, y, b, T_RESCAN, G_RESCAN, 0);
-	column(mem, 1, x + b + 24, y, 0, 0, 0); y += bh + 4;
+	column(mem, 1, x + b + 24, y, 0, 0, 0); y += bh + 3;
 	if (!there(SET_EXTENSIONS)) return;
 #ifdef HAVE_EXT
 	text(0, y, w, str[T_EXT], 0, attr); y += fh + 1;
 	if (!dry) exts_read();
-	g_ext = list(0, y, w, 3 + tall, &l_ext, G_EXT, line_ext); y += LIST_H(3 + tall) + 3;
+	g_ext = list(0, y, w, 3 + tall, &l_ext, G_EXT, line_ext); y += LIST_H(3 + tall) + 2;
 #endif
 	r = column(ext, 1, 0, y, 0, 0, 0);
 #ifdef HAVE_EXT
