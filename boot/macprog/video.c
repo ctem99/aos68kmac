@@ -16,7 +16,7 @@ static void of(u32 id, u32 to) { rs(id, (to - at_()) & 0xFFFFFF); }
 static void end_(void) { rs(0xFF, 0); }
 static void st(const char *s) { while ((*dp++ = *s++)) ; if (at_() & 1) *dp++ = 0; }
 static u8 dbuf[2048];
-static u32 row(u32 depth) { return fb_w * depth / 8; }                          /* fb_w is a multiple of 32 */
+static u32 row(u32 depth) { return ((fb_w + 31) & ~31u) * depth / 8; }         /* whole longs at every depth */
 static u32 top_mode(void) { u32 m = 128, d; for (d = 1; d < fb_depth; d *= 2) m++; return m; }
 void video_declaration(void)
 {
