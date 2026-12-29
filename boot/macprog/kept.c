@@ -16,7 +16,8 @@ u32 layers_list(struct layer *l, u32 max)
 	static u32 fib[65] __attribute__((aligned(4))); u32 lock = dos(-84, (u32)KEPT, -2, 0), n = 0, i, *b = (u32 *)AllocMem(JR_BUF, 1); const char *f = (char *)fib + 8; struct jr j;
 	if (lock && b && dos(-102, lock, (u32)fib, 0)) while (n < max && dos(-108, lock, (u32)fib, 0)) {              /* Examine, ExNext */
 		for (i = 0; i < 8 && f[i] == "Changes-"[i]; i++) ;
-		if (i < 8) continue;
+		if (i == 8) while (i < 16 && ((u8)(f[i] - '0') < 10 || (u8)(f[i] - 'A') < 6)) i++;
+		if (i < 16 || f[16] != '.') continue;
 		for (i = 0; i < sizeof l->name - 1 && f[i]; i++) l->name[i] = f[i];
 		l->name[i] = 0; l->old = i > 4 && l->name[i - 4] == '.';
 		for (l->id = 0, i = 8; i < 16; i++) l->id = l->id << 4 | ((f[i] > '9' ? f[i] - 'A' + 10 : f[i] - '0') & 15);
