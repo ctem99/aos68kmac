@@ -55,7 +55,7 @@ mp_adbop:
 	DRIVER	drv_video, 0x4C00, 0x20, ".AmigaDisplay"
 
 /* In front of the Mac's _Pack3 and _Write (saves.c): the gate, then the routine that was there */
-	.globl	mp_pack3, mp_write, mp_old3, mp_oldw, mp_psn, mp_folder
+	.globl	mp_pack3, mp_write, mp_old3, mp_oldw, mp_psn, mp_sign, mp_folder
 	.balign	4
 mp_pack3:
 	.word	0x7115
@@ -73,6 +73,28 @@ mp_psn:	subq.l	#2, %sp
 	.word	0xA88F
 	move.w	(%sp)+, %d0
 	rts
+/* the running program's signature to a0: GetCurrentProcess, then GetProcessInformation ($003A) into a record of 60 bytes on the Mac's stack, without name and file (Inside Macintosh: Processes) */
+mp_sign:
+	lea	-68(%sp), %sp
+	subq.l	#2, %sp
+	pea	62(%sp)
+	move.w	#0x37, -(%sp)
+	.word	0xA88F
+	move.w	(%sp)+, %d0
+	bne.s	1f
+	moveq	#60, %d0
+	move.l	%d0, (%sp)
+	clr.l	4(%sp)
+	clr.l	56(%sp)
+	subq.l	#2, %sp
+	pea	62(%sp)
+	pea	6(%sp)
+	move.w	#0x3A, -(%sp)
+	.word	0xA88F
+	move.w	(%sp)+, %d0
+	move.l	20(%sp), %a0
+1:	lea	68(%sp), %sp
+	rts
 /* FindFolder on the startup disk (Macintosh Toolbox Essentials, _AliasDispatch $0000): d0 the type; to a0 the directory's ID, behind it the volume */
 mp_folder:
 	subq.l	#2, %sp
@@ -85,6 +107,36 @@ mp_folder:
 	.word	0xA823
 	move.w	(%sp)+, %d0
 	rts
+/* the gates in front of Toolbox calls: windows.c's $7130 to $7139, menus.c's $7170 on, a word each; the gate says where it goes on */
+	.globl	mp_wins, mp_menus
+	.balign	4
+mp_wins:
+	.irp	n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
+	.word	0x7130+\n
+	.endr
+mp_menus:
+	.irp	n, 0, 1
+	.word	0x7170+\n
+	.endr
+/* menus.c's input handler: a0 the events; d0 the events for the next handler */
+	.globl	mp_input
+mp_input:
+	move.l	%a0, -(%sp)
+	jsr	menus_input
+	addq.l	#4, %sp
+	rts
+/* Toolbox calls for gate.c's mac_tool: the parameters lie behind the return address */
+	.macro	TOOL name, trap
+	.globl	mt_\name
+mt_\name:	move.l	(%sp)+, %a2
+	.word	\trap
+	jmp	(%a2)
+	.endm
+	TOOL	RectRgn, 0xA8DF
+	TOOL	SelectWindow, 0xA91F
+	TOOL	MoveWindow, 0xA91B
+	TOOL	SetCursor, 0xA851
+	TOOL	SystemMenu, 0xA9B5
 	.bss
 	.balign	4
 mp_old3:	.space	4
