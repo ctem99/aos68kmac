@@ -19,6 +19,7 @@ usage: wrapper.py window
        wrapper.py copy --from FILE --to DISK --identifier TEXT
        wrapper.py copy --from DISK --to DISK --identifier TEXT
        wrapper.py copy --from DISK --to FILE [--replace]
+       wrapper.py report DISK_OR_IMAGE [--to FILE] [--replace]
        wrapper.py qemu --mac-rom ROM (IMAGE | --cd ISO [--disk IMAGE] [--disk-mb MB]) [--floppy ADF] [--scsi-id ID]
                    [--qemu PROGRAM] [--script [--replace]] [--start]
        wrapper.py list FILE [--name NAME] [--free] [--dump ADDRESS [BYTES]] [--search TEXT] [--search-bytes HEX] [--compare FILE]
@@ -719,7 +720,8 @@ OTHERS = {'window': ('window', 'opens the window for all of this'),
           'drive': ('mkdisk', 'makes a hard drive with any number of partitions, in an image file or on an attached disk'),
           'cd': ('mkcd', 'makes an installer CD'),
           'aros': ('aros', 'loads AROS, ROM and system, from the AROS project, and shows what is kept of it'),
-          'copy': ('blockcopy', 'copies a disk block by block; lists the disks that may be written to')}
+          'copy': ('blockcopy', 'copies a disk block by block; lists the disks that may be written to'),
+          'report': ('reportfile', 'makes the fault report from the reports on a startup disk, without personal data')}
 
 
 def main(argv=None):

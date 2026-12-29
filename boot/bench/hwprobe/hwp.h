@@ -144,7 +144,8 @@ extern volatile u16 fl_fv;
 const char *cmd_reason(s32 e, u8 st);               /* scsi.c: io_Error, or the status with the autosense data */
 const char *scratch_area(u32 *lba, u32 *n);         /* snap.c: the scratch area on the boot disk (0, or the reason) */
 void trap_sites(void);                              /* cart.c: trapped writes by register and site */
-void set_software(void); void set_snapshot(void); void set_reports(void);   /* snap.c: machine reports */
+void set_software(void); void set_snapshot(void); void cmd_fault(void);
+void set_reports(void);   /* snap.c: machine reports */
 void snap_to_hfs(const char *path);
 void cmd_profile(const char *arg);
 const char *ioerr_text(s32 e);

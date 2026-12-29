@@ -12,7 +12,7 @@ Layout (absolute blocks):
            then the Early Startup Control module (--menu) and the other modules (--drives, --folder, --macfs, --kick, --akiko, --chunky, --save, --chips, --pad, --diskcache);
            its last twenty blocks are 9 drives record blocks (drives.h: profiles 8-1, then the saved
            settings'), 8 profile blocks (zero = empty; written by the Early Startup Control's Profiles
-           page), the module table, the report table and the boot settings block (bootcfg.h; zero =
+           page), the module table, the report table (with the build's sum, build_sum) and the boot settings block (bootcfg.h; zero =
            nothing saved), written only by "Save" in the Early Startup Control (cart/bootmenu/)
 
 usage: mkimage.py driver stage1.bin stage2.bin cart.bin ks.rom alloc_bytes out.hda [amiga_partition.hdf]
@@ -67,7 +67,7 @@ Partition entry layout: Inside Macintosh: Devices, "Partition Map Entry" (pmSig 
 pmPyPartStart 8, pmPartBlkCnt 12, pmPartName 16, pmParType 48, pmLgDataStart 80, pmDataCnt 84,
 pmPartStatus 88). DDM: sbSig 'ER', sbBlkSize 2, sbBlkCount 4.
 """
-import os, re, shutil, struct, sys
+import hashlib, os, re, shutil, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -86,8 +86,11 @@ SCRATCH_BLOCKS = 1024       # report.h RPT_SCRATCH_BLOCKS: the write tests' scra
 KSD_SLOT = 0x12             # cart.S ks_data_slot: the ROM data area's start and end ($F00012, $F00016)
 CART = 0x00F00000           # the cartridge's address (cart/link.ld)
 _RPT_H = open(os.path.join(HERE, 'report.h')).read()
-RPT_VERSION, RPT_HEAD, RPT_ENTLEN = (int(re.search(r'#define %s +(\d+)' % n, _RPT_H).group(1))   # the report table's
-                                     for n in ('RPT_VERSION', 'RPT_HEAD', 'RPT_ENTLEN'))           # version and lengths
+RPT_VERSION, RPT_HEAD, RPT_ENTLEN, RPT_FAULT, RPT_BUILD, RPT_PAYLOAD = (int(re.search(r'#define %s +(\d+)' % n, _RPT_H).group(1))   # the report table's
+                                     for n in ('RPT_VERSION', 'RPT_HEAD3', 'RPT_ENTLEN', 'RPT_FAULT', 'RPT_BUILD', 'RPT_PAYLOAD'))   # version, lengths, places
+with open(os.path.join(HERE, 'reportfile.txt'), encoding='ascii') as _f:
+    FAULT = ('Fault report.txt', int(re.search(r'(?m)^size (\d+)', _f.read()).group(1)),       # the one report file for testers (reportfile.h)
+             'Not written: fault report (Early Startup Control, Hardware Diagnostic..., Fault Report...; HWProbe FAULT)\n')
 
 
 def rd(p):
@@ -249,6 +252,7 @@ def hfs_files(loader=None, states=STATES):
             fs.append(HW.File(fname.encode('mac_roman'), text_file(size, slots, top), b'TEXT', b'ttxt'))
         else:
             fs.append(HW.File(fname.encode('mac_roman'), bytes(size)))
+    fs.append(HW.File(FAULT[0].encode('ascii'), text_file(FAULT[1], 1, FAULT[2]), b'TEXT', b'ttxt'))
     if loader is not None:
         fs.append(HW.File(b'Loader', loader, flags=HW.INVISIBLE))
     fs.append(HW.File(b'CD32 NVRAM', nvram_file()))
@@ -269,6 +273,9 @@ def report_table(hfs, profile_always=False, hfs_start=HFS_START, hfs_blocks=HFS_
         assert cnt * B == size, '%s: %d blocks' % (fname, cnt)
         struct.pack_into('>4I', rpt, hl + el * i, hfs_start + st, cnt, slots, kind)
         rpt[hl + el * i + 16:hl + el * i + 16 + len(fname)] = fname.encode('ascii')
+    st, cnt = hfs_extent(hfs, FAULT[0])
+    assert cnt * B == FAULT[1], '%s: %d blocks' % (FAULT[0], cnt)
+    struct.pack_into('>2I', rpt, 4 * RPT_FAULT, hfs_start + st, cnt)
     struct.pack_into('>I', rpt, 508, ~sum(struct.unpack('>127I', rpt[:508])) & 0xFFFFFFFF)
     return rpt
 
@@ -470,9 +477,20 @@ def stage1_params(s1, lba, blocks, alloc_bytes, s2_off=0, s2_len=0, alloc2=0):
     return s1
 
 
-def boot_volume(s1, s2, cart_off, lay, name, profile_always=False, hfs_blocks=HFS_BLOCKS, hfs_start=HFS_START, states=STATES):
+def build_sum(s1, s2, cart, menu, hw, mods):
+    """the 16 digits that name a build (SHA-256, its first 64 bits): the compiled parts one after the other, each after its length, the font tables
+    of stage 2 and the hardware test as zeros, so it does not depend on the Kickstart. A fault report has it (report.h RPT_BUILD)"""
+    def plain(part, off): return bytes(part[:off]) + bytes(FONT_BYTES) + bytes(part[off + FONT_BYTES:])
+    h = hashlib.sha256()
+    for p in [bytes(s1), plain(s2, s2_font_off(s2)), bytes(cart), bytes(menu or b''),
+              plain(hw, 32 + struct.unpack_from('>I', hw, HW_FONT)[0]) if hw else b''] + [bytes(m or b'') for m in mods]:
+        h.update(struct.pack('>I', len(p)) + p)
+    return h.hexdigest()[:16].upper()
+
+
+def boot_volume(s1, s2, cart_off, lay, name, profile_always=False, hfs_blocks=HFS_BLOCKS, hfs_start=HFS_START, states=STATES, build=None):
     """(HFS volume, hfswrite.Volume, with the report files and "Loader", its boot blocks stage 1 with every parameter; report
-    table block): the payload at lay['start'] (payload_part's layout); s2 with its font (rom_parts)"""
+    table block): the payload at lay['start'] (payload_part's layout); s2 with its font (rom_parts); build: build_sum's"""
     font_filled(s2)
     s2_len, alloc2 = stage2_alone(s2, cart_off)
     a1 = stage1_alloc(lay['file_len'], lay.get('alloc', 0))
@@ -483,7 +501,8 @@ def boot_volume(s1, s2, cart_off, lay, name, profile_always=False, hfs_blocks=HF
     hfs.put(0, stage1_params(s1, lay['start'], lay['pay_blocks'], a1, st * B, s2_len, alloc2))
     if lay.get('scratch'):                  # report table words 6, 7: the write tests' scratch area (report.h)
         struct.pack_into('>II', rpt, 24, lay['scratch'], lay['scratch_blocks'])
-        struct.pack_into('>I', rpt, 508, ~sum(struct.unpack('>127I', rpt[:508])) & 0xFFFFFFFF)
+    struct.pack_into('>QI', rpt, 4 * RPT_BUILD, int(build or '0', 16), lay['start'])
+    struct.pack_into('>I', rpt, 508, ~sum(struct.unpack('>127I', rpt[:508])) & 0xFFFFFFFF)
     return hfs, rpt
 
 
@@ -534,6 +553,7 @@ def image_parts(driver, s1, s2, cart, ks, alloc, amiga=None, menu=None,
     hfs_name, pay_name = b'AmigaOS', b'AmigaOS Boot'
     drv_part, drv_entry, ddm_blk = load_driver(driver)
     s2, hw = rom_parts(s2, hw, ks)
+    named = build_sum(s1, s2, cart, menu, hw, mods)
     pay, cart_off, ks_off = payload(bytearray(s2), cart, ks, alloc, hw)
     pay_start = HFS_START + hfs_blocks
     part, lay = payload_part(pay, menu, pay_start, hw=hw, mods=mods)
@@ -548,7 +568,7 @@ def image_parts(driver, s1, s2, cart, ks, alloc, amiga=None, menu=None,
         ami_blocks = asz // B
         total = ami_start + ami_blocks
     hfs, rpt = boot_volume(s1, s2, cart_off, lay, hfs_name, profile_always, hfs_blocks,
-                           states=STATES if hfs_blocks >= HFS_BLOCKS else 0)
+                           states=STATES if hfs_blocks >= HFS_BLOCKS else 0, build=named)
     n = 5 if amiga else 4
     m = bytearray(63 * B)
     m[0:B] = pm_entry(1, 63, b'Apple', b'Apple_partition_map', 0x37, n)
@@ -564,7 +584,7 @@ def image_parts(driver, s1, s2, cart, ks, alloc, amiga=None, menu=None,
     img = HW.Volume((ami_start if amiga else total) * B, [(0, ddm_blk), (B, m), (DRV_START * B, drv_part)]
                     + [(HFS_START * B + p, d) for p, d in hfs.parts] + [(pay_start * B, part)])
     lay.update(total=total, cart_off=cart_off, ks_off=ks_off, cart_len=len(cart), ami_start=ami_start,
-               ami_blocks=ami_blocks, driver_len=len(drv_part), hfs_blocks=hfs_blocks)
+               ami_blocks=ami_blocks, driver_len=len(drv_part), hfs_blocks=hfs_blocks, build=named)
     return img, lay
 
 
@@ -613,9 +633,9 @@ def main(argv):
     amiga = argv[8] if len(argv) > 8 and argv[8] else None
     lay = build_image(driver, rd(s1p), rd(s2p), rd(cartp), rd(ksp) + ext, int(alloc_s, 0), out, amiga,
                       menu=menu, profile_always=profile_always, hw=hw, mods=mods, hfs_blocks=hfs_blocks)
-    print('image %s: %d blocks (%.1f MB); HFS %d+%d; payload LBA %d, %d blocks, %d bytes; cart %d bytes at +%#x, ks at +%#x; menu module LBA %d, %d blocks; hwtest LBA %d, %d bytes; scratch LBA %d; report table LBA %d; settings LBA %d%s'
+    print('image %s: %d blocks (%.1f MB); HFS %d+%d; payload LBA %d, %d blocks, %d bytes; cart %d bytes at +%#x, ks at +%#x; menu module LBA %d, %d blocks; hwtest LBA %d, %d bytes; scratch LBA %d; report table LBA %d; settings LBA %d; build %s%s'
           % (out, lay['total'], lay['total'] * B / 1048576, HFS_START, lay['hfs_blocks'], lay['start'], lay['pay_blocks'], lay['file_len'],
-             lay['cart_len'], lay['cart_off'], lay['ks_off'], lay['mod'], lay['mod_blocks'], lay['hw'], lay['hw_len'], lay['scratch'], lay['rpt'], lay['cfg'],
+             lay['cart_len'], lay['cart_off'], lay['ks_off'], lay['mod'], lay['mod_blocks'], lay['hw'], lay['hw_len'], lay['scratch'], lay['rpt'], lay['cfg'], lay['build'],
              ('; AOS31_FFS partition LBA %d, %d blocks' % (lay['ami_start'], lay['ami_blocks'])) if amiga else ''))
 
 

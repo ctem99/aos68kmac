@@ -17,6 +17,7 @@
 #include "vecs.h"
 #include "diag.h"
 #include "../report.h"
+#include "../reportfile.h"
 #include "bootmenu/bm_cart.h"         /* the extension's cells and entries: the call table */
 
 /* report strings: the diagnostics' string table */
@@ -375,6 +376,36 @@ static void crashes(int have)
 	}
 	if (!n) line(G_NOENT);
 	nl();
+}
+
+/* ---- the one report file for testers (reportfile.c), for the page Fault Report (bootmenu.c) ---- */
+static int fault_read(u32 lba, u32 n, void *b) { return blocks_io(0, lba, n, (u8 *)b); }
+/* the file made from the reports on the boot disk: its text (LF line ends, a 0 at the end; RF_BYTES + 1 bytes from AllocMem)
+ * and *n its bytes, or 0; *lba its place on the HFS partition, 0 without one */
+char *fault_make(u32 *n, u32 *lba)
+{
+	struct rf r;
+	int ok = -1;
+	r.read = fault_read; r.cfg = HWINFO[0] == 0x414F5348 ? HWINFO[23] : 0;
+	r.text = (char *)AllocMem(RF_BYTES + 1, 0x10001); r.work = (void *)AllocMem(RF_WORK, 1);
+	if (r.text && r.work) ok = rf_make(&r);
+	if (r.work) FreeMem((u32)r.work, RF_WORK);
+	if (ok) { if (r.text) FreeMem((u32)r.text, RF_BYTES + 1); return 0; }
+	*n = r.n; *lba = r.blocks * 512 == RF_BYTES ? r.lba : 0;
+	return r.text;
+}
+/* the text t into "Fault report.txt": Mac text, padded with spaces as the other reports: 0 written */
+int fault_save(char *t, u32 n, u32 lba)
+{
+	u32 i;
+	u8 *b = lba ? (u8 *)AllocMem(RF_BYTES, 1) : 0;
+	int r;
+	if (!b) return -1;
+	for (i = 0; i < RF_BYTES - 1; i++) b[i] = i >= n ? ' ' : t[i] == '\n' ? '\r' : (u8)t[i];
+	b[i] = '\r';
+	r = blocks_io(1, lba, RF_BYTES / 512, b);
+	FreeMem((u32)b, RF_BYTES);
+	return r;
 }
 
 /* runs the probes and writes the report; res[DR_N] gets the result per part (bootmenu.c shows it) */

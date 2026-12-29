@@ -1,7 +1,7 @@
 /* Crash capture (level 2 of the machine reports; docs/diagnostics.md "Machine reports"). Every exception that
  * reaches exec's handler and ends a program or the system, and every dead-end Alert(), is recorded
  * with registers, exception frame, stack, code bytes, task or process, the loaded segment holding the
- * PC and the tail of the RAM log, into "Crash report.txt" (text, one 8 KB slot per entry) and "Crash
+ * PC, the places of the registers and of the addresses on the stack, and the tail of the RAM log (RELEASE: the events, events.h), into "Crash report.txt" (text, one 8 KB slot per entry) and "Crash
  * report.bin" (binary records, the same slot) on the HFS partition of the boot disk. The blocks are
  * written through the 53C96 directly (scsi.c scsi_raw), not through DOS or the device task, so the
  * report is written while DOS or the system is dead; the slot LBAs come from the report table
@@ -93,7 +93,29 @@
 #define C_TC       ", TC "
 #define C_AMIGAV   "Amiga table handler for the vector: "
 #define C_DROPPED  "Events not recorded while this one waited: "
-#define C_NOLOG    "Not recorded: RAM log (release build)"
+#define C_H_PLACE  "== Places =="
+#define C_H_EVLOG  "== Events =="
+#define C_P_PORT   "port + "
+#define C_P_KICK   "Kickstart + "
+#define C_P_KEXT   "Kickstart extension + "
+#define C_P_SEG    "segment "
+#define C_P_BYTES  " bytes) + "
+#define C_P_STACK  "stack + "
+#define C_P_TASK   "task + "
+#define C_P_REG    "chip register "
+#define C_P_RAM    "RAM"
+#define C_P_NORAM  "no RAM"
+#define C_P_ODD    ", odd address"
+#define C_P_PC     "PC "
+#define C_P_ACCESS "Access "
+#define C_P_WORD   "Instruction word "
+#define C_P_NOWORD "Instruction word: not shown (two characters)"
+#define C_P_SIZE   "Stack size "
+#define C_P_USED   " bytes, in use "
+#define C_P_BADST  "Stack size: not plausible"
+#define C_P_AT     "Stack + "
+#define C_P_NOSP   "Stack pointer: points nowhere (no RAM there); the stack is not read"
+#define C_P_MORE   "Not listed: further addresses on the stack"
 #define C_WAITED   "Written after the SCSI bus was free again"
 #define C_FORCED   "Written after 10 s with the SCSI bus still held (its request taken as dead)"
 #define C_LATER    "Written at the next start (after a reset)"
@@ -111,7 +133,7 @@
 
 extern volatile u32 ticks_c, frames_c, blog_pos;     /* frames_c: 50 Hz from VIA1 T2, real time */
 extern u8 blog_buf[];
-int vecs_ram_addr(u32 a);
+int vecs_ram_addr(u32 a), vecs_prog_ram(u32 a);
 int scsi_raw(int id, int write, u32 lba, u32 n, u8 *buf, int force);
 
 u32 crash_regs[16];                       /* cart.S exc_hook / alert_hook: d0-d7, a0-a6 at entry */
@@ -133,6 +155,11 @@ static u32 last_vec, last_tick, boot_now;
 u32 crash_loop_pc, crash_loop_n;
 static u32 rec_loop, loop_last_pc, loop_last_tick, rec_deep;
 
+/* a is read without a fault and without an effect: RAM that a program can own, page 0, the block (cartridge, Kickstart) or the
+ * ROM's extension. The custom chips' and the CIAs' pages are mapped too, but a read there traps or changes a chip. Every address
+ * that comes from a register, a frame or a structure of the crashed system goes through this first */
+static int can_read(u32 a) { return vecs_ram_addr(a) && (a < 0x1000 || a - 0x00E00000u < 0x00200000u || vecs_prog_ram(a)); }
+
 /* ---- text and dump builders ---- */
 static void ps(const char *s) { while (*s && R->tn < RPT_SLOT_BYTES - 128) R->text[R->tn++] = *s++; }
 static void pc(char c) { if (R->tn < RPT_SLOT_BYTES - 128) R->text[R->tn++] = c; }
@@ -141,16 +168,34 @@ static void line(const char *s) { ps(s); nl(); }
 static void pd(u32 v) { char b[12]; int i = 0; do { b[i++] = (char)('0' + v % 10); v /= 10; } while (v); while (i--) pc(b[i]); }
 static void psd(s32 v) { if (v < 0) { pc('-'); v = -v; } pd((u32)v); }
 static void ph(u32 v, int n) { static const char h[] = "0123456789ABCDEF"; pc('$'); while (n--) pc(h[(v >> (4 * n)) & 15]); }
+/* a line's pieces in one call, which takes less room than a call for each: \001 a decimal number, \002 \003 \004 \006 \010 a hexadecimal
+ * one of so many digits, \005 a text, \007 a signed byte; a text ends with \r where the line does */
+static __attribute__((noinline)) void pf(const char *f, ...)
+{
+	__builtin_va_list a;
+	char c;
+	__builtin_va_start(a, f);
+	while ((c = *f++)) {
+		u32 v;
+		if (c > 8) { pc(c); continue; }
+		v = __builtin_va_arg(a, u32);
+		if (c == 1) pd(v);
+		else if (c == 5) ps((const char *)v);
+		else if (c == 7) psd((signed char)v);
+		else ph(v, c);
+	}
+	__builtin_va_end(a);
+}
 static void pstr(u32 s, u32 max)
 {
 	u32 i;
-	if (!s || !vecs_ram_addr(s)) { pc('?'); return; }
+	if (!s || !can_read(s)) { pc('?'); return; }
 	for (i = 0; i < max && B8(s + i); i++) pc(B8(s + i) >= 32 && B8(s + i) < 127 ? (char)B8(s + i) : '.');
 }
 static void pbstr(u32 b)                  /* BCPL string at BPTR b */
 {
 	u32 s = b << 2, n, i;
-	if (!b || !vecs_ram_addr(s)) { pc('?'); return; }
+	if (!b || !can_read(s)) { pc('?'); return; }
 	n = B8(s);
 	for (i = 1; i <= n && i < 64; i++) pc(B8(s + i) >= 32 && B8(s + i) < 127 ? (char)B8(s + i) : '.');
 }
@@ -159,7 +204,7 @@ static void hexrows(u32 a, u32 n)
 	u32 r, i;
 	for (r = 0; r < n; r += 16) {
 		ps("  "); ph(a + r, 8); pc(':');
-		if (!vecs_ram_addr(a + r) || !vecs_ram_addr(a + r + 15)) { ps(" "); ps(C_NOMEM); ph(a + r, 8); ps(C_NOMEMR); nl(); continue; }
+		if (!can_read(a + r) || !can_read(a + r + 15)) { ps(" "); ps(C_NOMEM); ph(a + r, 8); ps(C_NOMEMR); nl(); continue; }
 		for (i = 0; i < 16; i += 2) { pc(' '); ph(W16(a + r + i), 4); }
 		nl();
 	}
@@ -172,7 +217,7 @@ static void drec(u32 tag, u32 src, u32 n, int mem)     /* mem: src is an address
 	*(u32 *)(d + R->dn) = tag; *(u32 *)(d + R->dn + 4) = n;
 	for (i = 0; i < m; i++) {
 		u8 v = 0;
-		if (i < n) v = mem ? (vecs_ram_addr(src + i) ? B8(src + i) : 0) : ((const u8 *)src)[i];
+		if (i < n) v = mem ? (can_read(src + i) ? B8(src + i) : 0) : ((const u8 *)src)[i];
 		d[R->dn + 8 + i] = v;
 	}
 	R->dn += 8 + m;
@@ -195,8 +240,9 @@ static int in_seglist(u32 bptr, u32 pc_, u32 *hunk, u32 *off, u32 *start)
 	u32 n;
 	for (n = 0; bptr && n < 256; n++) {
 		u32 s = bptr << 2, size;
-		if (!vecs_ram_addr(s) || !vecs_ram_addr(s - 4)) return 0;
+		if (!can_read(s) || !can_read(s - 4)) return 0;
 		size = L32(s - 4);
+		if (size < 8 || size > 0x1000000 || !can_read(s + size - 5)) return 0;     /* no segment: a list of the ROM's */
 		if (pc_ >= s + 4 && pc_ < s - 4 + size) { *hunk = n; *off = pc_ - (s + 4); *start = s + 4; return 1; }
 		bptr = L32(s);
 	}
@@ -209,50 +255,49 @@ static int proc_seg(u32 t, u32 pc_, u32 *hunk, u32 *off, u32 *start, u32 *name_b
 	if (B8(t + 8) != 13) return 0;
 	cli = L32(t + 172) << 2;
 	*name_bstr = 0;
-	if (cli && vecs_ram_addr(cli)) {
+	if (cli && can_read(cli)) {
 		*name_bstr = L32(cli + 16);
 		if (in_seglist(L32(cli + 60), pc_, hunk, off, start)) return 1;
 	}
 	arr = L32(t + 128) << 2;
-	if (arr && vecs_ram_addr(arr))
+	if (arr && can_read(arr))
 		for (k = 1; k <= 3; k++) if (in_seglist(L32(arr + 4 * k), pc_, hunk, off, start)) { if (!*name_bstr) *name_bstr = 0; return 1; }
 	return 0;
 }
 static void segment(u32 eb, u32 task, u32 pc_)
 {
 	u32 hunk, off, start, nb, l;
-	if (eb && task && vecs_ram_addr(task) && proc_seg(task, pc_, &hunk, &off, &start, &nb)) {
-		ps(C_SEGPROG); if (nb) pbstr(nb); else pstr(L32(task + 10), 32); ps(C_HUNK); pd(hunk); ps(C_PLUS); ph(off, 6); ps(C_SEGAT); ph(start, 8); nl();
+	if (eb && task && can_read(task) && proc_seg(task, pc_, &hunk, &off, &start, &nb)) {
+		ps(C_SEGPROG); if (nb) pbstr(nb); else pstr(L32(task + 10), 32); pf(C_HUNK "\001" C_PLUS "\006" C_SEGAT "\010\r", hunk, off, start);
 		return;
 	}
 	if (eb) {
 		static const u16 lists[2] = { 0x196, 0x1A4 };
 		for (l = 0; l < 2; l++) {
 			u32 n = L32(eb + lists[l]), k;
-			for (k = 0; n && L32(n) && vecs_ram_addr(n) && k < 128; k++, n = L32(n))
+			for (k = 0; n && can_read(n) && L32(n) && k < 128; k++, n = L32(n))
 				if (proc_seg(n, pc_, &hunk, &off, &start, &nb)) {
-					ps(C_SEGPROG); if (nb) pbstr(nb); else pstr(L32(n + 10), 32); ps(C_HUNK); pd(hunk); ps(C_PLUS); ph(off, 6);
-					ps(C_SEGAT); ph(start, 8); ps(C_OTHER); nl();
+					ps(C_SEGPROG); if (nb) pbstr(nb); else pstr(L32(n + 10), 32); pf(C_HUNK "\001" C_PLUS "\006" C_SEGAT "\010" C_OTHER "\r", hunk, off, start);
 					return;
 				}
 		}
 	}
 	if (pc_ >= 0x00F80000 && pc_ < 0x01000000 && eb) {
 		u32 a = L32(eb + 0x12C), best = 0, k;
-		for (k = 0; a && vecs_ram_addr(a) && k < 512; k++, a += 4) {
+		for (k = 0; a && can_read(a) && k < 512; k++, a += 4) {
 			u32 rt = L32(a);
 			if (!rt) break;
 			if (rt & 0x80000000) { a = (rt & 0x7FFFFFFF) - 4; continue; }
-			if (rt <= pc_ && rt > best && pc_ < L32(rt + 6)) best = rt;
+			if (can_read(rt) && rt <= pc_ && rt > best && pc_ < L32(rt + 6)) best = rt;
 		}
-		if (best) { ps(C_ROMMOD); pstr(L32(best + 18), 48); ps(C_ROMAT); ph(best, 8); ps(C_PLUS); ph(pc_ - best, 6); nl(); return; }
+		if (best) { ps(C_ROMMOD); pstr(L32(best + 18), 48); pf(C_ROMAT "\010" C_PLUS "\006\r", best, pc_ - best); return; }
 	}
-	if (pc_ >= 0x00F00000 && pc_ < 0x00F80000) { ps(C_EXT); ph(pc_ - 0x00F00000, 6); nl(); return; }
+	if (pc_ >= 0x00F00000 && pc_ < 0x00F80000) { pf(C_EXT "\006\r", pc_ - 0x00F00000); return; }
 	if (eb) {
 		u32 n = L32(eb + 378), best = 0, k;                    /* LibList */
-		for (k = 0; n && L32(n) && vecs_ram_addr(n) && k < 256; k++, n = L32(n))
+		for (k = 0; n && can_read(n) && L32(n) && k < 256; k++, n = L32(n))
 			if (n <= pc_ && n > best && pc_ - n < 0x40000 && n < 0x00F00000) best = n;
-		if (best) { ps(C_NEARLIB); pstr(L32(best + 10), 32); ps("\" "); ph(best, 8); ps(C_PLUS); ph(pc_ - best, 6); nl(); return; }
+		if (best) { ps(C_NEARLIB); pstr(L32(best + 10), 32); pf("\" \010" C_PLUS "\006\r", best, pc_ - best); return; }
 	}
 	line(C_NOSEG);
 }
@@ -267,15 +312,15 @@ static __attribute__((noinline)) u32 exec_task(u32 *t)
 {
 	u32 eb = L32(4), k;
 	*t = 0;
-	if (!vecs_ram_addr(eb) || (eb & 1)) return 0;
+	if (!can_read(eb) || (eb & 1)) return 0;
 	k = L32(eb + 0x114);
-	if (vecs_ram_addr(k) && !(k & 1)) *t = k;
+	if (can_read(k) && !(k & 1)) *t = k;
 	return eb;
 }
 static __attribute__((noinline)) void who(u32 task)
 {
-	ps(C_TASK); ph(task, 8); ps(" \""); pstr(L32(task + 10), 40); pc('"'); ps(B8(task + 8) == 13 ? C_PROC : C_TASKT); nl();
-	if (B8(task + 8) == 13 && L32(task + 172) && vecs_ram_addr(L32(task + 172) << 2)) { ps(C_CMD); pc('"'); pbstr(L32((L32(task + 172) << 2) + 16)); pc('"'); nl(); }
+	pf(C_TASK "\010 \"", task); pstr(L32(task + 10), 40); pc('"'); ps(B8(task + 8) == 13 ? C_PROC : C_TASKT); nl();
+	if (B8(task + 8) == 13 && L32(task + 172) && can_read(L32(task + 172) << 2)) { ps(C_CMD); pc('"'); pbstr(L32((L32(task + 172) << 2) + 16)); pc('"'); nl(); }
 }
 /* the entry begins: version, header's length (report.h) and the title */
 static __attribute__((noinline)) void begin(void)
@@ -287,6 +332,90 @@ static __attribute__((noinline)) void begin(void)
 	line(C_TITLE); nl();
 	head_(C_H_EVENT);
 }
+
+/* The Places part: what the one report file for testers (reportfile.h) takes of the registers and the stack. A value is
+ * given as a place: an offset in the cartridge, Kickstart, a segment of the task's program (its number and size; its
+ * address is not named), the task's stack or its structure; a chip register; a number below 4096 either side of 0.
+ * Any other value is only said to be RAM or no RAM, as it may be four characters of a text.
+ * place_of: 1 written (or, with quiet, to be written) as cartridge, Kickstart or segment, else 0 */
+static u32 st_lo, st_up;
+static int place_of(u32 v, u32 task, int quiet)
+{
+	u32 h, o, st, nb;
+	const char *n = v - 0x00F00000u < 0x80000u ? C_P_PORT : v - 0x00F80000u < 0x80000u ? C_P_KICK : v - 0x00E00000u < 0x80000u ? C_P_KEXT : 0;
+	if (n) { if (!quiet) pf("\005\006", n, v & 0x7FFFF); return 1; }
+	if (!task || !can_read(v) || !proc_seg(task, v, &h, &o, &st, &nb)) return 0;
+	if (!quiet) pf(C_P_SEG "\001 (\001" C_P_BYTES "\006", h, L32(st - 8) - 8, o);
+	return 1;
+}
+static void place(u32 v, u32 task)
+{
+	if (v + 0x1000 < 0x2000) ph(v, 8);
+	else if (place_of(v, task, 0)) ;
+	else if (v - st_lo < st_up - st_lo) pf(C_P_STACK "\006", v - st_lo);
+	else if (task && v - task < 232) pf(C_P_TASK "\002", v - task);
+	else if (v - 0x00DFF000u < 0x1000 || v - 0x00BF0000u < 0x10000) pf(C_P_REG "\006", v);
+	else { ps(can_read(v) ? C_P_RAM : C_P_NORAM); if (v & 1) ps(C_P_ODD); }
+	nl();
+}
+#define P_MOST 40                          /* addresses of the stack in the text */
+static void places(int kind, u32 task, u32 pc_, u32 frame, u32 sp, const u32 *regs)
+{
+	u32 i, n = 0, end;
+	head_(C_H_PLACE);
+	st_lo = st_up = 0;
+	if (task) { st_lo = L32(task + 58); st_up = L32(task + 62); if (st_up - st_lo > 0x1000000) st_up = st_lo; }
+	ps(C_P_PC); place(pc_, task);
+	if (can_read(pc_) && !(pc_ & 1)) {
+		u32 w = W16(pc_), a = w >> 8, b = w & 255;
+		if (a - 32 < 95 && b - 32 < 95) line(C_P_NOWORD);      /* it may be text: a wild PC */
+		else pf(C_P_WORD "\004\r", w);
+	}
+	if (kind == 1 && W16(frame + 6) >> 12 == 7) { ps(C_P_ACCESS); place(L32(frame + 0x14), task); }
+	if (kind != 3) for (i = 0; i < 16; i++) { pc(i < 8 ? 'D' : 'A'); pc((char)('0' + (i & 7))); pc(' '); place(regs[i], task); }
+	if (st_up == st_lo) line(C_P_BADST);
+	else {
+		pf(C_P_SIZE "\001", st_up - st_lo);
+		if (sp - st_lo < st_up - st_lo) pf(C_P_USED "\001", st_up - sp);
+		nl();
+	}
+	if (!can_read(sp)) { line(C_P_NOSP); nl(); return; }
+	sp &= ~1u;
+	end = sp - st_lo < st_up - st_lo && st_up - sp < 4096 ? st_up : sp + 4096;
+	for (i = sp; i + 4 <= end && can_read(i) && can_read(i + 3); i += 2)
+		if (place_of(L32(i), task, 1)) {
+			if (n++ == P_MOST) { line(C_P_MORE); break; }
+			pf(C_P_AT "\003 ", i - sp); place_of(L32(i), task, 0); nl();
+		}
+	nl();
+}
+
+#ifdef RELEASE
+/* The events (events.h): a ring of numbers in place of the RAM log. An entry: the time in 1/50 s (frames_c) shifted up
+ * by 8 bits with the event's number, and its value. An interrupt between the count's read and its write puts its event
+ * into the same entry: one of the two is lost */
+static u32 ev_ring[EVT_N][2], ev_pos;
+void ev_put(u32 id, u32 val)
+{
+	u32 *e = ev_ring[ev_pos++ % EVT_N];
+	e[0] = frames_c << 8 | id; e[1] = val;
+}
+static void events(void)
+{
+	u32 p = ev_pos, k = p > EVT_TEXT_N ? p - EVT_TEXT_N : 0, n = p < EVT_N ? p : EVT_N, i;
+	u32 *d = (u32 *)(R->dump + R->dn);
+	head_(C_H_EVLOG);
+	for (; k < p; k++) {
+		const u32 *e = ev_ring[k % EVT_N];
+		u32 t = e[0] >> 8;
+		pf("\001.\001 \001 \010\r", t / 50, t % 50 / 5, e[0] & 255, e[1]);
+	}
+	if (R->dn + 8 + n * 8 > RPT_SLOT_BYTES) return;
+	*d++ = 0x45564E54; *d++ = n * 8;                           /* 'EVNT': the whole ring, oldest first */
+	for (k = p - n, i = 0; i < n; i++, k++) { *d++ = ev_ring[k % EVT_N][0]; *d++ = ev_ring[k % EVT_N][1]; }
+	R->dn += 8 + n * 8;
+}
+#endif
 
 /* the record for one event; supervisor, IPL 7. kind 1 exception (frame), 2 alert */
 static void build(int kind, u32 frame, u32 vec, u32 alert, u32 caller)
@@ -302,41 +431,37 @@ static void build(int kind, u32 frame, u32 vec, u32 alert, u32 caller)
 		static const u8 fsz[16] = { 8, 8, 12, 12, 16, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0 };
 		sr = W16(frame); pc_ = L32(frame + 2);
 		ssp = frame + (fsz[fmt] ? fsz[fmt] : 8);
-		ps(C_EXC); pd(vec); pc(' '); pc('('); ps(vec_name(vec)); pc(')'); ps(C_SR); ph(sr, 4); ps(C_PC); ph(pc_, 8); ps(C_FMT); pd(fmt); nl();
-		if (fmt == 7) { ps(C_ACCESS); ph(L32(frame + 0x14), 8); ps(C_SSW); ph(W16(frame + 0x0C), 4); nl(); }
-		if (rec_loop) { ps(C_LOOP); pd(rec_loop); ps(C_LOOP2); nl(); }
+		pf(C_EXC "\001 (\005)" C_SR "\004" C_PC "\010" C_FMT "\001\r", vec, vec_name(vec), sr, pc_, fmt);
+		if (fmt == 7) pf(C_ACCESS "\010" C_SSW "\004\r", L32(frame + 0x14), (u32)W16(frame + 0x0C));
+		if (rec_loop) pf(C_LOOP "\001" C_LOOP2 "\r", rec_loop);
 		line(sr & 0x2000 ? C_MODE_S : C_MODE_U);
 		sp = (sr & 0x2000) ? ssp : rd_usp();
 		regs[15] = sp;
 		drec(0x4652414D, frame, fsz[fmt] ? fsz[fmt] : 8, 1);   /* 'FRAM' */
 	} else if (kind == 3) {                                   /* crash_istack: caller = the tick's PC, alert = istack */
 		__asm__ volatile("move.w %%sr, %0" : "=d"(sr));
-		ps(C_ISTK); ph(alert, 8); ps(C_ISTK2); nl();
-		ps(C_ISTK3); ph(caller, 8); ps(C_ISTK4); pd(rec_deep); ps(C_ISTK5); nl();
+		pf(C_ISTK "\010" C_ISTK2 "\r" C_ISTK3 "\010" C_ISTK4 "\001" C_ISTK5 "\r", alert, caller, rec_deep);
 		ssp = 0;
 		sp = alert - 128;                                      /* the Stack part: 128 bytes below it, then the canary */
 		regs[15] = sp;
 	} else {
 		__asm__ volatile("move.w %%sr, %0" : "=d"(sr));
-		ps(C_ALERT); ph(alert, 8); if (alert & 0x80000000) ps(C_DEADEND); ps(C_FROM); ph(caller, 8); nl();
+		pf(C_ALERT "\010\005" C_FROM "\010\r", alert, alert & 0x80000000 ? C_DEADEND : "", caller);
 		ssp = 0;
 		sp = crash_regs[15];
 		regs[15] = sp;
 	}
-	ps(C_BOOT); pd(boot_now); ps(C_TICKS); pd(frames_c / 50); ps(C_SECS); nl();
-	nl();
+	pf(C_BOOT "\001" C_TICKS "\001" C_SECS "\r\r", boot_now, frames_c / 50);
 	head_(C_H_TASK);
 	if (!task) line(C_NOTASK);
 	else {
 		who(task);
-		ps(C_STATE); pd(B8(task + 15)); ps(C_PRI); psd((signed char)B8(task + 9)); nl();
-		ps(C_STACKR); ph(L32(task + 58), 8); pc('-'); ph(L32(task + 62), 8); ps(C_SP); ph(sp, 8); nl();
-		ps(C_TRAP); ph(L32(task + 50), 8);
+		pf(C_STATE "\001" C_PRI "\007\r" C_STACKR "\010-\010" C_SP "\010\r" C_TRAP "\010", (u32)B8(task + 15), (u32)B8(task + 9), L32(task + 58), L32(task + 62), sp, L32(task + 50));
 		if (eb && L32(task + 50) == L32(eb + 0x130)) ps(C_TRAPEX); else if (L32(task + 50) >= 0x00F80000 && L32(task + 50) < 0x01000000) ps(C_TRAPROM);
 		nl();
 		drec(0x5441534B, task, 232, 1);                         /* 'TASK' */
 	}
-	if (eb) { ps(C_NEST); psd((signed char)B8(eb + 0x126)); ps(C_FORBID); psd((signed char)B8(eb + 0x127)); nl(); }
+	if (eb) pf(C_NEST "\007" C_FORBID "\007\r", (u32)B8(eb + 0x126), (u32)B8(eb + 0x127));
 	nl();
 	head_(C_H_REGS);
 	if (kind == 3) line(C_NOREGS);
@@ -344,7 +469,7 @@ static void build(int kind, u32 frame, u32 vec, u32 alert, u32 caller)
 		static const char rn[] = "D0D1D2D3D4D5D6D7A0A1A2A3A4A5A6A7";
 		pc(rn[2 * i]); pc(rn[2 * i + 1]); pc(' '); ph(regs[i], 8); pc(i % 8 == 7 ? '\r' : ' ');
 	}
-	ps(C_USP); ph(rd_usp(), 8); ps(C_SSP); ph(ssp, 8); nl();
+	pf(C_USP "\010" C_SSP "\010\r", rd_usp(), ssp);
 	{ u32 h[8]; h[0] = 0; h[1] = (u32)kind; h[2] = kind == 1 ? vec : alert; h[3] = pc_; h[4] = sr; h[5] = boot_now; h[6] = frames_c; h[7] = task;
 	  drec(0x48454144, (u32)h, 32, 0); }                         /* 'HEAD' (entry number set at write) */
 	if (kind != 3) drec(0x52454753, (u32)regs, 64, 0);            /* 'REGS' */
@@ -356,17 +481,21 @@ static void build(int kind, u32 frame, u32 vec, u32 alert, u32 caller)
 	drec(0x434F4445, pc_ - 256, 512, 1);                          /* 'CODE': PC - 256 .. PC + 256 */
 	nl();
 	head_(C_H_STACK);
-	hexrows(sp & ~1u, 256);
-	drec(0x5354414B, sp & ~1u, 4096, 1);                          /* 'STAK': 4 KB from the stack pointer */
+	if (!can_read(sp)) line(C_P_NOSP);                        /* a program that lost it: nothing is read there */
+	else {
+		hexrows(sp & ~1u, 256);
+		drec(0x5354414B, sp & ~1u, 4096, 1);                  /* 'STAK': 4 KB from the stack pointer */
+	}
 	nl();
 	head_(C_H_MACH);
-	ps(C_VBR); ph(rd_vbr(), 8); ps(C_CACR); ph(rd_cacr(), 8); ps(C_TC); ph(rd_tc(), 8); nl();
-	if (kind == 1) { ps(C_AMIGAV); ph(vbr_get((int)(vec & 255)), 8); nl(); }
+	pf(C_VBR "\010" C_CACR "\010" C_TC "\010\r", rd_vbr(), rd_cacr(), rd_tc());
+	if (kind == 1) pf(C_AMIGAV "\010\r", vbr_get((int)(vec & 255)));
 	nl();
-	head_(C_H_LOG);
+	places(kind, task, pc_, frame, sp, regs);
 #ifdef RELEASE
-	line(C_NOLOG);
+	events();
 #else
+	head_(C_H_LOG);
 	{
 		u32 p = blog_pos, n = p < 1536 ? p : 1536, k;
 		k = p - n;
@@ -518,10 +647,11 @@ static int waits(void)
 static u32 prot_at[PROT_N][2], prot_n;
 COLD void crash_prot(u32 pc_, u32 sr, u32 a, u32 n)
 {
-	u32 i, eb, task, op = vecs_ram_addr(pc_) ? L32(pc_) : 0;
+	u32 i, eb, task, op = can_read(pc_) ? L32(pc_) : 0;
 	for (i = 0; i < prot_n; i++) if (prot_at[i][0] == pc_ && prot_at[i][1] == op) return;
 	if (busy || prot_n == PROT_N || (R->magic == REC_PENDING && !R->prot)) return;
 	busy = 1;
+	ev_put(EVT_PROT, a < 0x1000 || a - 0x00E00000u < 0x00200000u ? a : 0);
 	prot_at[prot_n][0] = pc_; prot_at[prot_n++][1] = op;
 	logf_("[prot] write dropped: address $\010, pc $\010\n", a, pc_);
 	eb = exec_task(&task);
@@ -530,12 +660,12 @@ COLD void crash_prot(u32 pc_, u32 sr, u32 a, u32 n)
 		u32 h[8] = { 0, 4, a, pc_, sr, boot_now, frames_c, task };
 		begin();
 		R->prot = 1;
-		line(C_PROT); ps(C_BOOT); pd(boot_now); nl(); nl();
-		head_(C_H_WRITES);
+		pf(C_PROT "\r" C_BOOT "\001\r\r" C_H_WRITES "\r", boot_now);
 		drec(0x48454144, (u32)h, 32, 0);                       /* 'HEAD': the first write */
 	}
-	pd(frames_c / 50); ps(C_AT); ph(a, 8); ps(C_SIZE); pd(n); ps(C_PC); ph(pc_, 8); ps(C_SR); ph(sr, 4); nl();
+	pf("\001" C_AT "\010" C_SIZE "\001" C_PC "\010" C_SR "\004\r", frames_c / 50, a, n, pc_, sr);
 	segment(eb, task, pc_);
+	ps(C_P_PC); st_lo = st_up = 0; place(pc_, task);          /* the segment by its number and size (reportfile.txt) */
 	if (task) who(task);
 	nl();
 	if (prot_n == PROT_N) line(C_FULL);
@@ -549,13 +679,14 @@ void crash_exc(u32 frame, u32 vec)
 	u16 sr = W16(frame), osr;
 	u32 loop = vec == 2 && crash_loop_n && L32(frame + 2) == crash_loop_pc ? crash_loop_n : 0;
 	crash_loop_n = 0;
+	ev_put(EVT_EXC, vec << 24 | (L32(frame + 2) - 0x00F00000u < 0x100000u ? L32(frame + 2) : 0));
 	if (busy) return;
 	if (loop) {                                                /* a fault loop: recorded whatever handles it */
 		if (L32(frame + 2) == loop_last_pc && frames_c - loop_last_tick < 100) return;
 		loop_last_pc = L32(frame + 2); loop_last_tick = frames_c;
 	} else if (!(sr & 0x2000) && !own_alert[0]) {              /* user mode: does the task's trap code end it? (vecs.c exc_report: the restart does) */
-		u32 eb = L32(4), task = vecs_ram_addr(eb) ? L32(eb + 0x114) : 0, tc;
-		if (task && vecs_ram_addr(task)) {
+		u32 eb = L32(4), task = can_read(eb) ? L32(eb + 0x114) : 0, tc;
+		if (task && can_read(task)) {
 			tc = L32(task + 50);
 			if (tc != L32(eb + 0x130) && !(tc >= 0x00F80000 && tc < 0x01000000)) return;   /* a program's own handler */
 		}
@@ -582,6 +713,7 @@ void crash_istack(u32 pc_, u32 lo, u32 deep)
 	said = 1; said_tick = frames_c;
 	__asm__ volatile("move.w %%sr, %0\n\tori.w #0x0700, %%sr" : "=d"(osr) :: "memory");
 	busy = 1;
+	ev_put(EVT_ISTACK, deep);
 	boot_now = boot_count();
 	if (!waits()) {
 		puts_("[crash] interrupt stack overflow recorded\n");
@@ -603,6 +735,7 @@ static void alert_sv(void)
 }
 void crash_alert(u32 num, u32 caller)
 {
+	ev_put(EVT_ALERT, num);
 	if (!(num & 0x80000000) || busy) return;
 	if (last_vec && (num & 0x7FFFFFFF) == last_vec && frames_c - last_tick < 100) return;   /* the exception just recorded (2 s) */
 	crash_regs[15] += 20;                                      /* the caller's SP: alert_hook's 16 bytes and JSR's return address */

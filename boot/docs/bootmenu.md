@@ -80,7 +80,7 @@ Module, stub and call table. The menu is a module on the startup disk, not part 
 - Otherwise it reads the module through macscsi.device (no DOS) and relocates it into allocated memory. The module is
   `$(O)/bootmenu.mod`: bootmenu.c linked at 0 (bm_mod.ld), an AmigaDOS load file of one HUNK_CODE with HUNK_RELOC32 (p96/elf2hunk.py),
   108,476 bytes with its zeroed data (RELEASE=1 104,348; 2026-12-26).
-- Code that only the menu runs is built into the module, not the cartridge (Makefile BMCOBJ): the Hardware Diagnostic (cart/diagrun.c) and the
+- Code that only the menu runs is built into the module, not the cartridge (Makefile BMCOBJ): the Hardware Diagnostic (cart/diagrun.c), the fault report (reportfile.c) and the
   file picker's search and load (cart/floppy/adfsearch.c). They reach the cartridge through the call table (bm_calls.h, bm_cart.h), so
   a menu that is not opened costs the cartridge nothing for them. A reboot into the menu (the button held, or the menu's own
   ColdReboot) loads the module with them.

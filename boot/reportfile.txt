@@ -1,0 +1,425 @@
+# The one report file for testers: what may be in it. Read by reportfile.py, which makes the file on macOS, Linux and
+# Windows (wrapper.py report) and writes the same table for reportfile.c, which makes it on the Mac (HWProbe FAULT; the
+# Early Startup Control's Hardware Diagnostic). docs/diagnostics.md "Fault report".
+#
+# The file is made from this list alone. A line of an original report is in it when one of the forms of its source matches
+# the whole line; what matches no form is left out and counted, so a line or a field that is new in an original report
+# stays out until a form is added here. A form may be added only when nothing in it can hold: a serial number, an
+# Ethernet or Wi-Fi address, a network name or key, an IP address, parameter RAM, the name of a volume, file, drawer, program
+# or user, a key pressed, a contents of memory that may be text.
+#
+# text NAME TEXT       a text of the file itself
+# list NAME A|B|...    words; several lines of one name are one list. An entry N=TEXT gives TEXT for the number N
+# size N               the most bytes of the file, and the size of "Fault report.txt" on the HFS partition (mkimage.py)
+# settings N N ...     the longs of the boot settings block that are shown (bootcfg.h)
+# file KIND SLOT TITLE a source: its kind (report.h RK_*), its slot (- for each, oldest first), its heading in the file
+# out TEXT             what of the source stays out, for the reader of this list
+# :FORM                a form of a line of that source; the first that matches is taken
+#
+# A form is the line's text with fields between braces:
+#   ~          one or more blanks
+#   {d}        a decimal number: a sign, at most 10 digits, a fraction
+#   {x}        $ and at most 8 hexadecimal digits
+#   {a}        the same for an address: "-" unless it lies in page 0, the custom chips, the cartridge or Kickstart, whose numbers are no text
+#   {xs}       one or more of them with a blank between, " ..." after the last
+#   {n:1-9,12} a decimal number of these
+#   {v}        a value up to two blanks or the line's end: numbers and words of the list "value"; "-" when it holds anything else
+#   {NAME}     a word of the list NAME, "other" for any other text; after "other" and "-" a ~ gives two blanks, as the
+#              width of a column would tell the length of a name
+#   {!NAME}    a word of the list NAME; without one the form does not match
+#   {?NAME}    a word of the list NAME or nothing
+#   {-}        any text, given as "-"
+#   {.}        any text, left out
+report 1
+size 131072
+text title Fault report, format 1
+text about No names, serial numbers, network addresses, parameter RAM or memory contents. The original reports are on the startup disk.
+text build Build:
+text nobuild Not recorded: build (startup disk made by an earlier version)
+text kick Kickstart:
+text kickver version
+text kicksize KB, checksum
+text set == Boot settings ==
+text noset Not saved: boot settings (built-in defaults in use)
+text left Lines left out:
+text cut Not written: rest of the report (file full)
+text notread Not read:
+text end == End of the fault report ==
+settings 1 2 3 4 5 6 7 8 9 11 12 14 48 49 51 53
+out the boot settings block's Wi-Fi peer (long 40, an IP address) and its file picker record (names of files)
+out profiles and drives records of the startup disk: names of profiles and of image files
+
+list status PASS|FAIL|CHECK
+list value 'hdwr'|BlueSCSI|CB|CRC|CTS|DD|DF0|DaynaPORT|F-line|Gestalt|HD|Hz|ID|IER|ISM|ISR|IWM|KB|KB/s|LOG|MHz|MMUSR|Not|NuMc|POWEROFF|ROM|RR12|RR15
+list value RR2|RTG|SCSI|SENSE|SWIM|SWIM2|Toolbox|VIA|W|WRITE|WT|Wi-Fi|a|after|again|and|area|as|at|back|bank|battclock.resource|before|bit|bit/s|bits
+list value block|bus|byte|bytes|bytes/s|card|changes|channel|check|chosen|chunk|chunks|clock|clocks|completed|console|counter|counting|dBm|debug
+list value device|devices|differ|differs|disk|does|down|edge|edges|error|errors|every|expected|first|fit|format|frame|frames|frames/s|free|from|given
+list value handler|held|in|index|information|input|interrupts|invalid|invalidate|its|kHz|key|left|length|level|lines|lines/s|log|map|mark|marks
+list value matches|max|measurable|measured|mixer|mode|motor|ms|network|no|none|not|nothing|of|off|ok|on|one-second|only|open|outside|over|pages|parity
+list value path|played|plug|port|ppm|present|pressed|protect|protected|push|rate|reached|read|register|registers|released|rendered|report|result|right
+list value rpm|run|s|same|scratch|screen|seek|seen|serial.device|set|sound|status|steady|steps|still|stopped|sum|supported|switched|table|takes|the
+list value then|this|tones|track|trapped|unit|up|us|value|vector|write|written|wrong|wrote|x|year|yes
+list item Machine (Gestalt)|Processor, FPU, MMU (Gestalt)|ROM checksum|RAM layout against the Macintosh ROM|MemTop against logical RAM
+list item VIA1 clock against the clock chip|Clock chip (battery)|Soft power off|Sound chip version|Video mode in use|Monitor sense lines
+list item Display depths of the mode family|Video RAM|ADB keyboard|ADB mouse|ADB Talk R3, addresses 1-15|SCSI bus (boot disk answers)
+list item Floppy controller|Floppy controller parameter RAM|Internal floppy drive|Floppy disk|Floppy motor speed (index)|Floppy recalibration
+list item Floppy seek 0-79-0|Floppy track 0 capture (MFM)|Floppy write test (cylinder 79)|SONIC silicon revision|SONIC MAC loopback
+list item Slot declaration ROMs|Integer instructions|FPU results|FPU functions (FPSP)|MMU table walk|MMU used and modified bits
+list item Instruction cache coherency|Data cache coherency|Data cache speed|Video RAM March C-|VIA1 registers|VIA2 registers|VIA2 timer 1 one-shot
+list item VIA1 timer 2|SCC modem port registers|SCC printer port registers|SCC modem port loopback plug|SCC printer port loopback plug
+list item SCC modem port external clock (HSKi)|SCC printer port external clock (HSKi)|Sound chip registers|Sound chip FIFO rate
+list item Sound output, left channel|Sound output, right channel|Sound input level|Clock chip read directly|Parameter RAM read directly|53C96 clock
+list item 53C96 registers|SCSI bus scan|SCSI selection timeout|SCSI parity checking|SCSI read rate, boot disk|SCSI write test, scratch area
+list item Video test patterns|Memory lists of exec|VIA1 tick rate|E-clock rate|CIA-A TOD rate|CIA-B TOD rate|System time against the clock chip
+list item Trapped custom-chip write|Frame rate|Renderer frame time|Cache speed (copyback, write-through, off)|Sound chip status bits
+list item Tone 440 Hz (set-up 1)|Tone 554 Hz (set-up 2)|Tone 659 Hz (set-up 3)|Tone 880 Hz (set-up 4)|Left channel only|Right channel only
+list item audio.device output|Internal speaker|Paula DMA interrupt rate|SCC modem port baud timing|SCC printer port baud timing
+list item SCC modem port loopback plug|SCC printer port loopback plug|SCC modem port external clock|SCC printer port external clock|ADB devices
+list item ADB keyboard (Talk R3)|ADB mouse (Talk R3)|Key-up loss|F11 (Left Amiga)|Display mode in use|Picasso96 depths offered|Picasso96 depth in use
+list item SCSI read rate|BlueSCSI Toolbox|BlueSCSI error counters|SCSI write rate, scratch area|Floppy disk (DD, HD)|Floppy recalibration and seek
+list item Trackloader timing (DF0: index)
+list maker QUANTUM| SEAGATE|SEAGATE|IBM|APPLE|SONY|MATSHITA|TOSHIBA|PIONEER|NEC|CONNER|FUJITSU|MAXTOR|MICROP|HP|CDC|RODIME|IOMEGA|SYQUEST|PLEXTOR
+list maker YAMAHA|TEAC|RICOH|PHILIPS|PINNACLE|BlueSCSI|Dayna|SCSI2SD|codesrc|ZULUSCSI|ZuluSCSI|RaSCSI|PiSCSI
+list lib 68040.library|68060.library|amigaguide.library|arexx.library|asl.library|bullet.library|commodities.library|console.device
+list lib cybergraphics.library|cgxvideo.library|datatypes.library|diskfont.library|dos.library|exec.library|expansion.library|fastlayers.library
+list lib gadtools.library|graphics.library|icon.library|iffparse.library|input.device|intuition.library|keyboard.device|keymap.library|layers.library
+list lib locale.library|lowlevel.library|macether.device|daynaport.device|macscsi.device|mathffp.library|mathieeedoubbas.library
+list lib mathieeedoubtrans.library|mathieeesingbas.library|mathieeesingtrans.library|mathtrans.library|parallel.device|Picasso96API.library
+list lib ramdrive.device|ramlib.library|reqtools.library|rexxsyslib.library|rtg.library|serial.device|timer.device|trackdisk.device|utility.library
+list lib vilintuisup.library|wb.library|workbench.library|xpkmaster.library|audio.device|gameport.device|printer.device|narrator.device
+list lib translator.library|version.library|Mac.card|battclock.resource|battmem.resource|ciaa.resource|ciab.resource|disk.resource|FileSystem.resource
+list lib keymap.resource|misc.resource|potgo.resource|bsdsocket.library|realtime.library|camd.library|nonvolatile.library|freeanim.library
+list lib whdload.library|ahi.device|clipboard.device|cd.device
+list task AUD0|AUD1|AUD2|AUD3|audio.device|Boot log|CON|DF0|DF1|DF2|DF3|DH0|DH1|DH2|DH3|RAM|console.device|input.device|gameport.device
+list task keyboard.device|macscsi.device|trackdisk.device|timer.device|Picasso96|ramlib|Workbench|Shell Process|Background CLI|New Shell|Initial CLI
+list task File System|exec.library|ramdrive.device|ConClip|IPrefs|WHDLoad|C:HWProbe|HWProbe
+list vector access fault|address error|illegal instruction|zero divide|CHK|TRAPV|privilege violation|line 1010 emulator|line 1111 emulator
+list vector format error|spurious interrupt|other
+list reason trap not in this ROM|SCSI ID (model not supported yet)|selector not defined|no card in the slot|declaration data CRC failure
+list reason format header not Apple's|slot disabled|bus error|SCSI bus busy|SCSI command not completed|no memory
+list gestalt mach|romv|rom |proc|cput|fpu |mmu |ram |lram|lmem|pgsz|addr|hdwr|kbd |snd |scsi|ser |slot|sltc|slt1|idsp|sysa|via1|via2|sccr|sccw|qd  
+list gestalt tmgr|misc|prty|powr|os  |fs  |vm  |sysv|vers
+list lowmem MemTop|BufPtr|CPUFlag|VIA|SCCRd|SCCWr|BootDrive|ROM85|SysZone|ApplZone|ROMBase|ScrnBase|MainDevice|HWCfgFlags|SCSIBase|MMU32Bit|VIA2
+list cell INTENA|INTREQ|DMACON|ADKCON|Chip set (0 OCS, 1 ECS, 2 AGA, 3 CD32, 4 Chunky)|Agnus NTSC|Blits|Big blits|Custom write faults|MOVEM faults
+list cell Trace faults|Page 0 write faults|Bus errors resumed (fix-up table)|Access fault loops given up|Dirty ranges|Palette changes
+list cell Custom page descriptor address|Next pointer table|Next page table|Flush all (PFLUSHA in the trap paths)
+list cell M bit self-check (1 right, 2 no M after a read then a write, 3 M after a read)|CIA write faults|Frames|VIA ticks|Renders|Render VIA clocks
+list cell Rows rendered|Full redraws|Longest render (VIA clocks)|Copper and signatures (VIA clocks)|Line loop (VIA clocks)
+list cell Rows of the rolling band alone|Rolling band alone (VIA clocks)|Lines for sprites alone|Rolling band instead of the M bits (A/B)
+list cell Written bitplane pages found (M bits)|Lines drawn for a changed row signature|Frames reused for scrolling|Rows moved for scrolling
+list cell Render parts, nested interrupts apart (VIA clocks)|Render part laps|MOVE16 off (A/B)|Render divisor (3: Automatic)
+list cell Render rate in effect (3: 2 of 3, 5: 2 of 5)|CLUT mode|CLUT owned|CLUT direct|Framebuffer|Framebuffer bytes per row|Framebuffer width
+list cell Framebuffer height|Framebuffer depth|Copper COP2 jumps|Last COP1LC|Last COP2 count|Last BPLCON0|Last copper event count|First bitplane line
+list cell Last bitplane line|HAM|Multiple palettes|FMODE|Direct colour|EHB palette|Beam line|Display SR|P96 off|Macintosh handoff present
+list cell Both SCC ports set up|Debug console off|SCC base|Macintosh RAM size|Fast RAM limit|Exceptions|Macintosh interrupts per level
+list cell Level-5 interrupts|Unexpected interrupts by level|Amiga vector table|Program records table (C:LoadRecords)
+list cell Interrupt stack, deepest use (bytes)|Interrupt stack overflows found|Line-A site writes carried out|Line-A sites
+list cell ISTACKM slots entered while in use (l6, acc, trace, scc, aline, exc)|Sound interrupt status|Sound chip given up|Device lock|CIA-A ICR mask
+list cell CIA-B ICR mask|CIA-A ICR pending|CIA-B ICR pending|CIA-A delivered|CIA-B delivered|Keys delivered|VIA T2 clocks x 65536 into the line
+list cell CIA clocks accumulated|DMA position|DMA end|Period|Volume|Mode (0 idle, 1 DMA, 2 manual)|Paula mixed into the sound chip
+list cell Paula output waiting (samples)|Audio interrupts|Paula output ran dry|Paula level|Current write|Queue head|Sample pointer|Length|Index|Step
+list cell Cycles|Allocation key|Precedence|Stopped|Waiting allocations|Next key|Chip found|FIFO mode on|EASC|Macintosh volume|FIFO mode at start
+list cell Volume in use|Paced by time|Samples mixed|FIFO writes|Level estimate|Pace accumulator|Clocks since last play|Served|Opens|Baud|Read bits
+list cell Stop bits|Flags|WR3|WR4|WR5|Time constant|Buffer size|Buffer head|Buffer tail|Receive error|Overrun|Input held|Output held|RR0
+list cell Unit 1 available|Default baud|Characters received|Characters sent|WR11 (clock sources)|MIDI Clock (0 None, 1 0.5 MHz, 2 1 MHz, 3 2 MHz)
+list cell MIDI mode in use|Channel driven by Paula's serial registers|Paula serial port: SCC channel (0 A, 1 B)|Paula serial port: SERPER
+list cell Paula serial port: characters received|Paula serial port: characters sent|Paula serial port: writes dropped (serial.device open)
+list cell SCC interrupts|Characters taken by the receive interrupt|SCC interrupt storm (master enable off)|SR interrupts|Replies
+list cell Transactions given up (no interrupt)|Joystick layer on|53C96 found|Boot volumes
+list model Macintosh Quadra 800|Macintosh Quadra 950|Macintosh Quadra 900|Macintosh Quadra 700|Macintosh Quadra 650|Macintosh Quadra 610|Macintosh Centris 650|Macintosh Centris 610|unknown
+list cpu 68040 built-in|68LC040|68040|68030|68020|68882|68881|68851|none
+list disabled  (disabled)
+list ready ready|not ready
+list hd HD|DD|no disk
+list yes yes|no
+list part memory|SCSI bus|VIA1|VIA2|SCC|sound chip|ADB|VIA1 tick
+list state working|defective|not present
+list irb IRB|DDRB|DDRA|ACR|PCR|IFR|IER
+list memname chip memory|Fast Memory|memory|expansion memory
+list run stopped|running
+list taskkind task|process
+list taskstate ready|waiting|running|except
+list onoff on|off
+list register PC|Access|D0|D1|D2|D3|D4|D5|D6|D7|A0|A1|A2|A3|A4|A5|A6|A7
+list place port|Kickstart|Kickstart extension|stack|task
+list code port|Kickstart|Kickstart extension
+list ram RAM, odd address|RAM|no RAM, odd address|no RAM
+list written Written after the SCSI bus was free again|Written after 10 s with the SCSI bus still held (its request taken as dead)|Written at the next start (after a reset)
+list event 1=exception (vector, PC)|2=alert|3=interrupt stack overflow (bytes)|4=module loaded|5=module not loaded
+list event 6=CPU options|7=VBR moved by a program|8=floppy disk in or out|9=SCSI command failed
+list event 10=write into protected memory dropped (address)
+list event 32=MMU on|33=tick and hooks in|34=mouse button held at takeover|35=Mac.card disabled by the settings|36=sound chip interrupt storm
+list event 37=VIA2 timer 1 silent|38=chip RAM size does not fit|39=no memory layout|40=boot tables do not fit|41=chip RAM sizing not found
+list event 42=TT register setup not found|43=$C00000 sizing not found|44=no memory for the renderer|45=no memory for the row signatures
+list event 46=no memory for the M-bit collector|47=MMU table room used up|48=no room for the 24-bit tables|49=page 0 written by a program
+list event 50=no memory for the SCSI task|51=macscsi.device not made|52=save module not loaded
+list checkhead Memory|Timers against the clock chip|Chip emulation|Caches|Sound|Serial (SCC)|ADB|Video|SCSI|Floppy|Ethernet (SONIC)|Soft power|Summary
+list checkhead Machine|Clock and parameter RAM|Sound chip|Slot declaration ROMs|CPU|FPU|MMU|RAM|Video RAM|VIA|Sound output and input
+list checkhead Clock chip and parameter RAM|Macintosh ROM left
+list port modem port|printer port
+
+file 1 0 Macintosh profile
+out == PRAM ==; the clock's time; keys and mouse button held; the names of drives (a maker's name of the list stays) and of sResources; the sums of declaration ROMs (an Ethernet card's holds its address)
+:Not collected: Macintosh profile (P not held at the Macintosh startup)
+:== Machine ==
+:Machine: {model} (Gestalt machine type {d})
+:Processor: {cpu}, FPU: {cpu}, MMU: {cpu}
+:Processor: {cpu}, FPU: {cpu}, MMU: {cpu} (CPUFlag)
+:RAM: {d} KB physical, logical {d} KB
+:RAM: {d} KB
+:Loader: supported model, Kickstart started after the profile
+:Loader: not supported yet, the Macintosh starts from its next disk
+:Boot SCSI ID: {d}
+:== Gestalt ==
+:'{!gestalt}': Not read: '{!gestalt}' ({!reason})
+:'{!gestalt}': {x}
+:'{!gestalt}': {x} ({.}
+:== ROM ==
+:ROM base: {x}, version word {x}, size {d} KB
+:Checksum stored: {x}, calculated: {x} (matches)
+:Checksum stored: {x}, calculated: {x} (does not match: ROM damaged or patched)
+:== Low memory ==
+:{!lowmem} ({x}): {x}
+:== Slots ==
+:Slot {d}: state {d}, init status {d}/{d}, byte lanes {x}, declaration ROM top {x}
+:  Format header: directory offset {x}, length {x}, CRC {-}, revision {d}, format {d}, test pattern {x}, byte lanes {x}
+:  Not read: format header ({!reason})
+:== sResources ==
+:Slot {d} sRsrc {x} type {x}/{x}/{x}/{x}{.}{?disabled} driver refnum {d}{.} flags {x}
+:Slot {d} sRsrc {x} type {x}/{x}/{x}/{x}{.}{!disabled}{.}
+:Slot {d} sRsrc {x} type {x}/{x}/{x}/{x}{.} flags {x}
+:Slot {d} sRsrc {x} type {x}/{x}/{x}/{x}{.}
+:  Minor base {x} length {x}
+:  Major base {x} length {x}
+:== Video modes ==
+:Slot {d} sRsrc {x} mode {x}: {d}x{d}x{d} row {d} needs {d} KB / {d} KB, mDevType {d}
+:Slot {d} sRsrc {x} mode {x}: {d}x{d}x{d} row {d} needs {d} KB{.}
+:== ADB devices ==
+:Devices: {d}
+:Address {d}: original address {d}, handler ID {d}
+:== SCSI bus ==
+:ID {d}: type {d} "{maker}{.}"{.}, TEST UNIT READY: ready, blocks {d} x {d}
+:ID {d}: type {d} "{maker}{.}"{.}, TEST UNIT READY: ready
+:ID {d}: type {d} "{maker}{.}"{.}, TEST UNIT READY: status {x}{.}
+:ID {d}: no device
+:ID {d}: host adapter (the Macintosh)
+:Not written: rest of the Macintosh profile (file full)
+
+file 5 0 Diagnostics
+out == RAM log ==; the Wi-Fi peer of the hand-off page; the names of drives and of resident modules; cells of the diagnostic table with keys pressed, serial data or network numbers
+:Not run: diagnostics (Early Startup Control, Hardware Diagnostic...)
+:== Hand-off ==
+:Not read: hand-off page (no boot loader hand-off)
+:  [48] {x} {-} {x} {x} {x} {x} {x} {x}
+:  [{n:0,8,16,24,32,40,56}] {xs}
+:== CPU and MMU ==
+:CACR {x} TC {x} VBR {x} ITT0 {x} ITT1 {x} DTT0 {x} DTT1 {x} URP {x} SRP {x}
+:== Macintosh chips ==
+:SCC RR0: channel B {x}, channel A {x}
+:VIA{d}: IRB {x} DDRB {x} DDRA {x} ACR {x} PCR {x} IFR {x} IER {x}: timer 2 counting
+:VIA{d}: IRB {x} DDRB {x} DDRA {x} ACR {x} PCR {x} IFR {x} IER {x}: timer 2 stopped
+:Sound chip: version {x}, mode {x}
+:== Memory list ==
+:"{memname}" {x}-{x}, attributes {x}
+:  {d} KB free, largest {d} KB, chunks: {d} (<64 B {d}, <1 KB {d}, <16 KB {d}, <256 KB {d}, larger {d})
+:== RAM test ==
+:Tested: {x}-{x} ({d} KB, 3 patterns), errors: {d}
+:Tested: {x}-{x} ({d} KB, 3 patterns), errors: {d}, first at {x} (expected {x}, read {x})
+:Not tested: RAM (no free fast RAM block of 64 KB)
+:== Timer ==
+:VIA1 ticks in 1 s: {d} (3917 expected at 783360 Hz / 200)
+:== ADB ==
+:Shift register interrupts in 0.5 s: {d}
+:== SCSI bus ==
+:ID {d}: no device
+:ID {d}: type {d} "{maker}{.}", {!ready}, blocks {d} x {d}
+:ID {d}: type {d} "{maker}{.}", {!ready}
+:== Resident modules ==
+:{x} "{lib}" version {d}, priority {d}, flags {x}, type {d}
+:== Diagnostic table ==
+:  {n:1-59,60-74,76-137,138-146,152,154-159,163-173,175-179,181-190,192-212,214,218,220-224}: {xs}
+:== Summary ==
+:Part {!part}: {!state}
+
+file 8 0 Full check, Macintosh part
+out the Ethernet address; the parameter RAM's marks and sum; the sums of declaration ROMs; the names of drives; the column of expected values
+:Not run: Macintosh part (F not held at the Macintosh startup)
+:== {!checkhead} ==
+:{!status}~Ethernet address PROM~{-}
+:{!status}~DaynaPORT Wi-Fi link~{-}, {d} dBm{.}
+:{!status}~DaynaPORT Wi-Fi link~{-}
+:{!status}~Parameter RAM validity~{-}
+:{!status}~Slot {d} declaration ROM CRC~{-}
+:{!status}~Slot {d} declaration ROM read again~{-}
+:{!status}~RAM bank {d} data lines~{v}{.}
+:{!status}~RAM bank {d} address lines~{v}{.}
+:{!status}~RAM bank {d} March C-~{v}{.}
+:{!status}~SCC {!port} loopback {d} baud~{v}{.}
+:{!status}~SCSI selection timeout (ID {d})~{v}{.}
+:{!status}~Video test patterns, {d} bits~{v}{.}
+:{!status}~{!item}~{v}{.}
+:  chunk {d}: {x}-{x}, {d} KB
+:  slot {d} sRsrc {x} mode {x}: {d}x{d}x{d}, needs {d} KB of {d} KB, {.}
+:  address {d}: original address {d}, handler ID {d}
+:  address {d}: R3 address {d}, handler ID {d}
+:  ID {d}: type {d} "{maker}{.}"
+:  ID {d}: result {d}, status {x}
+:  CACR {x}, TC {x}, VBR {x}
+:  F-line vector {x} ({.}), {d} F-line exceptions while the functions ran
+:Not tested: {x}-{x} (this program, the loader and their data)
+:Bank {d}: {x}-{x}
+:Tested: {d} KB
+:Video RAM {x}-{x}; the screen is cleared afterwards
+:Interrupts masked, own vector table, MMU off, data cache off.
+:{d} passed, {d} failed, {d} to check
+
+file 8 1 Full check, AmigaOS part
+out the Ethernet address; the Wi-Fi network's name; the column of expected values
+:Not run: AmigaOS part (HWProbe VALIDATE)
+:{!checkhead}
+:Timers: {d} s against the clock chip (multitasking held)
+:== {!checkhead} ==
+:{!status}~Ethernet address PROM~{-}
+:{!status}~DaynaPORT Wi-Fi link~{-}, {d} dBm{.}
+:{!status}~DaynaPORT Wi-Fi link~{-}
+:{!status}~Parameter RAM validity~{-}
+:{!status}~Slot {d} declaration ROM CRC~{-}
+:{!status}~Slot {d} declaration ROM read again~{-}
+:{!status}~RAM bank {d} data lines~{v}{.}
+:{!status}~RAM bank {d} address lines~{v}{.}
+:{!status}~RAM bank {d} March C-~{v}{.}
+:{!status}~SCC {!port} loopback {d} baud~{v}{.}
+:{!status}~SCSI selection timeout (ID {d})~{v}{.}
+:{!status}~Video test patterns, {d} bits~{v}{.}
+:{!status}~{!item}~{v}{.}
+:  chunk {d}: {x}-{x}, {d} KB
+:  slot {d} sRsrc {x} mode {x}: {d}x{d}x{d}, needs {d} KB of {d} KB, {.}
+:  address {d}: original address {d}, handler ID {d}
+:  address {d}: R3 address {d}, handler ID {d}
+:  ID {d}: type {d} "{maker}{.}"
+:  ID {d}: result {d}, status {x}
+:  CACR {x}, TC {x}, VBR {x}
+:  F-line vector {x} ({.}), {d} F-line exceptions while the functions ran
+:Not tested: {x}-{x} (this program, the loader and their data)
+:Bank {d}: {x}-{x}
+:Tested: {d} KB
+:Video RAM {x}-{x}; the screen is cleared afterwards
+:Interrupts masked, own vector table, MMU off, data cache off.
+:{d} passed, {d} failed, {d} to check
+
+file 9 0 Hardware test
+out the Ethernet address; the parameter RAM's marks and sum; the sums of declaration ROMs; the names of drives; the column of expected values
+:Not run: hardware test (D not held at the Macintosh startup)
+:== {!checkhead} ==
+:{!status}~Ethernet address PROM~{-}
+:{!status}~DaynaPORT Wi-Fi link~{-}, {d} dBm{.}
+:{!status}~DaynaPORT Wi-Fi link~{-}
+:{!status}~Parameter RAM validity~{-}
+:{!status}~Slot {d} declaration ROM CRC~{-}
+:{!status}~Slot {d} declaration ROM read again~{-}
+:{!status}~RAM bank {d} data lines~{v}{.}
+:{!status}~RAM bank {d} address lines~{v}{.}
+:{!status}~RAM bank {d} March C-~{v}{.}
+:{!status}~SCC {!port} loopback {d} baud~{v}{.}
+:{!status}~SCSI selection timeout (ID {d})~{v}{.}
+:{!status}~Video test patterns, {d} bits~{v}{.}
+:{!status}~{!item}~{v}{.}
+:  chunk {d}: {x}-{x}, {d} KB
+:  slot {d} sRsrc {x} mode {x}: {d}x{d}x{d}, needs {d} KB of {d} KB, {.}
+:  address {d}: original address {d}, handler ID {d}
+:  address {d}: R3 address {d}, handler ID {d}
+:  ID {d}: type {d} "{maker}{.}"
+:  ID {d}: result {d}, status {x}
+:  CACR {x}, TC {x}, VBR {x}
+:  F-line vector {x} ({.}), {d} F-line exceptions while the functions ran
+:Not tested: {x}-{x} (this program, the loader and their data)
+:Bank {d}: {x}-{x}
+:Tested: {d} KB
+:Video RAM {x}-{x}; the screen is cleared afterwards
+:Interrupts masked, own vector table, MMU off, data cache off.
+:{d} passed, {d} failed, {d} to check
+
+file 3 - Crash reports
+out the registers, the code and the stack as numbers (== Places == has them as places); names of tasks, commands and programs (names of the system's tasks stay); == RAM log ==
+:Crash report {d} (level 2: Kickstart extension, independent of AmigaOS DOS)
+:Exception: vector {d} ({!vector}), SR {x}, PC {a}, frame format {d}
+:Access: address {a}, SSW {x}
+:Fault loop: the same access fault {d} times in a row without its instruction completing; given up by the Kickstart extension
+:Interrupt stack overflow: the canary at the bottom of the Kickstart extension's interrupt stack ({x}, 64 bytes) overwritten
+:Found by the VIA1 tick at PC {a}; deepest use {d} of 16384 bytes; the bytes below the stack were written over (vbr.c)
+:Alert: {x} (dead end) from {a}
+:Alert: {x} from {a}
+:Mode: supervisor
+:Mode: user
+:Boot: {d}, time since the Kickstart start: {d} s
+:Boot: {d}
+:Dropped writes into protected memory (Kickstart, Kickstart extension, vectors at address 0)
+:== Writes ==
+:{d} s: address {a}, size {d}, PC {a}, SR {x}
+:Not recorded: further places
+:Not read: task (ExecBase or ThisTask outside RAM)
+:Task: {.}"{task}" (process)
+:Task: {.}"{task}" (task)
+:State {d}, priority {d}
+:Trap code: {-} (exec default: dead-end alert)
+:Trap code: {-} (in the Kickstart ROM: dos.library requester)
+:Disable nesting {d}, Forbid nesting {d}
+:PC in program "{-}", hunk {d} + {x}, segment {-} (code of another process)
+:PC in program "{-}", hunk {d} + {x}, segment {-}
+:PC in Kickstart module "{.}" at RomTag {x} + {x}
+:PC in the Kickstart extension at + {x}
+:PC not in a loaded segment; nearest library base below: "{lib}" {.} + {x}
+:Not found: segment holding the PC (not in a program, the Kickstart ROM or a library)
+:VBR {x}, CACR {x}, TC {x}
+:== Places ==
+:{!register} {!place} + {x}
+:{!register} segment {d} ({d} bytes) + {x}
+:{!register} chip register {x}
+:{!register} {!ram}
+:{!register} {x}
+:Instruction word {x}
+:Instruction word: not shown (two characters)
+:Stack size {d} bytes, in use {d}
+:Stack size {d}
+:Stack size: not plausible
+:Stack + {x} {!code} + {x}
+:Stack + {x} segment {d} ({d} bytes) + {x}
+:Stack pointer: points nowhere (no RAM there); the stack is not read
+:Not listed: further addresses on the stack
+:== Events ==
+:{d} {!event} {x}
+:{!written}
+:Events not recorded while this one waited: {d}
+
+file 7 0 Snapshot under AmigaOS
+out everything but versions, counts and states: names of volumes, assigns, screens, tasks and programs (names of the system's own stay), times, input, serial numbers, network data, the copper lists, registers of the Macintosh chips
+:Not taken: snapshot (HWProbe SNAPSHOT)
+:exec.library
+:Version {d}, AttnFlags {x}, VBlank {d} Hz, power {d} Hz, MaxLocMem {x}, MaxExtMem {x}
+:IdleCount {d}, DispCount {d}, Quantum {d}, SysFlags {x}, IDNestCnt {d}, TDNestCnt {d}
+:Tasks ({d})
+:  {task}~{!taskkind}~{!taskstate}~pri~{d}~stack~{d} of~{d}~wait {x}
+:Libraries ({d})
+:Devices ({d})
+:Resources ({d})
+:  {lib}~{d}~open~{d}{.}
+:  {!memname}~{x}-{x} attr {x} pri~{d} free~{d}
+:graphics.library
+:Version {d}, ChipRevBits0 {x}, MemType {x}, DisplayFlags {x}
+:Picasso96API.library {d}
+:Boards: {d}
+:  Board {d}: {.}, memory {d} (free {d}, largest {d}), RGB formats {x}, memory clock {d}
+:{!memname}~free~{d}, largest~{d}, chunks~{d} (<64 B {d}, <1 KB {d}, <16 KB {d}, <256 KB {d}, larger {d})
+:Fast RAM limit: {x}
+:INTENA~{x}:{.}
+:INTREQ~{x}:{.}
+:DMACON~{x}:{.}
+:ADKCON~{x}:{.}
+:  {!cell}~[{d}] {d} ({x})
+:  {!cell}~{d} ({x})
+:  CIA-{.} timer {.}~{!run}, cell {x}, latch {x}
+:  Chunk {d}: {x}-{x} ({d} KB)
+:  Reserved {d}: {x}-{x}
+:VIA1 timer 1 latch {d}: {d} Hz (extension tick, 783360 / (latch + 2))
+:53C96 registers set: clock conversion {d}, selection timeout {d}, configuration 3 {x}
+:Read rate, {d} bytes per command: {d} KB in {d} ms = {d} KB/s; errors {d}, recovered on retry {d}

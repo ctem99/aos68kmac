@@ -41,6 +41,7 @@ COLD void cpu_settings(u32 f)
 	cpu_sel = c <= 6 ? (int)c : 0;
 	cache_mode = k <= 4 ? (int)k : cpu_cache_default[cpu_sel];
 	m68k_on = !((f >> 27) & 1);
+	ev_put(EVT_CPU, (u32)cpu_sel << 8 | (u32)cache_mode << 4 | (u32)m68k_on);
 	puts_("[vecs] CPU Options: CPU "); puts_(cpu_name[cpu_sel]); puts_(", caches "); puts_(cache_name[cache_mode]);
 	puts_(m68k_on ? ", 68000 compatibility on\n" : ", 68000 compatibility off\n");
 }

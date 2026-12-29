@@ -14,6 +14,7 @@
  * read from that instruction, after checking the opcodes). */
 #include "hwp.h"
 #include "../../report.h"
+#include "../../reportfile.h"
 
 /* ---- boot disk I/O ---- */
 static u32 bport, bio[16];
@@ -421,6 +422,74 @@ void cmd_profile(const char *arg)
 	r = bd_io(3, HWINFO[23] - 1, 1, tab);
 	if (r) notdone(S_NOT_WRITTEN, S_RP_O_TAB, ioerr_text(r));
 	else P(S_PR_SET, T(want ? S_RP_ALWAYS : S_RP_KEY));
+	bd_close();
+}
+
+/* ---- FAULT: the one report file for testers (../../reportfile.c; docs/diagnostics.md "Fault report") ----
+ * Shown whole, a page at a time when the Shell is there to answer (IsInteractive, dos LVO -216, of Input -54 and Output -60);
+ * then written after an answer. With the output to a file or to NIL: it is written without one. */
+static int fault_read(u32 lba, u32 n, void *b) { return (int)bd_io(2, lba, n, b); }
+static int answer(void)                    /* the first character of a line typed: 0 end of file or Ctrl-C */
+{
+	char c = 0, first = 0;
+	out_flush();
+	while (dos_read(DOS(-54), &c, 1) == 1) { if (!first) first = c; if (c == '\n') return brk() ? 0 : first; }
+	return 0;
+}
+#define PAGE 22                            /* lines of a page, of at most 76 characters */
+static int fault_show(const char *t, int ask)
+{
+	u32 i = 0, k, rows = 0;
+	while (t[i]) {
+		for (k = i; t[k] && t[k] != '\n'; k++) ;
+		if (ask && rows + 1 + (k - i) / 76 > PAGE) {
+			Pt(T(S_FA_NEXT));
+			if (!answer()) return -1;
+			rows = 0;
+		}
+		if (brk()) return -1;
+		rows += 1 + (k - i) / 76;
+		if (t[k]) k++;
+		Ptn(t + i, k - i);
+		i = k;
+	}
+	return 0;
+}
+void cmd_fault(void)
+{
+	const char *path = O.to ? O.to : T(S_FA_PATH);
+	int ask = DOS(-216, [RD1] = DOS(-54)) && DOS(-216, [RD1] = DOS(-60)), a;
+	u32 room = RF_BYTES + 1, i, e;
+	struct rf r;
+	u8 *b = 0;
+	s32 s;
+	head(S_H_FAULT);
+	if (tab_load()) { notdone(S_NOT_READ, S_RP_O_TAB, tab_reason); bd_close(); return; }
+	r.read = fault_read; r.cfg = HWINFO[23];
+	r.text = (char *)AllocMem(room, MEMF_PUBLIC); r.work = (void *)AllocMem(RF_WORK, MEMF_PUBLIC); b = (u8 *)AllocMem(room, MEMF_PUBLIC);
+	if (!r.text || !r.work || !b) { notdone(S_NOT_WRITTEN, S_FA_O, T(S_R_NOMEM)); goto out; }
+	if (rf_make(&r)) { notdone(S_NOT_READ, S_RP_O_TAB, T(S_RP_R_NOTAB)); goto out; }
+	r.text[r.n] = 0;
+	P(S_FA_ABOUT); Pt("\n");
+	if (fault_show(r.text, ask)) { P(S_FA_NOTKEPT); goto out; }
+	if (ask) {
+		Pt("\n");
+		if (O.to) P(S_FA_KEEPTO, path); else P(S_FA_KEEP);
+		a = answer();
+		if (!a || a == 'n' || a == 'N') { P(S_FA_NOTKEPT); goto out; }
+	}
+	if (!O.to) ensure_dir();
+	if ((e = save_file(path, r.text, r.n)) != 0) notdone(S_NOT_WRITTEN, S_FMT_S, dos_reason(e), path);
+	else P(S_FA_KEPT, path, r.n);
+	if (!O.to) {                                                   /* Mac text, padded with spaces */
+		if (r.blocks * 512 != RF_BYTES) { notdone(S_NOT_WRITTEN, S_FA_O_HFS, T(S_FA_R_NOFILE)); goto out; }
+		for (i = 0; i < RF_BYTES - 1; i++) b[i] = i >= r.n ? ' ' : r.text[i] == '\n' ? '\r' : (u8)r.text[i];
+		b[i] = '\r';
+		if ((s = bd_io(3, r.lba, r.blocks, b)) != 0) notdone(S_NOT_WRITTEN, S_FA_O_HFS, ioerr_text(s));
+		else P(S_FA_HFS);
+	}
+out:
+	FreeMem((u32)r.text, room); FreeMem((u32)r.work, RF_WORK); FreeMem((u32)b, room);
 	bd_close();
 }
 

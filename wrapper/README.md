@@ -30,6 +30,7 @@ Packed tool ("The packed tool" below): compiled parts and amitools contained; re
     python3 wrapper/wrapper.py drive ...            # hard drive with any partitions: boot/docs/install.md "Installation on the host"
     python3 wrapper/wrapper.py cd ...               # installer CD: boot/docs/install.md "Install CD"
     python3 wrapper/wrapper.py copy ...             # copy of a disk: "Copy" below
+    python3 wrapper/wrapper.py report ...           # fault report of a startup disk: "Fault report" below
     python3 wrapper/wrapper.py qemu --mac-rom <rom> (<image> | --cd <install CD> [--disk <image>] [--disk-mb <MB>]) [--floppy <ADF>] [--scsi-id <ID>]
                                   [--qemu <program>] [--script [--replace]] [--start] [--mac q800]
     python3 wrapper/wrapper.py list <file> [--name <name>] [--free] [--dump <address> [<bytes>]] [--search <text>]
@@ -225,6 +226,22 @@ Command line: changes made in the order given, all or none. Module: name, or add
 | `--raw` | files taken and extracted as raw bytes |
 | `--extract <module> <file>` | module written to a file, with the changes made |
 | `--save-changes <file>` | list of the changes written to a file |
+
+## Fault report
+
+    python3 wrapper/wrapper.py report <disk or image> [--to <file>] [--replace]
+
+The one report file for testers, from the reports on a startup disk (../boot/docs/diagnostics.md "Fault report"): the same file as `HWProbe FAULT` and the
+Early Startup Control make on the Macintosh. The disk is only read.
+
+| Subject | Data |
+|---|---|
+| Image file | raw, .gz, .zip, .xz |
+| Disk | macOS: `disk5` (administrator rights are asked for); Linux: `/dev/sdb`; Windows: `\\.\PhysicalDrive2`, from a command prompt with administrator rights |
+| Output | the whole text |
+| `--to` | written after the text is shown; in a terminal after an answer |
+| `--replace` | replaces a file that exists |
+| Contents, and what is left out | ../README.md "Fault reports"; the list: ../boot/reportfile.txt |
 
 ## The packed tool
 

@@ -393,7 +393,8 @@ def build_cd(out, build, ks, systems, work, installer=None, autorun=None, kicks=
     total = at
     assert total % 4 == 0
 
-    hfs, rpt = MK.boot_volume(s1, s2, cart_off, lay, b'AmigaOS', hfs_blocks=MK.HFS_BASE, hfs_start=hfs_start, states=0)
+    hfs, rpt = MK.boot_volume(s1, s2, cart_off, lay, b'AmigaOS', hfs_blocks=MK.HFS_BASE, hfs_start=hfs_start, states=0,
+                             build=MK.build_sum(s1, s2, cart, menu, hw, mods))
 
     # partition maps
     n2 = 4 + len(allparts)

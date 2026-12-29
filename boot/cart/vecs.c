@@ -884,7 +884,7 @@ static u8 cop_jc;                            /* frames in which one can be expec
 static u16 cop_kl;                           /* cop_keep has made the moves above this line in this frame: the CPU has written since */
 static u8 cop_at_c;                          /* the place on its line of the move that set COPER last (cop_ln) */
 #define COP_JN 8
-static __attribute__((noinline, optimize("Os"))) void cop_del(int i) { for (cop_sn--; i < cop_sn; i++) cop_s[i] = cop_s[i + 1]; }
+static __attribute__((noinline, optimize("Os"))) void cop_del(int i) { if (i < cop_sn) for (cop_sn--; i < cop_sn; i++) cop_s[i] = cop_s[i + 1]; }
 static __attribute__((noinline, optimize("Os"))) void cop_ins(int i, const struct cop_s *s)
 {
 	int k = cop_sn < CJ_N ? cop_sn++ : CJ_N - 1;
@@ -3136,7 +3136,7 @@ static COLD __attribute__((noinline)) int trap_lost(void)
 	u32 eb = *(volatile u32 *)4, t, sp;
 	__asm__ volatile("move.l %%usp, %0" : "=a"(sp));
 	sp -= 64;
-	if (sp - 0x400u < 0xFFFFFC00u && ram_addr(sp)) return 0;
+	if (sp - 0x400u < 0xFFFFFC00u && vecs_prog_ram(sp)) return 0;
 	return !ram_addr(eb) || !ram_addr(t = *(volatile u32 *)(eb + 276)) || *(volatile u32 *)(t + 50) >> 19 == 0xF80000 >> 19;
 }
 /* An exception in user mode, outside the ROM and the cartridge, of a task with TRAP_ALL in the long before its tc_TrapCode: the task's own, every one: no

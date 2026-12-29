@@ -100,6 +100,9 @@ const struct bm_calls *bmc;
 
 /* built into this module: cart/diagrun.c (fdf.h has the file search's, floppy/adfsearch.c) */
 int diag_run(UBYTE *res);
+#include "../../reportfile.h"
+char *fault_make(unsigned int *n, unsigned int *lba);
+int fault_save(char *text, unsigned int n, unsigned int lba);
 
 /* The forgotten few */
 ULONG ReadGayle(void);
@@ -377,6 +380,11 @@ static VOID  Places(VOID);
 #define MSG_HWD_SAVED          "Saved"
 #define MSG_HWD_NOTSAVED       "Not Saved"
 #define MSG_HWD_REPORT         "Report"
+#define MSG_FLT                "Fault Report..."             /* the one report file for testers (docs/diagnostics.md "Fault report") */
+#define MSG_FLT_TITLE          "Fault Report"
+#define MSG_FLT_NOTMADE        "Not made: fault report (no reports on the boot disk, or no memory)"
+#define MSG_FLT_SAVED          "Saved: Fault report.txt on the boot disk"
+#define MSG_FLT_NOTSAVED       "Not saved: Fault report.txt (not on the boot disk, or SCSI error)"
 #define MSG_SAVE               "Save"
 #define MSG_ENABLED            "Enabled"
 #define MSG_DISABLED           "Disabled"
@@ -647,6 +655,10 @@ static VOID  Places(VOID);
 #define HW_CHIPDISP_ID        114     /* Hardware Options: Chip Set Display */
 #define JOY_PAD_ID            115     /* Joystick Options: Game Pad, Second Keys */
 #define JOY_SECOND_ID         116
+#define HWD_FAULT_ID          195     /* Hardware Diagnostic: Fault Report... */
+#define FLT_LIST_ID           196
+#define FLT_SAVE_ID           197
+#define FLT_CANCEL_ID         198
 #define KF_USE_ID             190     /* Kickstart Options; Use, Save, Cancel: consecutive (OurButtons) */
 #define KF_SAVE_ID            191
 #define KF_CANCEL_ID          192
@@ -1620,7 +1632,9 @@ ULONG            i;
     ng.ng_LeftEdge   = SAVE_X;
     ng.ng_GadgetText = MSG_CONTINUE;
     ng.ng_GadgetID   = DIAG_CONTINUE_ID;
-    BMCreateGadget2(gd,BUTTON_KIND);
+    gd->gd_LastAdded = BMCreateGadget2(gd,BUTTON_KIND);
+    ng.ng_Width      = 136;
+    PageButton(gd,WIDTH - USE_X - 136,HWD_FAULT_ID,MSG_FLT);
 
     Box(gd,125,y,390,h,NULL);                   /* the columns of the Expansion Board Diagnostic's table */
     PutText(gd,MSG_HWD_HDR,146,y + 12,-1,2);
@@ -1632,6 +1646,98 @@ ULONG            i;
         PutText(gd,st,338,curY + 7,-1,res[i] == 2 || res[i] == 5 ? 2 : 1);
     }
 
+    CompletePage(gd);
+}
+
+/*****************************************************************************/
+
+/* Fault Report (docs/diagnostics.md "Fault report"): the one report file for testers, made from the reports on the boot disk
+ * by the list of what may be in it (../../reportfile.c), shown whole; Save writes it to Fault report.txt there. The list's
+ * lines are a copy of the text, one longer than the list in pieces, with a node for each */
+static struct MinList fltList;
+static struct Node   *fltNodes;
+static char          *fltText, *fltCopy;
+static unsigned int   fltBytes, fltLba;
+static ULONG          fltN, fltRoom;
+
+static VOID FaultFree(struct GlobalData *gd)
+{
+    if (fltNodes)
+        FreeMem(fltNodes,fltN * sizeof(struct Node));
+    if (fltCopy)
+        FreeMem(fltCopy,fltRoom);
+    if (fltText)
+        FreeMem(fltText,RF_BYTES + 1);                      /* diagrun.c fault_make */
+    fltNodes = NULL;
+    fltCopy  = fltText = NULL;
+}
+
+/* the lines of w characters at most: counted with d NULL, else copied to d with their nodes */
+static ULONG FaultLines(struct GlobalData *gd, char *d, ULONG w)
+{
+char *s = fltText;
+ULONG n = 0, k;
+
+    while (*s)
+    {
+        for (k = 0; s[k] && s[k] != '\n' && k < w; k++)
+            ;
+        if (k == w && s[k] && s[k] != '\n')               /* at the last blank, if there is one */
+        {
+            while (k && s[k - 1] != ' ')
+                k--;
+            if (!k)
+                k = w;
+        }
+        if (d)
+        {
+            fltNodes[n].ln_Name = d;
+            CopyMem(s,d,k);
+            d[k] = 0;
+            d   += k + 1;
+            AddTail((struct List *)&fltList,&fltNodes[n]);
+        }
+        n++;
+        s += k;
+        if (*s == '\n')
+            s++;
+    }
+    return n;
+}
+
+static __attribute__((noinline)) VOID FaultPage(struct GlobalData *gd)
+{
+struct NewGadget ng;
+ULONG            w = (BODY_W - 18 - 12) / 8;                /* the scroller, the borders */
+
+    FaultFree(gd);
+    NewList((struct List *)&fltList);
+    PreparePage(gd,&ng,MSG_FLT_TITLE);
+    if ((fltText = fault_make(&fltBytes,&fltLba)))
+    {
+        fltN     = FaultLines(gd,NULL,w);
+        fltRoom  = fltBytes + fltN + 1;
+        fltNodes = AllocMem(fltN * sizeof(struct Node),MEMF_PUBLIC | MEMF_CLEAR);
+        fltCopy  = AllocMem(fltRoom,MEMF_PUBLIC);
+        if (fltNodes && fltCopy)
+            FaultLines(gd,fltCopy,w);
+        else
+            FaultFree(gd);
+    }
+    if (fltText)
+        PageButton(gd,USE_X,FLT_SAVE_ID,MSG_SAVE);
+    else
+        InfoLine(gd,MSG_FLT_NOTMADE,INFO_Y,2);
+    PageButton(gd,CANCEL_X,FLT_CANCEL_ID,MSG_GFX_CANCEL);
+
+    At(BODY_X,LIST_Y);
+    ListAt(gd,BODY_W,(BODY_B - LIST_Y - 4) / 8 * 8 + 4);
+    ng.ng_GadgetID   = FLT_LIST_ID;
+    gd->gd_LastAdded = BMCreateGadget(gd,LISTVIEW_KIND,
+                                      GTLV_Labels,     &fltList,
+                                      GTLV_ReadOnly,   TRUE,
+                                      GTLV_ScrollWidth,18,
+                                      TAG_DONE);
     CompletePage(gd);
 }
 
@@ -4643,6 +4749,16 @@ STRPTR               state;
                                            break;
 
                     case MAIN_HWDIAG_ID  : HwDiagPage(gd);
+                                           break;
+
+                    case HWD_FAULT_ID    : FaultPage(gd);
+                                           break;
+
+                    case FLT_SAVE_ID     : InfoLine(gd,fault_save(fltText,fltBytes,fltLba) ? MSG_FLT_NOTSAVED : MSG_FLT_SAVED,INFO_Y,2);
+                                           break;
+
+                    case FLT_CANCEL_ID   : MainPage(gd);
+                                           FaultFree(gd);
                                            break;
 
                     case MAIN_PROF_ID    : ProfPage(gd);

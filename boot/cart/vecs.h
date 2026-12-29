@@ -326,9 +326,10 @@ void cc_hook(void);
 
 #define BLOG_SIZE 16384                 /* RAM log ring (vecs.c blog_put, bootlog.c), power of 2; must match cart/link.ld BLOG_RING (0, no ring, in RELEASE=1) */
 /* Debug console (vecs.c). RELEASE: each call reduces to the evaluation of its arguments, so no log
- * text reaches the binary. */
+ * text reaches the binary; the messages of events.h become events. */
+#include "events.h"
 #ifdef RELEASE
-#define puts_(s) ((void)(s))
+#define puts_(s) ev_text(s)
 #define hex(v, n) ((void)(v), (void)(n))
 #define dec_(v) ((void)(v))
 static inline __attribute__((unused)) void logf_(const char *f, ...) { (void)f; }

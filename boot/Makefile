@@ -229,12 +229,18 @@ $(O)/bootmenu.o: CF = $(BMFLAGS) -fno-auto-inc-dec
 # cartridge sources that only the menu runs, built into the module (the extension keeps none of them;
 # they reach it through the call table, cart/bootmenu/bm_cart.h): the Hardware Diagnostic and the file
 # picker's search
-BMCOBJ  = bm_diag.o bm_fdfs.o
-$(O)/bm_diag.o $(O)/bm_fdfs.o: CF = -Os
+BMCOBJ  = bm_diag.o bm_fdfs.o bm_rf.o
+$(O)/bm_diag.o $(O)/bm_fdfs.o $(O)/bm_rf.o: CF = -Os
 $(O)/bm_diag.o: cart/diagrun.c $(O)/bm_diag.o.cmd | $(O)
 	$(CCMD) $(DEP) -c $< -o $@
 $(O)/bm_fdfs.o: cart/floppy/adfsearch.c $(O)/bm_fdfs.o.cmd | $(O)
 	$(CCMD) $(DEP) -c $< -o $@
+# the one report file for testers: its maker (docs/diagnostics.md "Fault report") and the tables of what may be in it
+$(O)/bm_rf.o: CF += -I$(O)
+$(O)/bm_rf.o: reportfile.c $(O)/reportfile.inc $(O)/bm_rf.o.cmd | $(O)
+	$(CCMD) $(DEP) -c $< -o $@
+$(O)/reportfile.inc: reportfile.txt reportfile.py cart/events.h | $(O)
+	$(PY) reportfile.py --tables $@
 $(O)/bootmenu.mod: $(O)/bootmenu.o $(O)/bm_mod.o $(addprefix $(O)/,$(BMCOBJ)) cart/bootmenu/bm_mod.ld p96/elf2hunk.py
 	$(LD) -q -T cart/bootmenu/bm_mod.ld -o $(O)/bootmenu.elf $(O)/bootmenu.o $(O)/bm_mod.o $(addprefix $(O)/,$(BMCOBJ)) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	$(CHKBIN) $(O)/bootmenu.elf
@@ -536,13 +542,17 @@ out/shrgfx: bench/shrgfx.c bench/hwprobe/hwprobe.ld p96/elf2hunk.py out/shrgfx.c
 # one HUNK_CODE with RELOC32 (p96/elf2hunk.py). -fno-auto-inc-dec: m68k-elf-gcc 16.2 -O2 miscompiles
 # "move.b (a0)+,0(a0,a5.l)" byte copies (net/chkautoinc.py checks the output).
 HWP_SRC = $(wildcard bench/hwprobe/*.c) bench/hwprobe/rt.S
-HWP_OBJ = $(patsubst bench/hwprobe/%,out/hwp/%.o,$(HWP_SRC))
+HWP_OBJ = $(patsubst bench/hwprobe/%,out/hwp/%.o,$(HWP_SRC)) out/hwp/reportfile.o
 hwprobe: out/hwp/HWProbe
 out/hwp/%.c.o: CF = -fno-auto-inc-dec -fomit-frame-pointer
 out/hwp/%.c.o: bench/hwprobe/%.c out/hwp/%.c.o.cmd
 	@mkdir -p out/hwp
 	$(CCMD) $(DEP) -c $< -o $@
 out/hwp/%.S.o: bench/hwprobe/%.S out/hwp/%.S.o.cmd
+	@mkdir -p out/hwp
+	$(CCMD) $(DEP) -c $< -o $@
+out/hwp/reportfile.o: CF = -fno-auto-inc-dec -fomit-frame-pointer -Iout
+out/hwp/reportfile.o: reportfile.c out/reportfile.inc out/hwp/reportfile.o.cmd
 	@mkdir -p out/hwp
 	$(CCMD) $(DEP) -c $< -o $@
 out/hwp/HWProbe: $(HWP_OBJ) bench/hwprobe/hwprobe.ld p96/elf2hunk.py
