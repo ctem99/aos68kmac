@@ -54,6 +54,18 @@ mp_adbop:
 	DRIVER	drv_disk, 0x4F00, 0x10, ".AmigaDisk"
 	DRIVER	drv_video, 0x4C00, 0x20, ".AmigaDisplay"
 
+/* _HGetFileInfo while the Mac OS starts (extensions.c, trap.c): the call, then gate $A0, which goes on behind the word that made it */
+	.globl	mp_finfo
+	.balign	4
+mp_finfo:
+	.word	0xA20C
+	.word	0x71A0
+
+/* an error that ends the start: gate $A1 */
+	.globl	mp_dead
+mp_dead:
+	.word	0x71A1
+
 /* In front of the Mac's _Write (saves.c): the gate, then the routine that was there */
 	.globl	mp_write, mp_oldw, mp_psn, mp_sign, mp_folder
 	.balign	4
