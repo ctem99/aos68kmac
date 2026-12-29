@@ -209,8 +209,12 @@ static int st_list_each(void *ctx, const struct xstat *st)
 {
 	struct st_lc *c = ctx;
 	char path[256];
-	int i = st_find(c->dir, st->name);
+	int i = st_find(c->dir, st->name), n;
 	if (st_same(st->name, "manifest") && c->dir == 0) return 0;
+	if (!i && !st->isdir && (n = (int)st_len(st->name)) > 5) {            /* the icon file the handler makes for a drawer (icons.c) */
+		st_cpy(path, st->name);
+		if (st_same(path + n - 5, ".info")) { path[n - 5] = 0; if ((i = st_find(c->dir, path)) && st_o[i].isdir) return 0; i = 0; }
+	}
 	c->n++;
 	if (!i) { st_join(c->dir, st->name, path); st_fail("listed but not in the model", path, 0, 0); return 0; }
 	if (st->isdir != st_o[i].isdir) { st_path(i, path); st_fail("listed with the wrong type", path, 0, 0); }
