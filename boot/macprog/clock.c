@@ -24,11 +24,11 @@
 #define T2  0x20
 
 /* ---- the chips' state. It lies in cells that nobody reads (behind VIA1's last register), so an image of the started Mac OS holds it (image.c) */
-struct via { u32 t0; u16 t2; u8 latch, on, ifr, ier, given, asc; };
+struct via { u32 t0; u16 t2; u8 latch, on, ifr, ier, given, asc, flag, due; };
 #define V (*(volatile struct via *)(io_cells + 0x1F00))
 extern u32 *io_pt, phys(u32 a);           /* map.c */
 static u32 e_hz, e_via, e_half, asc_at;   /* the E clock: its rate, VIA ticks in one of its ticks (16.16), its ticks in 512 samples */
-static u32 pte;                           /* the page's descriptor when it is open */
+static u32 pte, pte2, via2;               /* the pages' descriptors when they are open; VIA2's cells ($CEC), 0: not known yet */
 volatile u8 chip_open;                    /* 1, 2: open for one instruction, to read, to write */
 static u32 open_at;
 u32 chip_n[4];                            /* for the log: accesses, ends of timer 2, sound interrupts, requests */
@@ -61,17 +61,26 @@ void irq_taken(u32 level)
 {
 	if (level == 1 && V.ifr & T2 & ~V.given) taken = fresh() | 1;
 	if (level == 1) V.given |= V.ifr & V.ier;
-	else {                                 /* VIA2's flag of the sound chip (CB1), at both places where this ROM's machines have it */
-		V.asc = 0; chip_n[2]++;
-		B(io_cells + 0x3A00) = B(io_cells + 0x3A03) = 0x90; B(io_cells + 0x3C00) = B(io_cells + 0x3C13) = 0x90;
-	}
+	else { V.asc = 0; V.flag = 0x10; chip_n[2]++; }
 	irq_look();
 }
 void via_ack(u32 bits) { V.ifr &= ~bits; V.given = 0; irq_look(); }
 
+/* VIA2, registers 16 and up here: its flag of the sound chip (CB1) alone. The System's handler clears the flag, asks the sound chip whether half of a FIFO is free, fills it, and
+ * begins again until it is not: the first clearing belongs to the interrupt, at the next the FIFO is full */
+static u32 via2_read(u32 reg) { return reg == 13 ? V.flag ? 0x90 : 0 : reg == 14 ? 0xFF : B(io_cells + via2 + reg * 512); }
+static void via2_write(u32 reg, u32 v)
+{
+	if (reg == 13 && v & 0x10) {
+		V.flag = 0;
+		if (V.due) V.due = 0; else B(io_cells + ASC + 0x804) = 0;
+	}
+	if (reg != 13 && reg != 14) B(io_cells + via2 + reg * 512) = v;
+}
 static u32 via_read(u32 reg, int look)    /* look: for an instruction that writes: without the read's effect */
 {
 	u32 v;
+	if (reg > 15) return via2_read(reg - 16);
 	switch (reg) {
 	case 8: v = V.t2 - t2_ran(); flags(); if (!look) via_ack(T2); return v & 0xFF;
 	case 9: return (V.t2 - t2_ran()) >> 8 & 0xFF;
@@ -82,6 +91,7 @@ static u32 via_read(u32 reg, int look)    /* look: for an instruction that write
 }
 static void via_write(u32 reg, u32 v)
 {
+	if (reg > 15) { via2_write(reg - 16, v); return; }
 	switch (reg) {
 	case 8: V.latch = v; return;
 	case 9: V.t2 = v << 8 | V.latch; V.t0 = clk; V.on = 1; arm = 1; via_ack(T2); return;
@@ -90,10 +100,12 @@ static void via_write(u32 reg, u32 v)
 	}
 	B(io_cells + reg * 512) = v;
 }
-static void page(u32 d)
+/* the register at place o of the cells (VIA2's from 16), ~0: none of a closed page */
+static u32 closed(u32 o) { return o >> 12 == 1 ? o >> 9 : via2 && o >> 12 == (via2 >> 12) + 1 ? 16 + ((o - via2) >> 9) : ~0u; }
+static void page(u32 pg, u32 d)
 {
 	u32 *p = io_pt, i;
-	for (i = 1; i < 64; i += 32) {
+	for (i = pg; i < 64; i += 32) {
 		p[i] = d;
 		__asm__ volatile ("cpushl %%dc,(%0)\n\tnop\n\tmovec %%dfc,%%d1\n\tmoveq #1,%%d0\n\tmovec %%d0,%%dfc\n\tpflush (%1)\n\tmovec %%d1,%%dfc\n\tnop"
 			: : "a" (phys((u32)(p + i))), "a" (IO_AT + i * 4096) : "d0", "d1", "memory");
@@ -109,7 +121,7 @@ u32 clock_set(void)
 	V.latch = n << 4; via_write(9, n >> 4);
 	return ROM_AT + 0xB0A8;
 }
-static u32 page_shut(u32 x) { (void)x; page(0); return 0; }
+static u32 page_shut(u32 pg) { page(pg, 0); return 0; }
 /* the instructions by which the Mac's Time Manager and its handlers reach the registers, with the address in (An) or d16(An): MOVE.B to and from a data register, MOVE.B #,
  * SUB.B, AND.B to a data register, BTST #. Carried out here they cost one exception instead of two. 0: another one */
 static int known(u32 f, u32 reg, u32 w)
@@ -147,21 +159,21 @@ int chip_fault(u32 f)
 {
 	static const u8 so[3] = { 0x12, 0x10, 0x0E }, ao[3] = { 0x30, 0x24, 0x18 }, dt[3] = { 0x34, 0x28, 0x1C };
 	u32 a = L(f + 0x14), o = (a - IO_AT) & 0x1FFFF, i, n = 0, w = !(W(f + 12) & 0x100);
-	if (a - IO_AT >= IO_SIZE || o >> 12 != 1) return 0;
+	if (a - IO_AT >= IO_SIZE || closed(o) == ~0u) return 0;
 	chip_n[0]++;
 	if ((mp_srh & 7) != 7 || clk_at != trap_n[0] || ++clk_n > 64) { fresh(); clk_at = trap_n[0]; }
 	if (w) for (i = 0; i < 3; i++) {
 		u32 s = W(f + so[i]), b = L(f + ao[i]), d = L(f + dt[i]);
-		if (!(s & 0x80) || b - IO_AT >= IO_SIZE || ((b - IO_AT) & 0x1F000) != 0x1000) continue;
-		via_write((b & 0x1FFF) >> 9, i ? d & 0xFF : d >> (24 - (b & 3) * 8) & 0xFF);
+		if (!(s & 0x80) || b - IO_AT >= IO_SIZE || closed((b - IO_AT) & 0x1FFFF) == ~0u) continue;
+		via_write(closed((b - IO_AT) & 0x1FFFF), i ? d & 0xFF : d >> (24 - (b & 3) * 8) & 0xFF);
 		W(f + so[i]) = s & ~0x80; n++;
 	}
 	if (n) return 1;
-	if (known(f, o >> 9, w)) return 1;
+	if (known(f, closed(o), w)) return 1;
 	/* the instruction begins again, on the cell */
-	B(io_cells + o) = via_read(o >> 9, w);
+	B(io_cells + o) = via_read(closed(o), w);
 	open_at = o; chip_open = w ? 2 : 1;
-	page(w ? pte : pte | 4);
+	page(o >> 12, (o >> 12 == 1 ? pte : pte2) | (w ? 0 : 4));
 	W(f) |= 0x8000;
 	return 1;
 }
@@ -170,8 +182,8 @@ int chip_step(void)
 {
 	u32 w = chip_open;
 	if (!w) return 0;
-	chip_open = 0; page(0);
-	if (w == 2) via_write(open_at >> 9, B(io_cells + open_at));
+	chip_open = 0; page(open_at >> 12, 0);
+	if (w == 2) via_write(closed(open_at), B(io_cells + open_at));
 	return 1;
 }
 
@@ -295,9 +307,8 @@ static const char *clock_start(void)
 	mac_time = now();
 	V.ier = V.ifr = V.on = V.given = V.asc = 0; V.t2 = V.latch = 0; V.t0 = fresh();
 	B(io_cells + ASC + 0x800) = 0xB0;      /* the version (docs/macintosh/Enhanced_Apple_Sound_Chip_EASC.html) */
-	B(io_cells + ASC + 0x804) = 0x0F;      /* both FIFOs: half of it is free, no longer filled than that: what the handler asks, and what ends a loop that fills one */
 	B(io_cells + ASC + 0xF09) = B(io_cells + ASC + 0xF29) = 1;       /* its interrupts are off */
-	pte = io_pt[1]; super(page_shut, 0);
+	pte = io_pt[1]; super(page_shut, 1); via2 = 0;
 	return 0;
 }
 /* the sound chip has played half a FIFO: the System's handler is to write 512 samples more */
@@ -307,13 +318,16 @@ static void chip_sound(void)
 	if (B(io_cells + ASC + 0xF29) & 1) { asc_at = 0; V.asc = 0; return; }
 	if (asc_at && (s32)(t - asc_at) < 0) return;
 	asc_at = (asc_at && t - asc_at < e_half * 4 ? asc_at : t) + e_half; asc_at |= 1;
-	V.asc = 1;
+	V.asc = V.due = 1; B(io_cells + ASC + 0x804) = 0x0F;       /* both FIFOs: half of it is free */
 }
 static void clock_tick(u32 n)
 {
 	u32 t = now();
 	if (t != mac_time) { mac_time = t; if (mp_go) ML(0x20C) = t - 1; V.ifr |= CA2; V.given &= ~CA2; }        /* the Mac's handler adds the second to Time */
 	V.ifr |= CA1; V.given &= ~CA1;
+	if (!via2 && mp_go && (t = L(mp_low + 0xCEC)) - IO_AT < IO_SIZE - 0x2000) {      /* the ROM's start has found VIA2 */
+		via2 = (t - IO_AT) & 0x1FFFF; pte2 = io_pt[(via2 >> 12) + 1]; super(page_shut, (via2 >> 12) + 1);
+	}
 	chip_sound();
 	clock_due();
 	if (pram_at && host_ticks - pram_at > 120) { pram_at = 0; pram_file(1); }
