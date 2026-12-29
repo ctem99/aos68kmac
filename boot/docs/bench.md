@@ -32,6 +32,8 @@ Differences from stock qemu, as programs of the guest see them:
 | Words $00C0-$00CF, $00D8-$00E7, $00FC-$00FF | vector 4 | qemu ends when it translates one | qemu-m68k-illegal-00c0.patch |
 | Interrupt | trace bits cleared, mask set to the level of the interrupt | handler traced, level ORed to the mask | qemu-m68k-interrupt-sr.patch |
 | STOP | ends at an interrupt above the mask | ends at any request, one below the mask too | qemu-m68k-stop.patch |
+| Instructions written ahead in the running block | executed as written, as with the caches off | the old ones once | qemu-m68k-precise-smc.patch |
+| FMOVE.P and other instructions with a packed decimal number | executed, as FSIN is; a 68040 takes vector 55 and leaves them to software | vector 55, without the data that the software needs: it comes back for ever | qemu-m68k-packed-decimal.patch |
 
 ADB transceiver (qemu-adb-end-of-read.patch): polls for the next key or mouse reply only after the guest has ended the last read. A key pressed while
 the processor is held up in a read is not lost.
