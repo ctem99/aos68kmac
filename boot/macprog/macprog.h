@@ -195,8 +195,6 @@ void windows_click(s32 x, s32 y);                        /* a mouse-down and -up
 int menus_open(struct Screen *scr), menus_message(struct IntuiMessage *q), menus_tick(u32 n);        /* message: 1: it was the menus' */
 void menus_active(struct Window *a, u32 zone, int menus), menus_window(struct Window *a, u32 zone, int on), menus_look(u32 zone, u32 list, const u8 *name), menus_idle(void), menus_close(void);
 extern volatile u8 popup;
-void menus_own_idle(void);                               /* a program waits, on the screen of its own */
-int shell_is_opener(u32 name); u32 shell_opener_name(void);      /* shell.c: is a name the one the System has for the opener; the one it is to have */
 /* input.c, windows.c, adb.c: key 1 a key (bit 7: up), 2 the button (bit 7: up), 3 the pointer's place at once, x, y; the pointer's place, in_move when it is new */
 extern struct inp { u8 key, code; u16 x, y; } inq[64];
 extern volatile u8 in_h, in_t, in_move; extern volatile u16 in_x, in_y;

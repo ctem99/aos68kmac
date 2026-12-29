@@ -45,8 +45,6 @@ static const u16 patched[] = { 0xA93D, 0xA80B }; static u32 old[2];
 volatile u8 popup;                        /* PopUpMenuSelect runs: what it draws outside the windows is shown (windows.c) */
 static struct strip *strip_of(u32 zone, int make);
 void menus_idle(void) { struct strip *s = strip_of(ML(0x2AA), 0); if (s) { u8 f = setting_here(SET_NAME); s->names = !setting_here(SET_MENUS); if (f != s->full) s->full = f, s->sum++; } tool_patch(patched, 2, mp_menus, old); }
-static const u16 patched_[] = { 0xA947, 0xA826, 0xA933 }; static u32 old_[3];
-void menus_own_idle(void) { static u32 a5; if (mp_srh & 7 || ML(0x904) == a5) return; a5 = ML(0x904); tool_patch(patched_, 3, mp_menus + 2, old_); }
 void menus_gate(struct gate *g)
 {
 	u32 sp = g->r[15], r, i;
@@ -64,12 +62,6 @@ void menus_gate(struct gate *g)
 		ML(t + 10) = 0; j[15] = t;
 		popup = 1; mac_jsr(j, old[1]); popup = 0;
 		tool_answer(g, 10, 4, ML(t + 10));
-		return;
-	}
-	if ((g->op & 15) <= 4) {                  /* SetMenuItemText (theMenu, item, itemString), InsertMenuItem (theMenu, itemString, afterItem), AppendMenu (menu, data): on the screen of its own (shell.c) */
-		i = (g->op & 15) - 2; r = sp + (i == 1 ? 6 : 4);
-		if (shell_is_opener(ML(r))) ML(r) = shell_opener_name();
-		g->pc = old_[i];
 		return;
 	}
 	mac_stop("a gate word without a meaning");

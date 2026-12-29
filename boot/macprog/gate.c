@@ -34,7 +34,7 @@ static void start_gate(struct gate *g)
 		break;
 	case 2: ML(0x1EF8) = ram_size; ML(0x1EF4) = ram_size - (ram_base + ram_size - ML(0x10C)); break;
 	case 3: mp_srh = 0x20; mp_go = 1; break;
-	case 4: if (win_on) windows_idle(); else menus_own_idle(); saves_idle(); host_idle(); break;        /* trap.c: a program that only asks for events */
+	case 4: windows_idle(); saves_idle(); host_idle(); break;        /* trap.c: a program that only asks for events */
 	case 5: {                          /* SysError, d0 the number (Inside Macintosh: Operating System Utilities, "System Error Handler") */
 		s32 n = (s16)r[0]; u32 i;
 		if (n == 42) mac_end(E_OFF, 0);                         /* "you may now switch off": ROM $EE6C */

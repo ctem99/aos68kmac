@@ -19,7 +19,7 @@ static struct hand { struct Message m; u32 n, late; struct item *it; } hand;
 static struct MsgPort *port, *back;
 static volatile u8 up, at, ready, opened, closing, shown;    /* how often the application has come up; it is at a request; its start is done; a program was launched; the end has begun; the screen is in front */
 static volatile u32 idle;
-static u8 active; static volatile u8 amiga; static char fname[32];      /* the user has chosen the opener's entry; the Finder's file name */
+static u8 active; static volatile u8 amiga;          /* the user has chosen the opener in the Mac's application menu */
 
 /* ---- the files */
 static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
@@ -141,7 +141,6 @@ static const char *lay(void)
 		if (!(n = L(node)) || !cat_node(n)) return no;
 	}
 found:	if (L(p + 40) < LEN) return no;
-	for (i = 0; i <= r[6] && i < 32; i++) fname[i] = r[6 + i];
 	for (i = 0; i < LEN / 512; i++) if (!(lay_at[i] = where(p + 86, L(p + 20), 0xFF, i))) return no;
 	lay_n = i;
 	mlog("shell: the Finder's place at block %d, %d blocks\n", lay_at[0], lay_n);
@@ -190,34 +189,13 @@ static void result(s32 e, u32 nm, u32 room)
 	mlog("shell: %s: %d (%d, %d, %d)\n", s->name, e, s->want, s->least, s->free);
 	say_in++;
 }
-/* The Mac's application menu lists the opener under the name of the file in whose place it stands: its process gets the name of what is on that side. The name stands in the Process Manager's
- * records in the system heap (SysZone, $2A6) and in CurApName; the menu's text is given again at each
- * opening (menus.c). The flag for a program without a menu, onlyBackground, is no way: the System's icons of that menu are then one short, and the program in front ends with a bus error */
-static const u8 opener_name[] = "\7AmigaOS";
-int shell_is_opener(u32 a) { u32 i; for (i = 0; i <= (u8)fname[0] && MB(a + i) == (u8)fname[i]; i++) ; return fname[0] && i > (u8)fname[0]; }
-u32 shell_opener_name(void) { return (u32)opener_name; }
-static void name_opener(void)
-{
-	const u8 *to = opener_name; u32 a = ML(0x2A6), e, i, n = 0;
-	if (win_on || a - ram_base >= ram_size || (e = ML(a)) - ram_base >= ram_size) return;
-	for (; a + 40 < e; a += 2) {
-		for (i = 0; i <= (u8)fname[0] && B(a + i) == (u8)fname[i]; i++) ;
-		if (i <= (u8)fname[0] || i < 5) continue;
-		for (; i < 24 && !B(a + i); i++) ;       /* a Str31 with nothing behind the name */
-		if (i < 24) continue;
-		for (i = 0; i < 8; i++) B(a + i) = to[i];
-		n++;
-	}
-	for (i = 0; i < 8; i++) MB(0x910 + i) = to[i];                              /* CurApName */
-	mlog("shell: the opener's name at %d places\n", n);
-}
 void shell_gate(struct gate *g)
 {
 	u32 *r = g->r; char b[64];
 	switch (g->op & 15) {
 	case 0:
 		if (at) result(LOST, 0, 0);               /* started again by the Mac OS, after an error of its own in the middle of a request */
-		if (up++) mlog("shell: the opener is up again\n"); else { ready = 1; name_opener(); }
+		if (up++) mlog("shell: the opener is up again\n"); else ready = 1;
 		if (up > 5) mac_stop("The program in the Finder's place ends again and again");
 		break;
 	case 1: r[0] = next((struct request *)r[8]); break;
