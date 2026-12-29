@@ -45,6 +45,8 @@ static const u16 patched[] = { 0xA93D, 0xA80B }; static u32 old[2];
 volatile u8 popup;                        /* PopUpMenuSelect runs: what it draws outside the windows is shown (windows.c) */
 static struct strip *strip_of(u32 zone, int make);
 void menus_idle(void) { struct strip *s = strip_of(ML(0x2AA), 0); if (s) { u8 f = setting_here(SET_NAME); s->names = !setting_here(SET_MENUS); if (f != s->full) s->full = f, s->sum++; } tool_patch(patched, 2, mp_menus, old); }
+static const u16 patched_[] = { 0xA947, 0xA826, 0xA933 }; static u32 old_[3];
+void menus_own_idle(void) { static u32 a5; if (mp_srh & 7 || ML(0x904) == a5) return; a5 = ML(0x904); tool_patch(patched_, 3, mp_menus + 2, old_); }
 void menus_gate(struct gate *g)
 {
 	u32 sp = g->r[15], r, i;
@@ -62,6 +64,12 @@ void menus_gate(struct gate *g)
 		ML(t + 10) = 0; j[15] = t;
 		popup = 1; mac_jsr(j, old[1]); popup = 0;
 		tool_answer(g, 10, 4, ML(t + 10));
+		return;
+	}
+	if ((g->op & 15) <= 4) {                  /* SetMenuItemText (theMenu, item, itemString), InsertMenuItem (theMenu, itemString, afterItem), AppendMenu (menu, data): on the screen of its own (shell.c) */
+		i = (g->op & 15) - 2; r = sp + (i == 1 ? 6 : 4);
+		if (shell_is_opener(ML(r))) ML(r) = shell_opener_name();
+		g->pc = old_[i];
 		return;
 	}
 	mac_stop("a gate word without a meaning");
@@ -155,7 +163,7 @@ static void bar_make(struct strip *s)
 {
 	struct Menu *m; u32 max, first = 32, n, i, gap, room = scr->Width - 40, clock = room; struct Window *w;            /* clock: where a window of the bar's height begins; the names keep clear of it as long as only gaps and the program's name give way */
 	gap = text_len(" ", 1); gap = gap ? (15 + gap) / gap : 2;                /* 16 pixels between two names */
-	for (w = scr->FirstWindow; w; w = w->NextWindow) if (!(w->Flags & WFLG_BACKDROP) && w->TopEdge < scr->BarHeight && w->Height <= scr->BarHeight + 4 && w->LeftEdge > scr->Width / 3 && w->LeftEdge < (s32)clock) clock = w->LeftEdge;
+	for (w = scr->FirstWindow; w; w = w->NextWindow) if (w->TopEdge < scr->BarHeight && w->Height <= scr->BarHeight + 4 && w->LeftEdge > scr->Width / 3 && w->LeftEdge < (s32)clock) clock = w->LeftEdge;
 	for (max = 32; ; gap > 1 ? gap-- : first > 6 ? (first -= 2) : (max -= 2)) {        /* the program's name gives way before the others */
 		for (n = 0, m = s->m; m; m = m->NextMenu) {
 			u32 max_ = max; if (m == s->m && first < max) max = first;
@@ -224,7 +232,7 @@ static void over_close(void) { if (over) intui(-72, 0, 0, (u32)over, 0); over = 
 static void over_open(void)
 {
 	struct Window *w; s32 max = scr->Width - 40, width = bar_w + 2 * scr->BarHBorder;
-	for (w = scr->FirstWindow; w; w = w->NextWindow) if (!(w->Flags & WFLG_BACKDROP) && w->TopEdge < scr->BarHeight && w->LeftEdge > 0 && w->LeftEdge < max) max = w->LeftEdge;       /* a clock */
+	for (w = scr->FirstWindow; w; w = w->NextWindow) if (w->TopEdge < scr->BarHeight && (w->Height <= scr->BarHeight + 4 || !(w->Flags & WFLG_BACKDROP)) && w->LeftEdge > 0 && w->LeftEdge < max) max = w->LeftEdge;       /* a clock */
 	if (width > max) width = max;
 	{ struct TagItem t[] = { { WA_PubScreen, (u32)scr }, { WA_Left, 0 }, { WA_Top, 0 }, { WA_Width, width }, { WA_Height, scr->BarHeight }, { WA_Borderless, 1 }, { WA_Activate, 0 }, { WA_NoCareRefresh, 1 }, { WA_RMBTrap, 0 }, { TAG_DONE, 0 } };
 	  over = (void *)intui(-606, 0, 0, 0, (u32)t); }

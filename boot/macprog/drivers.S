@@ -115,7 +115,7 @@ mp_wins:
 	.word	0x7130+\n
 	.endr
 mp_menus:
-	.irp	n, 0, 1
+	.irp	n, 0, 1, 2, 3, 4
 	.word	0x7170+\n
 	.endr
 /* menus.c's input handler: a0 the events; d0 the events for the next handler */
