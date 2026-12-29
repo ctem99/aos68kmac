@@ -973,7 +973,7 @@ __attribute__((used)) int ak_seen(void)
 {
 	if (!shown || *c->ak_hook[0] == (u32)c->ak_hook[1]) return 0;     /* the branch stands: ak_acc did not take this one */
 	if (!*c->ak_acc) { t2_last = c->t2(); *c->ak_acc = ak_acc; }        /* before acc_fault can call it */
-	*c->ak_hook[0] = (u32)c->ak_hook[1];
+	((void (*)(volatile u32 *, u32))c->ak_hook[5])(c->ak_hook[0], (u32)c->ak_hook[1]);
 	__asm__ volatile("nop\n\tcpusha %%bc" ::: "memory");
 	if (!seen) seen = 1;
 	return 1;

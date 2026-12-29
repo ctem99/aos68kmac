@@ -736,7 +736,7 @@ ak_hook:
 	.long	.Lacc_frame
 	.word	0x6000, .Lacc_ak - .Lacc_frame - 2
 	.long	0x2F2F0010
-	.long	acc_orig, acc_fault
+	.long	acc_orig, acc_fault, prot_w		/* the page of .Lacc_frame is write protected: chip.c prot_w writes there */
 	.popsection
 
 /* Bus errors that code expects (Linux __ex_table): fix_tab lists {first, end, resume}:
@@ -1573,10 +1573,6 @@ co_sw:
 	move.l	%d0, %sp
 1:	movem.l	(%sp)+, %d2-%d7/%a2-%a6
 	rts
-clk_orig:		.long	0, 0
-	.even
-addlib_orig:		.long	0
-ll_readjoyport_orig:	.long	0
 /* Program records at a program's start under the OS (vbr.c rec_hook): exec AddTask(a1 task, a2 initPC, a3 finalPC)
  * and dos RunCommand(d1 seg, d2 stack, d3 args, d4 length) with vbr.c's start before and its end after when a record
  * was applied or, for RunCommand, the command is WHDLoad (rec_cmd_end: the save states' memory, sav.c) (the token on
@@ -1643,6 +1639,9 @@ acc_orig:	.long	0
 super_orig:	.long	0
 sstate_orig:	.long	0
 ires_orig:	.long	0
+clk_orig:	.long	0, 0
+addlib_orig:	.long	0
+ll_readjoyport_orig:	.long	0
 	.globl	super_probe_c
 super_probe_c:	.long	0
 l6_sp:		.long	0			/* ISTACKM: the interrupted sp of each handler */

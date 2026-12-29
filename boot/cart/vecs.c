@@ -3728,6 +3728,7 @@ COLD void vecs_init(void)
 		if (na == ~0u) puts_("--"); else hex(na, 2);
 		puts_("\n");
 	}
+	super_fn(prot_set, 0);                   /* the last writes into the Kickstart and the code are done */
 	VIA1[vIER] = 0x7f;
 	VIA1[vIFR] = 0x7f;
 	VIA1[vACR] = (u8)((VIA1[vACR] & 0x1f) | 0x40);   /* T1 free-running; T2 one-shot (keeps counting) */
