@@ -903,6 +903,8 @@ static void lc_tab(u32 n, u32 c)
 		t[i] = lc_px(cc->ecs_shres24(c, 0)); t[i + 16] = lc_px(cc->ecs_shres24(c, 1));
 	}
 }
+static struct rg_out rg_o;                      /* registers within a line (below) */
+static int rg_at(u32 e, u32 at);
 static int lc_set(int n, u32 y, u32 e, u32 dm, int w, int hs, int res, int kind)
 {
 	struct rtab *const T = *cc->rtab;
@@ -912,9 +914,9 @@ static int lc_set(int n, u32 y, u32 e, u32 dm, int w, int hs, int res, int kind)
 	const int add = ((*cc->chip_aga << res) >> 1) - hs, two = cc->cop_at(l, 127) == 254;      /* no cycle taken: cycle s is colour clock 2 s */
 	u16 c2 = r[0x104 >> 1], c3 = r[0x106 >> 1];
 	int i, m = 0, k;
-#define LC_AT(at) (((two ? 4 * (int)(at) - 4 : 2 * cc->cop_at(l, (int)(at) - 1)) << res) + add)
+#define LC_AT(e, at) (((rg_o.cut ? 2 * rg_at(e, at) : two ? 4 * (int)(at) - 4 : 2 * cc->cop_at(l, (int)(at) - 1)) << res) + add)
 	for (i = 0; i < n; i++) {
-		k = LC_AT(lc_c[i].at);
+		k = LC_AT(lc_c[i].e, lc_c[i].at);
 		if (k <= 0) continue;                       /* before the first pixel */
 		if (m != i) lc_c[m] = lc_c[i];
 		lc_c[m++].at = (u32)(k < w ? k : w);
@@ -924,7 +926,7 @@ static int lc_set(int n, u32 y, u32 e, u32 dm, int w, int hs, int res, int kind)
 		if (EV_REG(*q) == 0x104) c2 = q->val;
 		if (EV_REG(*q) == 0x106) c3 = q->val;
 		if (!LC_REG(*q)) continue;
-		k = LC_AT(EV_PL(*q));
+		k = LC_AT((u32)(q - cw_ev), EV_PL(*q));
 		if (k >= w || m >= 2 * LCOL_N) break;
 		n = (int)lc_ix(EV_REG(*q), c3);
 		lc_c[m].rgb = T->fpal[n]; lc_c[m].n = (u32)n; lc_c[m].at = (u32)(k > 0 ? k : 0);
@@ -1040,7 +1042,10 @@ static u32 lc_top(const struct cev *ev, u32 k, const u16 *r, u32 hs, u16 *c)
 enum { V_C0, V_C1, V_C2, V_C3, V_C4, V_FM, V_DS, V_DE, V_M1, V_M2, V_CX, V_CX2, V_DAT, V_AM = RG_V, V_ATT, V_WIN };
 static const u16 rg_reg[12] = { 0x100, 0x102, 0x104, 0x106, 0x10C, 0x1FC, 0x092, 0x094, 0x108, 0x10A, 0x098, 0x10E };
 static struct rg_note rg_note[RG_N];
-static struct rg_out rg_o;
+/* the registers that the copper's cycles go by, from behind the move e on (the first: from the line's start), its line and DMACON */
+static struct rg_cy { u32 e; u16 v[4]; } rg_y[RG_N + 1];
+static int rg_yn;
+static u32 rg_ln; static u16 rg_dm;
 static struct rg_mv { s16 c; u8 i; u16 v; } rg_m[RG_N + RG_N];   /* the line's moves by their colour clock */
 static u16 rg_v0[RG_V], rg_sv[5];               /* the values at the line's start; r's own (rg_end) */
 static u16 rg_rr[256];                          /* the registers the copper's cycles go by */
@@ -1141,6 +1146,13 @@ static void rg_fetch(int s, const u16 *r, const u32 *pt)
 		pn[p] += (u32)(s32)(s16)(m & ~1);
 	}
 }
+static int rg_at(u32 e, u32 at)
+{
+	const struct rg_cy *q = &rg_y[rg_yn - 1];
+	while (q > rg_y && q->e >= e) q--;
+	rg_rr[0x100 >> 1] = q->v[0]; rg_rr[0x1FC >> 1] = q->v[1]; rg_rr[0x092 >> 1] = q->v[2]; rg_rr[0x094 >> 1] = q->v[3];
+	return cc->cop_at(cc->line_cop(rg_rr, rg_dm, rg_ln), (int)at - 1);
+}
 /* The place of DDFSTRT (i V_DS), or of DDFSTOP behind s: where the beam meets the value it has then, else 0 */
 static int rg_meet(int i, int s)
 {
@@ -1160,7 +1172,6 @@ static void rg_end(u16 *r);
 static int rg_line(int n, u32 y, u32 e, u16 *r, u32 dm, const u32 *pt, int hs, int he, const struct dw_run *dq, int force)
 {
 	const struct cev *q, *const qe = cw_ev + cw_en;
-	const struct cop_ln *l = 0;
 	int i, k, m = 0, c, was = 0, s, d, np, res, bw, x, hit = force;
 	u16 v[RG_V];
 	rg_o.cut = 0; *cc->spr_atn = 0;
@@ -1168,6 +1179,8 @@ static int rg_line(int n, u32 y, u32 e, u16 *r, u32 dm, const u32 *pt, int hs, i
 	for (i = 0; i < RG_V; i++) rg_v0[i] = r[(i < V_DAT ? rg_reg[i] : 0x110 + 2 * (i - V_DAT)) >> 1];
 	for (k = n; k--; ) rg_v0[rg_ix(EV_REG(cw_ev[rg_note[k].e]))] = rg_note[k].old;
 	for (i = 0; i < RG_V; i++) v[i] = rg_v0[i];
+	rg_yn = 1; rg_ln = y; rg_dm = (u16)dm;
+	rg_y[0].v[0] = v[V_C0]; rg_y[0].v[1] = v[V_FM]; rg_y[0].v[2] = v[V_DS]; rg_y[0].v[3] = v[V_DE];
 	rg_rr[0x08E >> 1] = r[0x08E >> 1]; rg_rr[0x090 >> 1] = r[0x090 >> 1]; rg_rr[0x1E4 >> 1] = r[0x1E4 >> 1];
 	for (k = 0, q = cw_ev + e; ; k++) {              /* the noted ones, then those that count for the next line and are made on this one */
 		const struct cev *w;
@@ -1175,15 +1188,14 @@ static int rg_line(int n, u32 y, u32 e, u16 *r, u32 dm, const u32 *pt, int hs, i
 		else { if (q >= qe || !EV_LATE(*q) || q->line != (u16)(y + 1)) break; w = q++; }
 		i = rg_ix(EV_REG(*w));
 		if (i < 0 || (v[i] == w->val && i < V_DAT) || m == RG_N + RG_N) continue;
-		if (!l) {
-			for (c = V_C0; c <= V_DE; c++) if (c == V_C0 || c >= V_FM) rg_rr[rg_reg[c] >> 1] = v[c];
-			l = cc->line_cop(rg_rr, (u16)dm, y);
-		}
-		c = cc->cop_at(l, (int)EV_PL(*w) - 1);
-		if (i == V_C0 || (i >= V_FM && i <= V_DE)) l = 0;
+		c = rg_at((u32)(w - cw_ev), EV_PL(*w));
 		if (c < was) c = was;
 		was = c;
 		rg_m[m].c = (s16)c; rg_m[m].i = (u8)i; rg_m[m++].v = v[i] = w->val;
+		if ((i == V_C0 || (i >= V_FM && i <= V_DE)) && rg_yn <= RG_N) {
+			struct rg_cy *const t = &rg_y[rg_yn++];
+			t->e = (u32)(w - cw_ev); t->v[0] = v[V_C0]; t->v[1] = v[V_FM]; t->v[2] = v[V_DS]; t->v[3] = v[V_DE];
+		}
 	}
 	rg_n = m;
 	/* the fetch: where it starts and ends */
@@ -2799,7 +2811,7 @@ static const struct ch_ops ops = {
 	.lcol = lc_c, .lc_set = lc_set, .lc_draw = lc_draw, .lc_top = lc_top,
 
 	/* registers within a line */
-	.rg_note = rg_note, .rg_out = &rg_o, .rg_line = rg_line, .rg_draw = rg_draw, .rg_end = rg_end,
+	.rg_note = rg_note, .rg_out = &rg_o, .rg_line = rg_line, .rg_draw = rg_draw, .rg_at = rg_at, .rg_end = rg_end,
 
 	/* CPU writes at their line */
 	.cw_write = cw_write, .cw_irq = cw_irq, .cw_merge = cw_merge, .cw_line = cw_line, .cw_back = cw_back, .bf_hold = bf_hold,

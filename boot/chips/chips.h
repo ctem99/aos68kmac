@@ -72,9 +72,9 @@ struct cop_s { unsigned int lc; unsigned short line, at; };
 struct cop_j { struct cop_s s; unsigned int fr; unsigned short was; unsigned char n, pad; };    /* expected in the next n frames; the last one's frame and line; s.line 0: none */
 #define CJ_N 16
 /* a colour changed within the line being drawn (vecs_render's list; chips.c "colours within a line"): the colour before and after, the move's
- * place (EV_PL), the colour's index. A move takes 4 of a line's 227 colour clocks at least */
+ * place (EV_PL), the colour's index, the move's number in the frame's list. A move takes 4 of a line's 227 colour clocks at least */
 #define LCOL_N 64
-struct lcol { u32 rgb, nw, at, n; };
+struct lcol { u32 rgb, nw, at, n, e; };
 /* lc_set's kind: bits 0-1 as pal_ehb (EHB, HAM6, HAM8), and */
 #define LC_HB 4                                 /* HAM in bytes (8-bit video with RGB332 colours) */
 #define LC_ES 8                                 /* ECS super-hires, */
@@ -236,6 +236,7 @@ struct ch_ops {
 	int (*rg_line)(int n, unsigned int y, unsigned int e, unsigned short *r, unsigned int dm, const unsigned int *pt, int hs, int he, const struct dw_run *dq, int force);
 	                                                /* 1: line y is drawn by rg_draw: r is set for its layout, until rg_end, and rg_out for it */
 	int (*rg_draw)(const struct rg_in *g);          /* its pixels: 1 longs in rgbl, 0 bytes in place, for the screen */
+	int (*rg_at)(unsigned int e, unsigned int at);  /* the colour clock of the move e of this line at its place at */
 	void (*rg_end)(unsigned short *r);
 
 	/* CPU writes at their line */

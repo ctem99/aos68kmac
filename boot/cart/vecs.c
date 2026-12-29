@@ -5716,12 +5716,12 @@ static __attribute__((noinline, optimize("Os"))) void bs_edge(u8 *L, int a, int 
 }
 /* the first w pixels of L twice each */
 static __attribute__((noinline, optimize("Os"))) void dbl8(u8 *L, int w) { while (--w >= 0) L[2 * w] = L[2 * w + 1] = L[w]; }
-/* the line's sprite moves of [q, e), its DMA done: what it shows */
-static __attribute__((noinline, optimize("Os"))) int line_spr(const struct cop_ln *l, const struct cev *q, const struct cev *e)
+/* the line's sprite moves of [q, e), its DMA done: what it shows. l 0: the module knows their places, q the k-th move */
+static __attribute__((noinline, optimize("Os"))) int line_spr(const struct cop_ln *l, const struct cev *q, const struct cev *e, u32 k)
 {
-	for (; q < e; q++) {
+	for (; q < e; q++, k++) {
 		u32 reg = EV_REG(*q);
-		if (reg >= 0x140 && reg < 0x180 && EV_PL(*q) >= SPR_LATE(reg)) spr_cut((u16)reg, q->val, 2 * cop_at(l, (int)EV_PL(*q) - 1));
+		if (reg >= 0x140 && reg < 0x180 && EV_PL(*q) >= SPR_LATE(reg)) spr_cut((u16)reg, q->val, 2 * (l ? cop_at(l, (int)EV_PL(*q) - 1) : co->rg_at(k, EV_PL(*q))));
 	}
 	return spr_cut_end();
 }
@@ -6178,7 +6178,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					if (aga_setcol(T->fpal, (u32)(reg - 0x180) >> 1, ev[e].val, r[0x106 >> 1], r[0x104 >> 1])) {
 						palok = 0; pgn++;
 						if (ev[e].reg >= lcm) {
-							if (co && !EV_LATE(ev[e]) && nlc < LCOL_N) { struct lcol *const q = &co->lcol[nlc++]; q->rgb = o; q->nw = T->fpal[n]; q->at = EV_PL(ev[e]); q->n = n; }
+							if (co && !EV_LATE(ev[e]) && nlc < LCOL_N) { struct lcol *const q = &co->lcol[nlc++]; q->rgb = o; q->nw = T->fpal[n]; q->at = EV_PL(ev[e]); q->n = n; q->e = e; }
 						}
 						else if (ev[e].reg < 0x200) nlc = 0;  /* the CPU's: from the line's start, and the moves before it too */
 						if (direct == 2 && e >= xm_k0) xm_mark(reg, r[0x106 >> 1]);     /* the frame CLUT's map */
@@ -6346,7 +6346,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		if ((int)y == win.ve) vw = 0; else if ((int)y == win.vs) vw = 1;
 		if (lay == 2 || (bsc == 2 && lf)) lf = 0; else lf = vw;      /* the line is fetched */
 		sm = !pass ? 0 : spr_dmaq(y, (dmac & 0x0220) != 0x0220 ? 0 : lf && ddfstrt < 0x34 ? (ddfstrt - 0x14) >> 2 : 8);
-		if (nsl) { sm = line_spr(line_cop(r, dmac, y), &ev[nsl - 1], &ev[e]); nsl = 0; }
+		if (nsl) { sm = line_spr(nrg ? 0 : line_cop(r, dmac, y), &ev[nsl - 1], &ev[e], nsl - 1); nsl = 0; }
 		LLAP(RP_LSPR);
 		LLAP(RP_LLAY);
 		if (!lf) {
