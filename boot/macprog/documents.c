@@ -30,14 +30,14 @@ u32 sys_time(void) { u32 d[3]; dos(-192, (u32)d, 0, 0); return d[0] * 86400 + d[
 struct regs { u32 d0, d1, d2, a0, a1; };
 u32 lcall(void *base, s32 lvo, struct regs *r) { return lc(base, lvo, r->d0, r->d1, r->d2, 0, r->a0, r->a1, 0, 0); }
 
-/* a quarter of what is free, 1 to 32 MB; the image under another name until it is whole */
+/* a quarter of what is free, 1 MB to 32.5 MB; the image under another name until it is whole */
 static int make(void)
 {
 	static u32 id[9]; u32 l, free, n = 0, b[128], i; int bad = 1;
 	if ((l = dos(-120, (u32)KEPT, 0, 0))) dos(-90, l, 0, 0);
 	if (!(l = dos(-84, (u32)KEPT, -2, 0))) return 1;
 	/* struct InfoData: 3 blocks, 4 used, 5 bytes a block */
-	if (dos(-114, l, (u32)id, 0) && id[4] < id[3]) { free = (id[3] - id[4]) * (id[5] / 512); n = free / 4 & ~1023u; if (n > 65536) n = 65536; }
+	if (dos(-114, l, (u32)id, 0) && id[4] < id[3]) { free = (id[3] - id[4]) * (id[5] / 512); n = free / 4 & ~1023u; if (n > 65535) n = 66560; }          /* not 65536: a check program (fsck_hfs 753.41.1) takes no volume of just that size */
 	dos(-90, l, 0, 0);
 	if (n < 2048) { mlog("documents: no room on the disk\n"); return 1; }
 	dos(-72, (u32)IMAGE ".new", 0, 0);

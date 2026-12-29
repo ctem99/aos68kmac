@@ -30,7 +30,7 @@ static u32 held;                                         /* blocks with their co
 static struct st {
 	struct IOStdReq *io; u32 fh, change; struct jr j;
 	struct ent *first, *last; u32 fresh, loose, tried;          /* loose: groups in the file behind its last point */
-	u32 base, n; u8 is_open, use32, gone, mdb, quiet, lost, old, user, removable;
+	u32 base, n; u8 is_open, use32, gone, mdb, quiet, lost, old, user, removable, idle;
 } st[VOLS];
 static u32 *gb;                                          /* JR_BUF bytes: a group */
 
@@ -208,7 +208,7 @@ static int layer_write(u32 v, u32 point, u32 clean)
 	do {
 		for (n = 0, a = e; e && n < JR_MAX; e = e->later, n++) {
 			gb[5 + n] = e->key & 0xFFFFFFF; copy(gb + 128 + n * 128, e->d, 512);
-			if (v == DOCS && gb[5 + n] == 2 && clean) W((u32)(gb + 128 + n * 128) + 10) |= 0x0100;      /* drAtrb, bit 8: unmounted properly */
+			if (gb[5 + n] == 2 && clean) W((u32)(gb + 128 + n * 128) + 10) |= 0x0100;      /* drAtrb, bit 8: unmounted properly */
 		}
 		at = s->j.at + 1;
 		if (v == DOCS ? docs_put(gb, n, point && !e) : jr_put(&s->j, gb, n, point && !e)) return 1;
@@ -293,14 +293,14 @@ static int point(u32 v, u32 clean)
 		return 0;
 	}
 	/* a volume that was mounted and no more: its master directory block, written with the date, is worth no file */
-	if (!s->j.fh && !s->loose) { for (e = s->first; e && ((e->key & 0xFFFFFFF) == 2 || (e->key & 0xFFFFFFF) >= vols[v].blocks - 2); e = e->later) ; if (!e) { s->tried = 0; return 0; } }
+	if (!s->j.fh && !s->loose) { for (e = s->first; e && ((e->key & 0xFFFFFFF) == 2 || (e->key & 0xFFFFFFF) >= vols[v].blocks - 2); e = e->later) ; if (!e) { s->tried = 0; s->idle = 1; return 0; } }
 	if (!s->j.fh && layer_make(v)) return 1;
 	/* AmigaOS or another computer has written on the volume: the layer does not fit it */
 	if (there(v) && !raw(v, vols[v].off + 2, 1, m) && jr_sum(m, 128) != s->base) {
 		if (!s->lost) mlog("disk: the volume below %s was changed\n", s->j.name);
 		s->lost = 1; return 1;
 	}
-	if (layer_write(v, 1, 0)) { if (!s->lost) mlog("disk: %s cannot be written\n", s->j.name); s->lost = 1; return 1; }
+	if (layer_write(v, 1, clean)) { if (!s->lost) mlog("disk: %s cannot be written\n", s->j.name); s->lost = 1; return 1; }
 	s->lost = 0; s->tried = 0;
 	aged(v, 0);
 	return 0;
@@ -326,7 +326,7 @@ static int write(u32 v, u32 b, u32 n, const u8 *from)
 		copy(e->d, from + i * 512, 512);
 		if (!e->fresh) { e->fresh = 1; e->later = 0; if (s->last) s->last->later = e; else s->first = e; s->last = e; s->fresh++; }
 	}
-	s->quiet = 0; s->tried = 0; s->mdb = b + n == 3 || b + n >= vols[v].blocks - 1;
+	s->quiet = 0; s->tried = 0; s->idle = 0; s->mdb = b + n == 3 || b + n >= vols[v].blocks - 1;
 	if (s->fresh >= FRESH_MAX && (v == DOCS || !s->lost)) relieve(v);
 	return 0;
 }
@@ -346,7 +346,7 @@ s32 disk_saved(u32 *a)
 	if (s->j.fh && !s->j.user) { s->j.user = 1; jr_header(&s->j); }
 	return 0;
 }
-u32 disk_waits(u32 v) { return st[v].fresh + st[v].loose; }
+u32 disk_waits(u32 v) { return st[v].idle ? 0 : st[v].fresh + st[v].loose; }
 u32 disk_state(u32 v) { return (st[v].user ? DS_USER : 0) | (st[v].lost ? DS_LOST : 0) | (st[v].old ? DS_OLD : 0); }
 
 /* ---- the drives found ---- */
@@ -409,7 +409,11 @@ static void others(void)
 static const char *disk_open(const struct args *a)
 {
 	u32 v;
-	(void)a;
+	/* OpenMacProgram DISCARDCHANGES: the layers thrown away; those that a running Mac OS has in use stay */
+	for (v = 0; a->files && a->files[0] && (a->files[0][v] & 0xDF) == "DISCARDCHANGES"[v]; v++) if (v == 13 && !a->files[0][14]) {
+		dos(-948, (u32)(disk_forget() ? "The changes kept for Macintosh volumes were deleted.\n" : "No changes to Macintosh volumes were deleted: there are none, or they are in use.\n"), 0, 0);
+		return "";
+	}
 	if (!(port = (void *)exec(-666, 0, 0, 0, 0)) || !(gb = (u32 *)AllocMem(JR_BUF, 1))) return "There is not enough free memory.";
 	for (lines = 32; lines >= 4 && !(line_mem = (u32 *)AllocMem(lines * LINE * 512, 1)); lines /= 2) ;
 	if (lines < 4) lines = 0;
