@@ -336,7 +336,7 @@ int menus_open(struct Screen *s)
 {
 	scr = s;
 	if (!(GadTools = (void *)exec(-552, 39, 0, 0, (u32)"gadtools.library")) || !(vi = gt(-126, (u32)s, 0, 0))) return 0;      /* GetVisualInfoA */
-	if (input_open()) { hand.is_Node.ln_Type = NT_INTERRUPT; hand.is_Node.ln_Pri = 60; hand.is_Node.ln_Name = "OpenMacProgram"; hand.is_Code = (void (*)())mp_input; handler(9); hand_on = 1; }
+	if (input_open()) { hand.is_Node.ln_Type = NT_INTERRUPT; hand.is_Node.ln_Pri = 120; hand.is_Node.ln_Name = "OpenMacProgram"; hand.is_Code = (void (*)())mp_input; handler(9); hand_on = 1; }
 	return 1;
 }
 void menus_close(void)
