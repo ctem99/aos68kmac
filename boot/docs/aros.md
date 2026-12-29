@@ -50,7 +50,7 @@ FFS volume of the CD's files, with their names, protection bits and contents.
 Added: the line `Stack 65536` at the start of S:Startup-Sequence. Without it Wanderer has 8192 bytes of stack and writes below them while it draws its icons, into the stack of the
 command that started it, which then returns to an invalid address (builds of 2026-11-18 and 2026-12-28).
 
-Extras offered: Macintosh Tools, CD and Macintosh Volumes, Hardware Check, Macintosh Floppy Drive, Writing on HFS+ Volumes, Ethernet, BlueSCSI Wi-Fi, BlueSCSI Shared Folder, Kickstart Files.
+Extras offered: Macintosh Tools, CD and Macintosh Volumes, Macintosh Software Support, Hardware Check, Macintosh Floppy Drive, Writing on HFS+ Volumes, Ethernet, BlueSCSI Wi-Fi, BlueSCSI Shared Folder, Kickstart Files.
 Extras not offered, with the reason: ../extras.py AROS.
 
 | Condition | Result |
@@ -66,7 +66,7 @@ qemu, Quadra 800, build of 2026-12-28, 2026-12-28:
 |---|---|
 | Desktop | 64 MB and 8 MB of RAM; 640x480 and 1152x870 |
 | Input | mouse, double click, windows of drawers; a line typed in the Shell |
-| Program from the desktop | Prefs/Appearance |
+| Program from the desktop | Prefs/Appearance; 2026-12-29: a Mac program from its icon on a Mac volume, twice, ended by Quit (macintosh-software.md) |
 | Volumes | AROS (FFS, read and written), the Mac volume AmigaOS (HFS, read) |
 | Second start, Shut Down | desktop; the Mac off |
 | Display | screen of the chip set in four colours. Mac.card with AROS's Picasso96 driver (p96gfx.hidd): no display |

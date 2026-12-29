@@ -52,6 +52,7 @@ Amiga side:
 | cd32/, cdfs/, diskimage/ | cd.device and freeanim.library; CD filesystem install; diskimage.device install |
 | macfloppy/ | macfloppy.device for the Mac's built-in floppy drive (SWIM2; MFM and GCR disks), EjectFloppy, install |
 | ahi/ | macsound.audio, the AHI driver for the Mac's sound chip, with its mode file (docs/ahi.md) |
+| macprog/ | Macintosh Software Support: OpenMacProgram, which runs a Mac OS in a task; opener/, the program in the Finder's place; MacProgramNames; NoMacProgram, C:OpenMacProgram without the extra; install |
 | toolboxfs/ | ToolboxFileSystem: the shared folder on the SD card of a BlueSCSI as a volume; install |
 | bench/, bench/hwprobe/ | test programs with their host scripts; HWProbe |
 
@@ -88,6 +89,7 @@ Host side:
     make net        # out/net/macether.device, daynaport.device, dhcpc, httpget (install: net/install.py <hdf> --id <SCSI ID>)
     make macfloppy  # out/macfloppy/macfloppy.device, EjectFloppy (install: macfloppy/install.py <hdf>)
     make ahi        # out/ahi/macsound.audio, MACSOUND (places on the volume: docs/ahi.md)
+    make macprog    # out/macprog/OpenMacProgram, MacProgramNames, NoMacProgram (install: macprog/install.py <hdf>)
     make folderfs   # out/folderfs/FolderFileSystem (install: folderfs/install.py <hdf> NAME=PATH)
     make macserial  # out/MacSerial (install: amiga/serial_install.py <hdf>)
     make parts      # the compiled parts alone, with no ROM file needed (RELEASE=1: the shipped ones)
@@ -141,6 +143,7 @@ Trace scan: every output of a release build. A hit fails the build (docs/release
 | docs/floppy.md | trackdisk.device, drive lines and disk DMA, Floppy command, disks at startup, limits; the Mac's built-in floppy drive, EjectFloppy | cart/floppy/, macfloppy/, amiga/floppy.c, Floppy Options, trackloaders |
 | docs/drives.md | disk image files as hard drives, drives record, drives module, folder disks, system folders | drives/, drives.h, folderfs/, amiga/sysfolder.c, cart/scsi.c file units, Hard Disk Options |
 | docs/serial-midi.md | MIDI Clock, serial.device, Paula's serial port, CAMD driver, MacPPP, SLIP, MacSerial, Kermit, printing, serial link over Wi-Fi | cart/devices/serial.c, sccclk.h, amiga/macmidi.c, net/slip_install.py |
+| docs/macintosh-software.md | programs for the 68k Mac OS: requirements, choice of the Mac OS, opening, documents, files kept, commands, programs tried, limits | macprog/ |
 | docs/ahi.md | AHI output on the Mac's sound chip: driver, path to the mixer, buffer and rate, check | ahi/, the hook in cd32/cdda.h |
 | docs/network.md | SANA-II drivers of the Ethernet port and of the BlueSCSI's Wi-Fi, choice between them, DP83932 facts, DMA and the data cache | net/, network drivers, AmiTCP |
 | docs/install.md | installer CD layout (mkcd.py), extras, installer, installation on the host | mkcd.py, extras.py, mkdisk.py, amiga/extras.c, amiga/installer.c, install scripts |

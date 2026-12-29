@@ -35,7 +35,7 @@ static const char *const text[] = {
 	[T_ROM] = "ROM: version $%w, checksum $%x", [T_ROM_NOT] = "ROM: version $%w, checksum $%x, not supported", [T_ROM_NONE] = "ROM: none of a Macintosh found",
 	[T_UNIT] = "macscsi.device, unit %d", [T_CD] = "CD-ROM drive",
 	[T_USE] = "_Use", [T_IMAGE] = "_Image File...", [T_AGAIN] = "_Rescan", [T_CANCEL] = "_Cancel", [T_ASL] = "Image File",
-	[T_NO_WINDOW] = "Not opened: the window for the choice of a Mac OS (no memory, or no gadtools.library 37)", [T_NOT_KEPT] = "Not written: ENVARC:MacintoshSystem (%s)",
+	[T_NO_WINDOW] = "Not opened: the window for the choice of a Mac OS (no memory, or no gadtools.library 37)", [T_NOT_KEPT] = "Not written: ENVARC:Macintosh/System (%s)",
 };
 
 /* ---- reading a volume */
@@ -368,9 +368,9 @@ static void image_add(const char *file, int whole)
 	all[sys_n] = m; all[sys_n].why = m.img ? NO_VOLUME : NO_FILE; all[sys_n++].img = 0;
 }
 
-/* ---- the choice, kept in ENVARC:MacintoshSystem, a line each: "SYSTEM=" the volume's date in hexadecimal and its name, "PLACE=" its unit or image file,
+/* ---- the choice, kept in ENVARC:Macintosh/System, a line each: "SYSTEM=" the volume's date in hexadecimal and its name, "PLACE=" its unit or image file,
  * "IMAGE=" an image file named */
-#define CHOICE "ENVARC:MacintoshSystem"
+#define CHOICE "ENVARC:Macintosh/System"
 static char kept[2560]; static u32 kept_made; static const char *kept_name, *kept_place;
 static u32 length(const char *s) { u32 n = 0; while (s[n]) n++; return n; }
 static char *number(char *d, u32 v, u32 base) { char t[12]; int n = 0; do { t[n++] = "0123456789ABCDEF"[v % base]; v /= base; } while (v); while (n) *d++ = t[--n]; *d = 0; return d; }
@@ -412,8 +412,9 @@ static int put(u32 fh, const char *a, const char *b)       /* 1: written */
 }
 static u32 keep(const struct sys *s)                      /* 0: written, else dos.library's error */
 {
-	static char b[256]; char *p; u32 fh = dos(-30, (u32)CHOICE, 1006, 0), i, e = 0; int ok;
-	if (!fh) return dos(-132, 0, 0, 0);
+	static char b[256]; char *p; u32 fh, i, e = 0; int ok;
+	if ((i = dos(-120, (u32)"ENVARC:Macintosh", 0, 0))) dos(-90, i, 0, 0);        /* CreateDir; one that is there stays */
+	if (!(fh = dos(-30, (u32)CHOICE, 1006, 0))) return dos(-132, 0, 0, 0);
 	p = number(b, s->made, 16); *p++ = ' ';
 	for (i = 0; i < s->name[0]; i++) *p++ = s->name[1 + i];
 	*p = 0; ok = put(fh, "SYSTEM=", b);
