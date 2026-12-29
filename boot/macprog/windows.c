@@ -33,6 +33,7 @@ struct mw {                               /* a window of the Mac's: as read (w: 
 	u8 framed, title_bar, grow, close, zoom, hil, seen, z, dirty;
 	struct Window *a;
 	s16 box[4];                       /* the Amiga window's left, top, width, height as last asked for */
+	s16 fix[2]; volatile u8 fixed;    /* 1: the Mac's window is to be moved, its content to this place: v, h */
 	s16 pend, ask;                    /* ticks: until our own change must be there; until the program must have answered the user's */
 	u32 zoomed;
 	char title[64], shown[64];
@@ -175,6 +176,11 @@ void windows_idle(void)
 	a5 = ML(0x904); next_t = ML(0x16A) + 15;
 	def_look(0); def_look(1);
 	tool_patch(patched, PATCHES, mp_wins, old); menus_idle();
+	for (i = 0; i < WINS; i++) if (win[i].w && win[i].fixed && win[i].zone == ML(0x2AA)) {
+		u32 w; for (w = ML(0x9D6); w && w != win[i].w; w = ML(w + 144)) ;
+		if (w) move_window(w, win[i].fix[1], win[i].fix[0], 0);
+		win[i].fixed = 0;
+	}
 	for (i = 0; i < 68 && !MB(0x844 + i); i++) ;
 	if (i < 68) { u32 a = (u32)empty; take_shape(0x844, 0x844 + 64); mac_tool(mt_SetCursor, "l", &a, 0); }
 }
@@ -191,6 +197,7 @@ void windows_alive(u32 a, u32 n, u32 at)
 
 /* ==== the host process ==== */
 #define RAM(p) ((p) - ram_base < ram_size && !((p) & 1))
+static const struct rect *area(const struct mw *m) { return m->framed ? &m->c : &m->s; }
 static int region(u32 h, struct rect *r) { u32 p; if (!RAM(h) || !RAM(p = L(h))) return 0; r->t = W(p + 2); r->l = W(p + 4); r->b = W(p + 6); r->r = W(p + 8); return r->b > r->t && r->r > r->l; }
 static int same_rect(const struct rect *a, const struct rect *b) { return a->t == b->t && a->l == b->l && a->b == b->b && a->r == b->r; }
 /* the window list of the process that runs just now. The Mac's code may stand in the middle of a change: then the list is left for the next tick */
@@ -214,7 +221,7 @@ static void look(void)
 		if (!m) {
 			for (i = 0; i < WINS && (win[i].w || win[i].a); i++) ;
 			if (i == WINS) return;
-			m = &win[i]; m->w = w; m->zone = zone; m->pend = m->ask = 0; m->title[0] = 0;
+			m = &win[i]; m->w = w; m->zone = zone; m->fixed = 0; m->pend = m->ask = 0; m->title[0] = 0;
 			for (i = 0; i < n_kind && kind[i].w != w; i++) ;
 			m->framed = i < n_kind && framed(kind[i].var); m->title_bar = i < n_kind && titled(kind[i].var); m->grow = m->title_bar && !(kind[i].var & ~8u); m->zoom = m->title_bar && kind[i].var & 8; m->close = m->title_bar && B(w + 112);
 			m->s = s; m->c = c;
@@ -306,7 +313,6 @@ static void blit(struct Window *a, u32 x, u32 y, u32 w, u32 h, s32 dx, s32 dy)
 		}
 	}
 }
-static const struct rect *area(const struct mw *m) { return m->framed ? &m->c : &m->s; }
 /* a part of the picture into window ord[k], without what the windows from j on that stand in front of it cover */
 static void part(u32 k, u32 j, s32 l, s32 t, s32 r, s32 b)
 {
@@ -376,9 +382,9 @@ static void whole(u32 k) { window_part(k, 0, 0, fb_w, fb_h); }
 static void title_new(struct mw *m) { u32 i; for (i = 0; i < 64; i++) m->shown[i] = m->title[i]; }
 static int differs(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a != *b; }
 /* where the Amiga window belongs: the Mac's place, inside the screen, no larger than it */
-static void place(const struct mw *m, s16 *b)
+static void place(struct mw *m, s16 *b)
 {
-	s32 w = m->s.r - m->s.l, h = m->s.b - m->s.t, x = m->s.l + ox, y = m->s.t;
+	s32 x0, y0, w = m->s.r - m->s.l, h = m->s.b - m->s.t, x = m->s.l + ox, y = m->s.t;
 	if (m->framed) {
 		s32 l = m->a ? m->a->BorderLeft : bl, t = m->a ? m->a->BorderTop : m->title_bar ? bt : by;
 		x = m->c.l + ox - l; y = m->c.t - t;
@@ -386,9 +392,11 @@ static void place(const struct mw *m, s16 *b)
 	}
 	if (w > scr->Width) w = scr->Width;
 	if (h > scr->Height) h = scr->Height;
+	x0 = x; y0 = y;
 	if (x + w > scr->Width) x = scr->Width - w;
 	if (y + h > scr->Height) y = scr->Height - h;
-	b[0] = x < 0 ? 0 : x; b[1] = y < 0 ? 0 : y; b[2] = w; b[3] = h;
+	b[0] = x = x < 0 ? 0 : x; b[1] = y = y < 0 ? 0 : y; b[2] = w; b[3] = h;
+	if (m->a && (x != x0 || y != y0) && !m->fixed) { m->fix[0] = m->c.t + y - y0; m->fix[1] = m->c.l + x - x0; m->fixed = 1; }        /* an Amiga window lies wholly on its screen */
 }
 static char prog[34];
 static void pointer_to(struct Window *a);
@@ -463,7 +471,7 @@ static void messages(void)
 	while ((q = (void *)exec(-372, 0, 0, (u32)port, 0))) {
 		u32 cl = q->Class, c = q->Code, u = q->Qualifier; struct mw *m = of(q->IDCMPWindow); s32 x = q->MouseX, y = q->MouseY;
 		if (menus_message(q)) continue;                         /* it replies itself */
-		if (m && m->a) { x += m->a->LeftEdge - ox; y += m->a->TopEdge; }
+		if (m && m->a) { x += area(m)->l - (m->framed ? m->a->BorderLeft : 0); y += area(m)->t - (m->framed ? m->a->BorderTop : 0); }
 		exec(-378, 0, 0, 0, (u32)q); n_msg++;
 		if (!m || !m->w) continue;
 		if (cl & (IDCMP_MOUSEMOVE | IDCMP_MOUSEBUTTONS | IDCMP_ACTIVEWINDOW)) { mx = x; my = y; in_x = x < 0 ? 0 : x; in_y = y < 0 ? 0 : y; in_move = 1; }
@@ -616,7 +624,7 @@ int windows_open(void)
 		if ((im = (void *)lc(IntuitionBase, -636, 0, 0, 0, 0, 0, (u32)"sysiclass", (u32)t, 0))) { if (im->Height > bg) bg = im->Height; intui(-642, 0, 0, (u32)im, 0); }        /* NewObjectA, DisposeObject */
 		intui(-696, 0, 0, (u32)s, (u32)di);
 	}
-	ox = bl; fb_w = s->Width - bl - br; fb_h = s->Height - bb;
+	ox = bl; fb_w = s->Width - bl - br; fb_h = s->Height - bg;             /* so that a window as large as the Mac's screen has room for its frame */
 	if (s->Width < 512 || s->Height < 342 || (!P96 && planes > 8) || !(port = (void *)exec(-666, 0, 0, 0, 0)) || !menus_open(s)) { windows_close(); return 0; }
 	if (fb_w > 2048) fb_w = 2048;
 	fb_depth = planes > 4 ? 8 : planes > 2 ? 4 : planes;
