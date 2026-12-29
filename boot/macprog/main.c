@@ -2,7 +2,8 @@
  * mode (trap.c); this process does what needs AmigaOS. Here: the start, the memory, the two tasks, the tick, the end, the log; the rest is in the parts (macprog.h).
  * Usage: OpenMacProgram FILE ...: programs and documents of the Mac volumes, from the Shell or an icon; for tests alone or before them UNIT [SECONDS [UNIT2 [KEEP]]]:
  * the units of macscsi.device that hold the Mac volumes.
- * Ends: by the last program (shell.c), Ctrl-C, Ctrl Amiga Esc (input.c), the Mac's shutting down, restart or system error (gate.c), a fault that comes back (trap.c). */
+ * Ends: by the last program (shell.c), Ctrl-C, Ctrl Amiga Esc (input.c), the Mac's shutting down, restart or system error (gate.c), a fault that comes back (trap.c).
+ * OpenMacProgram DISCARDCHANGES: what Mac programs have changed on Mac volumes is thrown away (disk.c). */
 #include <exec/types.h>
 #include <dos/dosextens.h>
 #include <devices/timer.h>
@@ -49,7 +50,7 @@ void mlog(const char *f, ...)
 		}
 	}
 }
-static void lflush(void)
+void lflush(void)
 {
 	static char line[256]; u32 n = 0;
 	while (lout != lin) {
@@ -99,8 +100,8 @@ static void share_start(void)
 static u32 rdargs, wbmsg; static struct { char *files[33]; char names[32][256]; } *wb;
 static void parse(struct args *a, const char *arg)
 {
-	u32 *const n[] = { &a->unit, &a->secs, &a->unit2, &a->keep }, i, x; static u32 res[1]; struct WBStartup *w = (void *)wbmsg;
-	a->unit = 1; a->secs = a->unit2 = a->keep = a->test = 0; a->files = 0;
+	u32 *const n[] = { &a->unit, &a->secs, &a->unit2, &a->keep }, i, x; static u32 res[2]; struct WBStartup *w = (void *)wbmsg;
+	a->unit = 1; a->secs = a->unit2 = a->keep = a->test = a->discard = 0; a->files = 0;
 	if (w) {
 		if (w->sm_NumArgs < 2 || !(wb = (void *)AllocMem(sizeof *wb, 0x10001))) return;
 		for (i = 1, x = 0; i < w->sm_NumArgs && x < 32; i++) {       /* 0 is this program */
@@ -110,7 +111,7 @@ static void parse(struct args *a, const char *arg)
 		if (x) a->files = wb->files;
 		return;
 	}
-	if ((rdargs = dos(-798, (u32)"FILE/M", (u32)res, 0))) a->files = (char **)res[0];        /* ReadArgs */
+	if ((rdargs = dos(-798, (u32)"FILE/M,DISCARDCHANGES/S", (u32)res, 0))) { a->files = (char **)res[0]; a->discard = res[1]; }        /* ReadArgs */
 	while (*arg == ' ') arg++;
 	if (*arg >= '0' && *arg <= '9') {
 		a->test = 1;
@@ -224,6 +225,7 @@ int mp_main(const char *arg, u32 len)
 	my_req = 1u << lc(SysBase, -330, -1, 0, 0, 0, 0, 0, 0, 0);
 	port = (void *)exec(-666, 0, 0, 0, 0); tr = (void *)exec(-654, sizeof *tr, 0, (u32)port, 0);
 	if (!tr || lc(SysBase, -444, 0, 0, 0, 0, (u32)"timer.device", (u32)tr, 0, 0)) no = "There is no timer.device."; else timer = 1;
+	if (a.discard) { disk_discard(); no = ""; }
 	for (i = 0; i < PARTS && !no; i++) if (parts[i]->open) no = parts[i]->open(&a);
 	if (!no) no = memory();
 	for (i = 0; i < PARTS && !no; i++) if (parts[i]->start) no = parts[i]->start();

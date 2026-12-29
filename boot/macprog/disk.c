@@ -1,5 +1,5 @@
 /* The Mac's drives: every Mac volume there is, and the image Documents. A Mac volume is read and never written: dev_ask and base_read are the only calls of a device,
- * with commands that read, and an image file of the user's is only read as well. What the Mac OS writes to one goes into a layer of blocks, in memory first and at
+ * with commands that read, and an image file of the user's is only read as well (find.c image_read). What the Mac OS writes to one goes into a layer of blocks, in memory first and at
  * each point into a file of its own (journal.h) in the drawer KEPT; what it writes to Documents goes into the image by way of such a file (documents.c).
  *
  * A point is a moment at which the Mac OS has written everything that belongs together: a volume flushed (saves.c), or its master directory block written, which
@@ -75,7 +75,7 @@ static int dev_ask(struct st *s, u32 cmd, u32 off, u32 hi, u32 len, void *to)
 static int raw(u32 v, u32 b, u32 n, void *to)              /* blocks from the start of the unit or file */
 {
 	struct st *s = &st[v]; int e;
-	if (s->fh) return jr_io(s->fh, 0, b, to, n);
+	if (vols[v].image) return image_read(vols[v].image, b << 9, n << 9, (u32)to);
 	if (!s->is_open) return 1;
 	if (!s->use32) {
 		if ((e = dev_ask(s, 24, b << 9, b >> 23, n << 9, to)) != -3) return e;
@@ -92,7 +92,7 @@ static void lines_drop(u32 v) { u32 i; for (i = 0; i < lines; i++) if (line[i].k
 static int there(u32 v)
 {
 	struct st *s = &st[v]; u32 m[128];
-	if (s->fh || !s->is_open || !s->removable) return 1;
+	if (!s->is_open || !s->removable) return 1;
 	if (dev_ask(s, TD_CHANGESTATE, 0, 0, 0, 0) || s->io->io_Actual) return 0;
 	if (dev_ask(s, TD_CHANGENUM, 0, 0, 0, 0)) return 0;
 	if (s->io->io_Actual == s->change && !s->gone) return 1;
@@ -390,8 +390,9 @@ u32 disk_state(u32 v) { return (st[v].user ? DS_USER : 0) | (st[v].lost ? DS_LOS
 static int volume(u32 v)                /* the first HFS partition of an Apple partition map, or a bare volume; HFS+ in a wrapper is one too */
 {
 	struct st *s = &st[v]; u32 i, n = 1, off = 0, blocks = 0, b[128]; u8 *m = (u8 *)b;
-	if (raw(v, 1, 1, b)) return 0;
-	if (W(m) == 0x504D) for (i = 1; i <= n; i++) {
+	if (vols[v].blocks) { off = vols[v].off; blocks = vols[v].blocks; vols[v].blocks = 0; }      /* find.c has looked */
+	else if (raw(v, 1, 1, b)) return 0;
+	else if (W(m) == 0x504D) for (i = 1; i <= n; i++) {
 		if (raw(v, i, 1, b) || W(m) != 0x504D) return 0;
 		n = b[1];
 		if (b[12] == 0x4170706C && b[13] == 0x655F4846) { off = b[2]; blocks = b[3]; break; }
@@ -411,14 +412,12 @@ static void leave(u32 v)
 	struct st *s = &st[v];
 	if (s->is_open) exec(-450, 0, 0, 0, (u32)s->io);
 	if (s->io) exec(-660, 0, 0, (u32)s->io, 0);
-	if (s->fh && v != DOCS) dos(-36, s->fh, 0, 0);
 	s->is_open = 0; s->io = 0; s->fh = 0; vols[v].blocks = 0;
 }
 static int enter(u32 v, int cd)             /* cd: only a CD-ROM drive is wanted */
 {
 	struct st *s = &st[v]; struct DriveGeometry g;
-	if (vols[v].file) s->fh = dos(-30, (u32)vols[v].file, 1005, 0);
-	else {
+	if (!vols[v].image) {                      /* an image file is open: find.c */
 		if (!(s->io = (void *)exec(-654, sizeof *s->io, 0, (u32)port, 0))) return 0;
 		if (lc(SysBase, -444, vols[v].unit, 0, 0, 0, (u32)"macscsi.device", (u32)s->io, 0, 0)) { leave(v); return 0; }
 		s->is_open = 1;
@@ -437,20 +436,11 @@ static void others(void)
 {
 	u32 v = 1, u;                          /* 7, the first CD-ROM drive once more, is not asked */
 	for (u = 8; u < 23; u++) {
-		while (v < DOCS && (vols[v].unit != NO_UNIT || vols[v].file)) { if (!vols[v].blocks) enter(v, 0); v++; }
+		while (v < DOCS && (vols[v].unit != NO_UNIT || vols[v].image)) { if (!vols[v].blocks) enter(v, 0); v++; }
 		if (v == DOCS) return;
 		vols[v].unit = u < 16 ? u : u - 16;
 		if (!enter(v, u >= 16)) vols[v].unit = NO_UNIT;
 	}
-}
-/* OpenMacProgram DISCARDCHANGES: the layers thrown away; those that a running Mac OS has in use stay. 0: another word */
-int disk_discard(const char *word)
-{
-	u32 i;
-	for (i = 0; "DISCARDCHANGES"[i]; i++) if ((word[i] & 0xDF) != "DISCARDCHANGES"[i]) return 0;
-	if (word[i]) return 0;
-	dos(-948, (u32)(disk_forget() ? "The changes kept for Macintosh volumes were deleted.\n" : "No changes to Macintosh volumes were deleted: there are none, or they are in use.\n"), 0, 0);
-	return 1;
 }
 static const char *disk_open(const struct args *a)
 {
@@ -518,6 +508,10 @@ static int disk_forget(void)
 	} while (again);
 	dos(-90, l, 0, 0);
 	return n;
+}
+void disk_discard(void)
+{
+	dos(-948, (u32)(disk_forget() ? "The changes kept for Macintosh volumes were deleted.\n" : "No changes to Macintosh volumes were deleted: there are none, or they are in use.\n"), 0, 0);      /* PutStr */
 }
 const struct part disk_part = { disk_open, 0, disk_tick, disk_close };
 

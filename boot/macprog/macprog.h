@@ -52,7 +52,7 @@ extern void *SysBase, *DOSBase, *IntuitionBase, *GfxBase;
 
 /* the command: UNIT [SECONDS [UNIT2 [KEEP]]] for tests (units of macscsi.device, the run's length, when the image is kept; test is 1), or files: their
  * names, 0 behind the last, from the Shell (there also behind the numbers) or from the Workbench (there with the whole path) */
-struct args { u32 unit, secs, unit2, keep, test; char **files; };
+struct args { u32 unit, secs, unit2, keep, test, discard; char **files; };
 
 /* A part: what main.c calls of a file, in the host process.
  * open:  AmigaOS's side; the Mac's memory is not there yet
@@ -96,6 +96,7 @@ int rom_prepare(void);
 extern u32 ram_base, ram_size, ram_blocks;               /* the Mac's RAM: start, bytes (without the picture), blocks of 256 KB with the picture */
 extern u8 mac_task[];
 void mlog(const char *f, ...);                           /* %s %d %x; from both tasks */
+void lflush(void);                                       /* what is logged so far goes out; host process */
 s32 host_call(s32 (*fn)(u32 *a), u32 *a);                /* a gate: fn(a) in the host process, the Mac task waits for its answer */
 void host_idle(void);                                    /* a gate: nothing to do until the next tick or input */
 /* the end of the Mac OS, all of it given back. From a gate mac_end does not come back; from a part's tick or a function under host_call the end follows.
@@ -108,8 +109,10 @@ extern volatile u32 host_ticks;
 
 /* find.c */
 extern u32 rom_from;                                     /* the ROM's address */
+struct image;
+s32 image_read(const struct image *m, u32 off, u32 len, u32 to);      /* find.c, of an image file; 0: read. Host process */
 /* disk.c. A drive of the Mac OS: its number there is DRIVE + its place. Place 0 is the volume the Mac OS starts from (find.c: a unit of macscsi.device, or
- * an image file and NO_UNIT), 1 to DOCS - 1 the other Mac volumes, DOCS the image Documents; a place with 0 blocks is empty and free for another kind of drive.
+ * an open image file and NO_UNIT; blocks 0: disk.c looks for the volume itself), 1 to DOCS - 1 the other Mac volumes, DOCS the image Documents; a place with 0 blocks is empty and free for another kind of drive.
  * Only the drive at DOCS is written; of the others the first block (off, of 512 bytes) and the blocks are read, and what the Mac OS writes goes into a layer. */
 #define VOLS    16
 #define DOCS    (VOLS - 1)
@@ -117,10 +120,10 @@ extern u32 rom_from;                                     /* the ROM's address */
 #define NO_UNIT 0xFFFFFFFFu
 #define DOCS_UNIT 0xFFFFFFFEu                          /* Documents, where a file's unit is asked for (shell.c) */
 #define KEPT    "SYS:Macintosh"                        /* the drawer of the layers and of Documents */
-extern struct vol { u32 unit; const char *file; u32 off, blocks; } vols[VOLS];
+extern struct vol { u32 unit, off, blocks; struct image *image; } vols[VOLS];
 extern u32 layer_n, disk_n, disk_bytes;                  /* for the log: blocks in the layers, requests, bytes */
 int disk_read(u32 v, u32 off, u32 len, u32 to);          /* host process: bytes as the Mac OS sees them, whole blocks; 0: read */
-int disk_discard(const char *word);                      /* host process, no Mac OS running: the command that throws the layers away; 0: it is another word */
+void disk_discard(void);                                 /* host process: OpenMacProgram DISCARDCHANGES, the layers thrown away but for those in use */
 struct point { u32 place, clean; };
 s32 disk_point(u32 *a), disk_saved(u32 *a);              /* by host_call, from saves.c: all is written that belongs together (struct point); a program has saved a file on place a[0] */
 u32 disk_waits(u32 place);                               /* what the Mac OS has written there since the last point, in blocks */
