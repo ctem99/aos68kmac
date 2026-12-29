@@ -17,6 +17,7 @@ static u8 name[256];
 static u32 pb[32];                        /* a parameter block, 108 bytes at most */
 static struct { struct psn p; u8 name[32]; } started[16]; static u32 nstarted;
 static u8 grace;
+static u8 *who;                           /* the name of what a result is about */
 
 static void zero(void *p, u32 n) { u8 *b = p; while (n--) *b++ = 0; }
 void *memcpy(void *d, const void *s, unsigned long n) { u8 *a = d; const u8 *b = s; while (n--) *a++ = *b++; return d; }
@@ -93,6 +94,7 @@ static int odoc(struct fsspec *doc, struct psn *to, struct desc *ev)
 static int send(struct fsspec *doc, struct psn *to)
 {
 	struct desc ev, reply = { 'null', 0 }; int e;
+	who = doc->name;
 	if ((e = odoc(doc, to, &ev))) return e;
 	e = AESend(&ev, &reply, 0x21, 0, -1, 0, 0);                      /* kAENoReply, kAECanInteract; kAEDefaultTimeout */
 	AEDisposeDesc(&ev);
@@ -103,7 +105,7 @@ static struct { u32 want, least, free; } room;
 static int start(struct fsspec *app, struct fsspec *doc)
 {
 	static u8 lp[44]; struct desc ev = { 0, 0 }, par = { 0, 0 }; struct psn p; s32 e, ref, code, cfrg;
-	room.want = room.least = room.free = 0;
+	room.want = room.least = room.free = 0; who = app->name;
 	if (processes(is_file, app, &p)) { e = doc ? send(doc, &p) : 0; SetFrontProcess(&p); last = p; return e; }
 	if ((ref = FSpOpenResFile(app, 1)) == -1) { e = ResError(); return e == -39 || e == -43 ? NO_CODE : e; }
 	code = Count1Resources('CODE'); cfrg = Count1Resources('cfrg'); CloseResFile(ref);
@@ -167,7 +169,8 @@ static int program_of(struct fsspec *doc, struct fsspec *app)
 /* a document by itself: to its program, which runs already or is launched */
 static int document(struct fsspec *doc)
 {
-	struct fsspec app; struct psn p; u32 sign;
+	static struct fsspec app; struct psn p; u32 sign;
+	who = doc->name;
 	copy(name, doc->name, 64);
 	if (info(doc->vol, doc->dir, 0, name)) return -43;
 	sign = L(pb, 36);
@@ -175,7 +178,7 @@ static int document(struct fsspec *doc)
 	if (!program_of(doc, &app)) return NO_PROGRAM;
 	return start(&app, doc);
 }
-static void result(int e, struct fsspec *f) { gate_result(e, f ? f->name : 0, &room); }
+static void result(int e) { gate_result(e, who, &room); }
 static int is_program(struct fsspec *f)
 {
 	copy(name, f->name, 64);
@@ -186,15 +189,15 @@ static void requests(void)
 {
 	static struct fsspec app, f; int e, have = 0, taken = 0;
 	while (gate_next(0, &rq, 0)) {
-		if (rq.first && have) { if (!taken) result(start(&app, 0), &app); have = 0; }
-		if ((e = find(&f))) { result(e, 0); continue; }
+		if (rq.first && have) { if (!taken) result(start(&app, 0)); have = 0; }
+		if ((e = find(&f))) { who = 0; result(e); continue; }
 		if (is_program(&f)) {
-			if (have && !taken) result(start(&app, 0), &app);
+			if (have && !taken) result(start(&app, 0));
 			app = f; have = 1; taken = 0;
-		} else if (have) { result(start(&app, &f), &f); taken = 1; }
-		else result(document(&f), &f);
+		} else if (have) { result(start(&app, &f)); taken = 1; }
+		else result(document(&f));
 	}
-	if (have && !taken) result(start(&app, 0), &app);
+	if (have && !taken) result(start(&app, 0));
 }
 
 /* the Apple events that come to the Finder's place. aevt odoc and FNDR sope: open these; FNDR shut, rest and aevt quit: every program is asked to quit;
@@ -212,7 +215,7 @@ int apple_event(void *ev, void *reply)
 	}
 	if ((cls == 'aevt' && id == 'odoc') || (cls == 'FNDR' && id == 'sope')) {
 		if (AEGetParamDesc(ev, id == 'sope' ? 'fsel' : '----', 'list', &list)) return -1708;
-		if (!AECountItems(&list, &h)) for (i = 1; i <= h; i++) if (!AEGetNthPtr(&list, i, 'fss ', &t, &n, &f, sizeof f, &n)) result(is_program(&f) ? start(&f, 0) : document(&f), &f);
+		if (!AECountItems(&list, &h)) for (i = 1; i <= h; i++) if (!AEGetNthPtr(&list, i, 'fss ', &t, &n, &f, sizeof f, &n)) result(is_program(&f) ? start(&f, 0) : document(&f));
 		AEDisposeDesc(&list);
 		return 0;
 	}

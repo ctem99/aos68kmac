@@ -6,7 +6,6 @@
 #include <exec/types.h>
 #include <intuition/intuition.h>
 #include <intuition/screens.h>
-#include <workbench/startup.h>
 #include "macprog.h"
 #include "opener/opener.h"
 int latin_to_mac(const char *s, char *out, int max), ci_eq(const char *a, const char *b); void mac_name_to_latin(const u8 *s, int n, char *out, int max);   /* ../macfs/charset.c */
@@ -18,8 +17,7 @@ struct item { u32 unit, group; char path[504]; };   /* unit: of macscsi.device; 
 static struct item items[ITEMS]; static volatile u32 it_in, it_out; static u32 groups;
 static struct hand { struct Message m; u32 n, late; struct item *it; } hand;
 static struct MsgPort *port, *back;
-static struct Message *wbmsg;
-static volatile u8 ready, opened, closing, shown;    /* the application has come up; a program was launched; the end has begun; the screen is in front */
+static volatile u8 up, at, ready, opened, closing, shown;    /* how often the application has come up; it is at a request; its start is done; a program was launched; the end has begun; the screen is in front */
 static volatile u32 idle;
 static u8 active;
 
@@ -66,31 +64,6 @@ static void add(const char *name)            /* from the current directory */
 	if (dos(-402, lock, (u32)i->path, sizeof i->path)) { mlog("to open: %s, unit %d\n", i->path, i->unit); it_in++; }
 	dos(-90, lock, 0, 0);
 }
-static void names(const char *s)             /* the command's: apart by spaces, or in quotes */
-{
-	static char one[504]; u32 n, q;
-	for (;;) {
-		while (*s == ' ' || *s == '\t') s++;
-		if (!*s || *s == '\n') return;
-		q = *s == '"'; s += q;
-		for (n = 0; *s && *s != '\n' && (q ? *s != '"' : *s != ' '); s++) {
-			if (q && *s == '*' && (s[1] == '"' || s[1] == '*')) s++;
-			if (n < sizeof one - 1) one[n++] = *s;
-		}
-		if (*s == '"') s++;
-		one[n] = 0; add(one);
-	}
-}
-const char *shell_first(const char *arg)
-{
-	u32 me = exec(-294, 0, 0, 0, 0);
-	if (L(me + 172)) return arg;               /* pr_CLI */
-	exec(-384, 0, 0, me + 92, 0);
-	wbmsg = (void *)exec(-372, 0, 0, me + 92, 0);
-	return "";
-}
-void shell_last(void) { if (wbmsg) { exec(-132, 0, 0, 0, 0); exec(-378, 0, 0, 0, (u32)wbmsg); } }    /* Forbid stays: the Workbench frees this program */
-int shell_files(void) { return wbmsg && ((struct WBStartup *)wbmsg)->sm_NumArgs > 1; }
 u32 shell_unit(u32 i) { return i < it_in ? items[i].unit : NO_UNIT; }
 
 /* a second start: its files go to the first. 1: taken */
@@ -113,14 +86,9 @@ static int hand_over(void)
 }
 static const char *shell_open(const struct args *a)
 {
-	if (wbmsg) {
-		struct WBStartup *w = (void *)wbmsg; s32 i;
-		for (i = 1; i < w->sm_NumArgs; i++) {
-			u32 old = dos(-126, w->sm_ArgList[i].wa_Lock, 0, 0);
-			add((const char *)w->sm_ArgList[i].wa_Name); dos(-126, old, 0, 0);
-		}
-	} else if (a->files) names(a->files);
+	char **f;
 	if (!a->files) return 0;
+	for (f = a->files; *f; f++) add(*f);
 	if (!it_in) return "";
 	if (hand_over()) { mlog("handed over: %d\n", it_in); return ""; }
 	active = 1;
@@ -150,8 +118,8 @@ static u32 where(const u8 *ext, u32 id, u32 type, u32 b)
 static int cat_node(u32 n) { u32 b = where(vol + 150, 4, 0, n); return b && block(b, node); }
 static const char *lay(void)
 {
-	static const char *const no = "the volume has no Finder"; u32 dir, n, k, i; const u8 *r, *p = 0;
-	if (!block(2, vol) || W(vol) != 0x4244 || !(dir = L(vol + 92))) return "the volume has no System Folder";
+	static const char *const no = "The System Folder of the Macintosh volume has no Finder."; u32 dir, n, k, i; const u8 *r, *p = 0;
+	if (!block(2, vol) || W(vol) != 0x4244 || !(dir = L(vol + 92))) return "The Macintosh volume has no System Folder.";
 	per = L(vol + 20) / 512;
 	if (!cat_node(0)) return no;
 	for (n = L(node + 16); ; ) {                /* from the root to the leaf where the folder's records begin */
@@ -191,7 +159,7 @@ static int next(struct request *q)
 {
 	u32 v, o = 0, i; char *s;
 	if (it_out == it_in) return 0;
-	cur = items[it_out % ITEMS]; it_out++;
+	cur = items[it_out % ITEMS]; it_out++; at = 1;
 	q->first = cur.group != last_group || it_out == 1; last_group = cur.group; q->drive = 0;
 	for (v = 0; v < VOLS; v++) if (vols[v].blocks && vols[v].unit == cur.unit && cur.unit != NO_UNIT) q->drive = DRIVE + v;
 	for (s = cur.path; *s && *s != ':'; s++) ;
@@ -210,9 +178,11 @@ static struct Window *req;
 static void result(s32 e, u32 nm, u32 room)
 {
 	struct say *s = &says[say_in & 7]; const char *l = cn_n ? cn[cn_n - 1] : cur.path; u32 i;
+	at = 0;
 	if (!e) { opened = 1; idle = 0; shown &= ~1; mlog("shell: opened\n"); return; }
 	if (say_in - say_out >= 8) return;
-	s->e = e; s->want = L(room); s->least = L(room + 4); s->free = L(room + 8);
+	s->e = e; s->want = s->least = s->free = 0;
+	if (room) { s->want = L(room); s->least = L(room + 4); s->free = L(room + 8); }
 	if (nm) mac_name_to_latin((const u8 *)nm + 1, B(nm), s->name, sizeof s->name);
 	else { for (i = 0; i < 63 && l[i]; i++) s->name[i] = l[i]; s->name[i] = 0; }
 	mlog("shell: %s: %d (%d, %d, %d)\n", s->name, e, s->want, s->least, s->free);
@@ -222,13 +192,17 @@ void shell_gate(struct gate *g)
 {
 	u32 *r = g->r; char b[64];
 	switch (g->op & 15) {
-	case 0: ready = 1; r[0] = 0; break;
+	case 0:
+		if (at) result(LOST, 0, 0);               /* started again by the Mac OS, after an error of its own in the middle of a request */
+		if (up++) mlog("shell: the opener is up again\n"); else ready = 1;
+		if (up > 5) mac_stop("The program in the Finder's place ends again and again");
+		break;
 	case 1: r[0] = next((struct request *)r[8]); break;
 	case 2: result(r[0], r[8], r[9]); break;
 	case 3: r[0] = it_in == it_out && say_in == say_out && !req; if (r[0]) closing = 1; break;
 	case 4: mac_name_to_latin((const u8 *)r[8] + 1, B(r[8]), b, sizeof b); r[0] = ci_eq(b, (s32)r[0] < 0 ? cur.path : r[0] < cn_n ? cn[r[0]] : ""); break;
 	case 5: idle++; break;
-	case 6: mac_stop("no program is left");
+	case 6: mac_end(E_QUIT, 0);
 	default: mac_stop("a gate word without a meaning");
 	}
 }
@@ -256,6 +230,7 @@ static const char *reason(struct say *s, u32 *a)
 	case NO_CODE: return "\"%s\" has no program code: the file's resource fork is missing or empty.";
 	case NO_VOLUME: return "\"%s\" is not on a volume that the Mac OS has.";
 	case NOT_A_FILE: return "\"%s\" is a drawer or a volume.";
+	case LOST: return "\"%s\" was not opened: the program that opens it had an error.";
 	case ENDED: a[1] = s->want; return "\"%s\" has ended with the error %ld of the Mac OS.";
 	case -108: case -601: a[1] = s->least >> 10; a[2] = s->free >> 10; return s->least ? "\"%s\" needs %ld KB of memory.\nThe Mac OS has %ld KB free." : "There is not enough memory for \"%s\".";
 	case -605: return "\"%s\" needs more memory than its own settings give it.";

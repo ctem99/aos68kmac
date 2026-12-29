@@ -19,6 +19,9 @@ static const struct fix fixes[] = {
 	{ 0x0A3DC, 3, { 0x48E7, 0x1030, 0x2678 }, { 0x4E71, 0x4E71, 0x4E71 } },                  /* ADBOp: a jump to low.S mp_adbop, below */
 	{ 0x01460, 2, { 0x48E7, 0x0420 }, { 0x4E75, 0x4E71 } },                                  /* no waiting for an internal SCSI drive to come up to speed */
 	{ 0x0A29A, 3, { 0x137C, 0x0002, 0x1A00 }, { 0x7161, 0x4E71, 0x4E71 } },                  /* the vertical blank's handler, VIA1's flag: the host's input */
+	{ 0x02720, 3, { 0x48F8, 0xFFFF, 0x0C30 }, { 0x7145, 0x4E71, 0x4E71 } },                  /* SysError, where the System and its Process Manager have not taken it */
+	{ 0x0000A, 2, { 0x4EFA, 0x0080 }, { 0x7146, 0x4E71 } },                                  /* a restart: ROMBase + 10 */
+	{ 0x09E16, 2, { 0x6100, 0x002A }, { 0x7147, 0x4E71 } },                                  /* PowerOff */
 	{ 0x01142, 1, { 0xA000 }, { 0x7103 } },                                                  /* the open of .Sound */
 };
 static void put(u32 at, u32 v) { W(at) = v >> 16; W(at + 2) = v; }
