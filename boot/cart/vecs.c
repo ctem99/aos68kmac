@@ -871,6 +871,7 @@ static __attribute__((noinline, optimize("Os"))) u32 cop_2lc(void) { return cop_
  * is a start with no list before it (cop_st 0) */
 static struct cop_j cop_j[CJ_N];
 static struct cop_s cop_s[CJ_N];
+static u8 cop_jc;                            /* frames in which one can be expected */
 static u16 cop_kl;                           /* cop_keep has made the moves above this line in this frame: the CPU has written since */
 static u8 cop_at_c;                          /* the place on its line of the move that set COPER last (cop_ln) */
 #define COP_JN 8
@@ -888,6 +889,8 @@ static __attribute__((noinline, optimize("Os"))) void cop_next(void)
 	struct cop_j *j;
 	int i;
 	cop_sn = cop_sd = 0;
+	if (!cop_jc) return;
+	cop_jc--;
 	for (j = cop_j; j < cop_j + CJ_N; j++) if (j->n) {
 		j->n--;
 		for (i = cop_sn; i && cop_s[i - 1].line > j->s.line; i--) ;
@@ -1124,6 +1127,7 @@ __attribute__((optimize("Os"))) void cop_go(u32 off)
 		if (cop_sd) { cop_sn = cop_sd = 0; ci_lc = 1; }
 		ci_next = ci_done = 0;
 	} else {
+		cop_jc = 5;
 		if (dma) {                               /* what ran before stopped with the DMA */
 			cop_keep(s.line);
 			while (cop_sd) { cop_del(0); cop_sd--; ci_lc = 1; }
