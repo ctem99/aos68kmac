@@ -13,6 +13,7 @@
 #include "macprog.h"
 #include <exec/execbase.h>
 #include <dos/dosextens.h>
+#include <dos/filehandler.h>
 #include <intuition/intuition.h>
 #include <intuition/screens.h>
 #include <intuition/gadgetclass.h>
@@ -29,9 +30,9 @@ static const char *const text[] = {
 	[NO_READ] = "Not read (read error)", [NO_VOLUME] = "No Macintosh volume", [NO_FILE] = "Image file not found",
 	[T_TITLE] = "Macintosh Software Support", [T_USED] = "Mac OS for Macintosh programs:", [T_KEPT_GONE] = "Mac OS used before not found. Mac OS for Macintosh programs:",
 	[T_NONE] = "No startable Mac OS among the volumes examined:", [T_NOTHING] = "No Macintosh volume found.",
-	[T_NEEDED] = "Required: a System Folder for 68000 Macs on a hard drive, a CD-ROM or an image file",
+	[T_NEEDED] = "Required: System Folder for 68000 Macs (hard drive, CD-ROM, image file)",
 	[T_COLUMNS] = "Volume                          Size  System   State",
-	[T_ROM] = "ROM: version $%x, checksum $%x", [T_ROM_NOT] = "ROM: version $%x, checksum $%x, not supported", [T_ROM_NONE] = "ROM: none of a Macintosh found",
+	[T_ROM] = "ROM: version $%w, checksum $%x", [T_ROM_NOT] = "ROM: version $%w, checksum $%x, not supported", [T_ROM_NONE] = "ROM: none of a Macintosh found",
 	[T_UNIT] = "macscsi.device, unit %d", [T_CD] = "CD-ROM drive",
 	[T_USE] = "_Use", [T_IMAGE] = "_Image File...", [T_AGAIN] = "_Rescan", [T_CANCEL] = "_Cancel", [T_ASL] = "Image File",
 	[T_NO_WINDOW] = "Not opened: the window for the choice of a Mac OS (no memory, or no gadtools.library 37)", [T_NOT_KEPT] = "Not written: ENVARC:MacintoshSystem (%s)",
@@ -39,7 +40,7 @@ static const char *const text[] = {
 
 /* ---- reading a volume */
 struct sys {
-	struct IOStdReq *io; u32 unit, fh;       /* the unit, or the image file's handle */
+	struct IOStdReq *io; u32 unit; struct image *img;        /* the unit, or the image file */
 	u32 start, blocks;                       /* the volume's first block on the medium, its size */
 	u32 made; u8 name[28];                   /* drCrDate and drVN: what a kept choice is known by */
 	u8 vers[32]; u32 num;                    /* the System file's version: its short string, its number */
@@ -208,7 +209,7 @@ static void folder_of(struct sys *s)
 	if (i) { s->why = i == 1 ? NO_SYSTEM : NO_READ; return; }
 	s->why = system_file(s, &f);
 	if (s->why == STARTABLE && !r) s->why = NO_BOOT;
-	/* disk.c reads by a 32-bit offset, dos.library by a signed one */
+	/* disk.c reads by a 32-bit offset, image_dos by a signed one */
 	if (s->why == STARTABLE && s->start + s->blocks > (s->file[0] ? 0x400000u : 0x800000u)) s->why = FAR;
 }
 
@@ -221,15 +222,101 @@ static u32 sys_n;
 static struct MsgPort *port;
 static struct IOStdReq *ios[UNITS];
 static char images[8][256]; static u32 images_n;           /* the image files named, kept ones and new ones */
-static u32 used_fh;                                           /* the taken image file's: open until the end */
+static struct image *used;                                    /* the taken image file: open until the end */
+/* An image file. A seek of the FastFileSystem goes through the file's extension blocks one by one, some 7000 for 256 MB, so its data blocks are looked up once and
+ * read from the drive itself, as drives/drives.c does for hard disk images. The file stays open meanwhile, which keeps others from writing it. Any other
+ * filesystem or block size: by dos.library */
+struct run { u32 at, on; };                                   /* from the file's block at on: the drive's block on, up to the next run's at */
+struct image { u32 fh, blocks, n, max; struct run *run; struct IOStdReq *io; };
+static s32 image_dos(const struct image *m, u32 off, u32 len, u32 to) { return dos(-66, m->fh, off, -1) == -1 || dos(-42, m->fh, to, len) != len ? -36 : 0; }      /* Seek, Read */
+static int drive_read(struct IOStdReq *d, u32 at, u32 n, u32 to)
+{
+	d->io_Command = at >> 23 ? 24 : 2; d->io_Actual = at >> 23; d->io_Offset = at << 9; d->io_Length = n * 512; d->io_Data = (APTR)to;       /* TD_READ64, CMD_READ */
+	return exec(-456, 0, 0, 0, (u32)d) != 0;
+}
+s32 image_read(const struct image *m, u32 off, u32 len, u32 to)
+{
+	u32 b = off / 512, n = len / 512, lo, hi, k;
+	if (!m->run || (off | len) & 511) return image_dos(m, off, len, to);
+	if (b > m->blocks || n > m->blocks - b) return -36;
+	while (n) {
+		for (lo = 0, hi = m->n; hi - lo > 1; ) { k = (lo + hi) / 2; if (m->run[k].at <= b) lo = k; else hi = k; }
+		k = (lo + 1 < m->n ? m->run[lo + 1].at : m->blocks) - b;
+		if (k > n) k = n;
+		if (drive_read(m->io, m->run[lo].on + b - m->run[lo].at, k, to)) return -36;
+		b += k; n -= k; to += k * 512;
+	}
+	return 0;
+}
+static void runs_free(struct image *m)
+{
+	if (m->run) FreeMem(m->run, m->max * sizeof *m->run);
+	if (m->io) { if (m->io->io_Device) exec(-450, 0, 0, 0, (u32)m->io); exec(-660, 0, 0, (u32)m->io, 0); }
+	m->run = 0; m->io = 0; m->n = m->max = 0;
+}
+/* the data blocks: the tables of the file's header block and its extension blocks: longs 77 down, their number in long 2, the next block in long 126 */
+static void runs_make(struct image *m)
+{
+	static u32 b[128], c[128]; struct FileLock *l; struct DosList *dl; struct FileSysStartupMsg *f = 0; struct DosEnvec *e = 0; char name[64];
+	u32 lock = dos(-372, m->fh, 0, 0), key, i, first, seen, size, *own; struct MsgPort *to; const u8 *q;      /* DupLockFromFH */
+	if (!lock) return;
+	l = (void *)(lock << 2); key = l->fl_Key; to = l->fl_Task;
+	for (dl = (void *)dos(-654, 5, 0, 0); (dl = (void *)dos(-690, (u32)dl, 5, 0)); )                          /* LockDosList, NextDosEntry: LDF_DEVICES, LDF_READ */
+		if (dl->dol_Task == to && dl->dol_misc.dol_handler.dol_Startup > 0xFFF) { f = (void *)(dl->dol_misc.dol_handler.dol_Startup << 2); break; }
+	if (f && f->fssm_Environ && f->fssm_Device) {
+		e = (void *)(f->fssm_Environ << 2); q = (u8 *)(f->fssm_Device << 2);
+		for (i = 0; i < q[0] && i < 63; i++) name[i] = q[1 + i];
+		name[i] = 0;
+		if (e->de_TableSize < 16 || e->de_SizeBlock != 128 || e->de_SectorPerBlock != 1 || (e->de_DosType != 0x444F5301 && e->de_DosType != 0x444F5303 && e->de_DosType != 0x444F5305)) e = 0;
+	}
+	if (e) first = e->de_LowCyl * e->de_Surfaces * e->de_BlocksPerTrack;
+	dos(-660, 5, 0, 0);                                                                              /* UnLockDosList */
+	dos(-90, lock, 0, 0);
+	if (!e || !(m->io = (void *)exec(-654, sizeof *m->io, 0, (u32)port, 0))) return;
+	if (lc(SysBase, -444, f->fssm_Unit, f->fssm_Flags, 0, 0, (u32)name, (u32)m->io, 0, 0)) { m->io->io_Device = 0; goto no; }
+	lc(DOSBase, -240, 0, (u32)to, 27, 0, 0, 0, 0, 0);                                                  /* DoPkt: ACTION_FLUSH */
+	for (own = &key, seen = 0, size = 0; *own; own = b + 126) {
+		u32 k = *own;
+		if (drive_read(m->io, first + k, 1, (u32)b) || b[0] != (seen ? 16 : 2) || (!seen && b[1] != k) || b[2] > 72 || b[127] != 0xFFFFFFFD) goto no;       /* T_LIST, T_SHORT; ST_FILE */
+		if (!seen) size = b[81];
+		for (i = 0; i < b[2]; i++, seen++) {
+			u32 on = first + b[77 - i];
+			if (m->n && m->run[m->n - 1].on + seen - m->run[m->n - 1].at == on) continue;
+			if (m->n == m->max) {
+				u32 max = m->max ? m->max * 2 : 256; struct run *new = (void *)AllocMem(max * sizeof *new, 1);
+				if (!new) goto no;
+				for (k = 0; k < m->n; k++) new[k] = m->run[k];
+				if (m->run) FreeMem(m->run, m->max * sizeof *new);
+				m->run = new; m->max = max;
+			}
+			m->run[m->n].at = seen; m->run[m->n++].on = on;
+		}
+	}
+	m->blocks = size / 512;
+	if (!m->n || seen < m->blocks || m->blocks < 3) goto no;
+	/* the same block both ways */
+	if (image_dos(m, 1024, 512, (u32)c) || image_read(m, 1024, 512, (u32)b)) goto no;
+	for (i = 0; i < 128; i++) if (b[i] != c[i]) goto no;
+	mlog("image file: %d blocks in %d runs\n", m->blocks, m->n);
+	return;
+no:
+	runs_free(m);
+}
+static void image_close(struct image *m) { runs_free(m); dos(-36, m->fh, 0, 0); FreeMem(m, sizeof *m); }
+static struct image *image_open(const char *file)
+{
+	struct image *m = (void *)AllocMem(sizeof *m, 0x10001);
+	if (!m) return 0;
+	if (!(m->fh = dos(-30, (u32)file, 1005, 0))) { FreeMem(m, sizeof *m); return 0; }
+	runs_make(m);
+	return m;
+}
 static int blocks_in(const struct sys *s, u32 at, u32 n, u8 *to)
 {
 	struct IOStdReq *d = s->io;
-	if (s->fh) return image_read(s->fh, at * 512, n * 512, (u32)to);
-	d->io_Command = 24; d->io_Actual = at >> 23; d->io_Offset = at << 9; d->io_Length = n * 512; d->io_Data = (APTR)to;       /* TD_READ64 */
-	return exec(-456, 0, 0, 0, (u32)d) != 0;
+	if (s->img) return image_read(s->img, at * 512, n * 512, (u32)to);
+	return drive_read(d, at, n, (u32)to);
 }
-s32 image_read(u32 fh, u32 off, u32 len, u32 to) { return dos(-66, fh, off, -1) == -1 || dos(-42, fh, to, len) != len ? -36 : 0; }      /* Seek, Read */
 /* the volumes of one medium into the list: those of its partition map, or the one that it is; m: the medium, the rest of it empty */
 static u32 medium(const struct sys *m, int whole)
 {
@@ -263,7 +350,7 @@ no:
 static void media_close(void)
 {
 	u32 i;
-	for (i = 0; i < sys_n; i++) if (all[i].fh && all[i].fh != used_fh && (!i || all[i].fh != all[i - 1].fh)) dos(-36, all[i].fh, 0, 0);
+	for (i = 0; i < sys_n; i++) if (all[i].img && all[i].img != used && (!i || all[i].img != all[i - 1].img)) image_close(all[i].img);
 	sys_n = 0;
 	for (i = 0; i < UNITS; i++) if (ios[i]) { exec(-450, 0, 0, 0, (u32)ios[i]); exec(-660, 0, 0, (u32)ios[i], 0); ios[i] = 0; }
 }
@@ -274,10 +361,10 @@ static void image_add(const char *file, int whole)
 	for (i = 0; i < sys_n; i++) if (all[i].file[0]) { const char *a = file, *b = all[i].file; while (*a && *a == *b) a++, b++; if (*a == *b) return; }
 	if (sys_n >= MANY) return;
 	m.unit = NO_UNIT; copy_text(m.file, file, sizeof m.file);
-	m.fh = dos(-30, (u32)m.file, 1005, 0);
-	if (m.fh && medium(&m, whole)) return;
-	if (m.fh) dos(-36, m.fh, 0, 0);
-	all[sys_n] = m; all[sys_n].why = m.fh ? NO_VOLUME : NO_FILE; all[sys_n++].fh = 0;
+	m.img = image_open(m.file);
+	if (m.img && medium(&m, whole)) return;
+	if (m.img) image_close(m.img);
+	all[sys_n] = m; all[sys_n].why = m.img ? NO_VOLUME : NO_FILE; all[sys_n++].img = 0;
 }
 
 /* ---- the choice, kept in ENVARC:MacintoshSystem, a line each: "SYSTEM=" the volume's date in hexadecimal and its name, "PLACE=" its unit or image file,
@@ -362,7 +449,7 @@ static struct sys *kept_one(void)              /* the kept choice, where it was 
 static void take(const struct sys *s)
 {
 	mlog("Mac OS: volume %s, System %s, unit %d, block %d of %s\n", s->name + 1, s->vers + 1, s->unit, s->start, s->file[0] ? s->file : "macscsi.device");
-	vols[0].unit = s->unit; vols[0].file = used_fh = s->fh; vols[0].off = s->start * 512; vols[0].blocks = s->blocks;
+	vols[0].unit = s->unit; vols[0].file = used = s->img; vols[0].off = s->start * 512; vols[0].blocks = s->blocks;
 }
 /* the ROM: the machine's own, where this port runs (macscsi.device is its). */
 static void rom_look(void)
@@ -377,7 +464,7 @@ static void rom_look(void)
 /* ---- the window: the volumes with what was read of them; one is chosen */
 #define GT(o, d, a0, a1, a2, a3)  lc(GadToolsBase, o, d, 0, 0, 0, (u32)(a0), (u32)(a1), (u32)(a2), (u32)(a3))
 #define IN(o, d, a0, a1, a2, a3)  lc(IntuitionBase, o, d, 0, 0, 0, (u32)(a0), (u32)(a1), (u32)(a2), (u32)(a3))
-#define COLS 72
+#define COLS 75
 #define ROWS 8
 enum { G_LIST = 1, G_USE, G_IMAGE, G_AGAIN, G_CANCEL };
 static void *GadToolsBase;
@@ -406,10 +493,15 @@ static void set(struct Gadget *g, u32 tag, u32 v, u32 tag2, u32 v2)
 	struct TagItem t[3] = { { tag, v }, { tag2, v2 }, { TAG_END, 0 } };
 	GT(-42, 0, g, win, 0, t);
 }
-static void format(char *d, const char *f, u32 a, u32 b)     /* %x, %d */
+static void format(char *d, const char *f, u32 a, u32 b)     /* %x: 8 hexadecimal digits, %w: 4; %d */
 {
-	u32 v[2] = { a, b }, n = 0;
-	for (; *f; f++) if (*f == '%') d = number(d, v[n++], *++f == 'x' ? 16 : 10); else *d++ = *f;
+	u32 v[2] = { a, b }, n = 0; s32 k;
+	for (; *f; f++) {
+		if (*f != '%') { *d++ = *f; continue; }
+		if (*++f == 'd') d = number(d, v[n], 10);
+		else for (k = *f == 'x' ? 28 : 12; k >= 0; k -= 4) *d++ = "0123456789ABCDEF"[v[n] >> k & 15];
+		n++;
+	}
 	*d = 0;
 }
 static int startable(void) { u32 i; int n = 0; for (i = 0; i < sys_n; i++) n += all[i].why == STARTABLE; return n; }
@@ -448,13 +540,14 @@ static void busy(int on)
 static void list_off(void) { set(g_list, GTLV_Labels, ~0u, TAG_IGNORE, 0); }
 static void ask_image(void)
 {
-	void *AslBase = (void *)exec(-552, 37, 0, 0, (u32)"asl.library"); struct FileRequester *fr; static char path[256]; u32 was = sys_n;
+	void *AslBase = (void *)exec(-552, 37, 0, 0, (u32)"asl.library"); struct FileRequester *fr; static char path[256]; u32 was = sys_n, lock;
 	struct TagItem t[] = { { ASLFR_Window, (u32)win }, { ASLFR_TitleText, (u32)text[T_ASL] }, { TAG_END, 0 } };
 	if (!AslBase) return;
 	if ((fr = (void *)lc(AslBase, -48, ASL_FileRequest, 0, 0, 0, (u32)t, 0, 0, 0))) {
 		if (lc(AslBase, -60, 0, 0, 0, 0, (u32)fr, 0, 0, 0) && fr->fr_File[0]) {
 			copy_text(path, (char *)fr->fr_Drawer, sizeof path);
 			if (dos(-882, (u32)path, (u32)fr->fr_File, sizeof path)) {                         /* AddPart */
+				if ((lock = dos(-84, (u32)path, -2, 0))) { dos(-402, lock, (u32)path, sizeof path); dos(-90, lock, 0, 0); }      /* Lock, NameFromLock: the whole path; UnLock */
 				list_off(); busy(1); image_name(path); image_add(path, 1); busy(0);
 				show(sys_n > was ? (s32)was : cur);
 			}
@@ -477,14 +570,14 @@ static const char *choose(int gone, struct sys **to)     /* *to: the chosen one,
 	ng.ng_TextAttr = &topaz8; ng.ng_VisualInfo = vi; ng.ng_LeftEdge = x; ng.ng_Width = COLS * 8 + 4; ng.ng_Height = 10;
 	{
 		struct TagItem t0[] = { { GTTX_Text, (u32)"" }, { TAG_END, 0 } }, t1[] = { { GTTX_Text, (u32)rom }, { TAG_END, 0 } }, t2[] = { { GTTX_Text, (u32)text[T_NEEDED] }, { TAG_END, 0 } },
-			t3[] = { { GTTX_Text, (u32)text[T_COLUMNS] }, { TAG_END, 0 } }, tl[] = { { GTLV_ShowSelected, 0 }, { TAG_END, 0 } }, tb[] = { { GT_Underscore, '_' }, { TAG_END, 0 } };
+			t3[] = { { GTTX_Text, (u32)text[T_COLUMNS] }, { TAG_END, 0 } }, tl[] = { { GTLV_ShowSelected, 0 }, { LAYOUTA_SPACING, 1 }, { TAG_END, 0 } }, tb[] = { { GT_Underscore, '_' }, { TAG_END, 0 } };
 		if (rom_from) format(rom, text[rom_version ? T_ROM : T_ROM_NOT], W(rom_from + 8), L(rom_from)); else copy_text(rom, text[T_ROM_NONE], sizeof rom);
 #define MK(k, t) g = (void *)GT(-30, k, g, &ng, t, 0)
 		ng.ng_TopEdge = y; MK(TEXT_KIND, t0); g_head = g; y += 12;
 		ng.ng_TopEdge = y; MK(TEXT_KIND, t2); y += 10;
 		ng.ng_TopEdge = y; MK(TEXT_KIND, t1); y += 14;
 		ng.ng_LeftEdge = x + 4; ng.ng_TopEdge = y; MK(TEXT_KIND, t3); ng.ng_LeftEdge = x; y += 10;
-		ng.ng_TopEdge = y; ng.ng_Height = ROWS * 8 + 4; ng.ng_GadgetID = G_LIST; MK(LISTVIEW_KIND, tl); g_list = g; y += ROWS * 8 + 4 + 14;
+		ng.ng_TopEdge = y; ng.ng_Height = ROWS * 9 + 4; ng.ng_GadgetID = G_LIST; MK(LISTVIEW_KIND, tl); g_list = g; y += ROWS * 9 + 4 + 14;
 		ng.ng_TopEdge = y; ng.ng_Height = 10; ng.ng_GadgetID = 0; MK(TEXT_KIND, t0); g_place = g; y += 13;
 		ng.ng_TopEdge = y; ng.ng_Height = 14; ng.ng_Width = 120; ng.ng_Flags = PLACETEXT_IN;
 		for (i = 0; i < 4; i++) { ng.ng_LeftEdge = x + i * (COLS * 8 + 4 - 120) / 3; ng.ng_GadgetText = (u8 *)text[T_USE + i]; ng.ng_GadgetID = G_USE + i; MK(BUTTON_KIND, tb); if (!i) g_use = g; }
@@ -502,7 +595,7 @@ static const char *choose(int gone, struct sys **to)     /* *to: the chosen one,
 		bad = 0;
 		GT(-84, 0, win, 0, 0, 0);                                                          /* GT_RefreshWindow */
 		show(gone ? -2 : -1);
-		mlog("choice: %d volumes, %d startable\n", sys_n, startable());
+		mlog("choice: %d volumes, %d startable\n", sys_n, startable()); lflush();
 		while (!done) {
 			exec(-384, 0, 0, (u32)win->UserPort, 0);                                   /* WaitPort */
 			while (!done && (m = (void *)GT(-72, 0, win->UserPort, 0, 0, 0))) {
@@ -577,9 +670,9 @@ static const char *find_open(const struct args *a)
 }
 static void find_close(void)
 {
+	if (used) image_close(used);
 	if (all) FreeMem(all, MANY * sizeof *all);
 	if (port) exec(-672, 0, 0, (u32)port, 0);
-	if (used_fh) dos(-36, used_fh, 0, 0);
-	all = 0; port = 0; used_fh = 0;
+	all = 0; port = 0; used = 0;
 }
 const struct part find_part = { find_open, 0, 0, find_close };

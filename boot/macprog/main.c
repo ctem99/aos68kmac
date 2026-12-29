@@ -48,7 +48,7 @@ void mlog(const char *f, ...)
 		}
 	}
 }
-static void lflush(void)
+void lflush(void)
 {
 	static char line[256]; u32 n = 0;
 	while (lout != lin) {

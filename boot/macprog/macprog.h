@@ -92,6 +92,7 @@ int rom_prepare(void);
 extern u32 ram_base, ram_size, ram_blocks;               /* the Mac's RAM: start, bytes (without the picture), blocks of 256 KB with the picture */
 extern u8 mac_task[];
 void mlog(const char *f, ...);                           /* %s %d %x; from both tasks */
+void lflush(void);                                       /* what is logged so far goes out; host process */
 s32 host_call(s32 (*fn)(u32 *a), u32 *a);                /* a gate: fn(a) in the host process, the Mac task waits for its answer */
 void host_idle(void);                                    /* a gate: nothing to do until the next tick or input */
 /* the end of the Mac OS, all of it given back. From a gate mac_end does not come back; from a part's tick or a function under host_call the end follows.
@@ -103,12 +104,13 @@ extern volatile u32 host_ticks;
 
 /* find.c */
 extern u32 rom_from;                                     /* the ROM's address */
-s32 image_read(u32 fh, u32 off, u32 len, u32 to);        /* of an image file; 0: read */
-/* disk.c. A volume: its unit or its image file's handle (find.c; NO_UNIT, 0: none), its first byte and its blocks (find.c, or disk.c where only the unit is named; 0: none); its drive number on the Mac is DRIVE + its place */
+struct image;
+s32 image_read(const struct image *m, u32 off, u32 len, u32 to);      /* of an image file; 0: read. Host process */
+/* disk.c. A volume: its unit or its image file (find.c; NO_UNIT, 0: none), its first byte and its blocks (find.c, or disk.c where only the unit is named; 0: none); its drive number on the Mac is DRIVE + its place */
 #define VOLS    2
 #define DRIVE   5
 #define NO_UNIT 0xFFFFFFFFu
-extern struct vol { u32 unit, off, blocks, file; } vols[VOLS];
+extern struct vol { u32 unit, off, blocks; struct image *file; } vols[VOLS];
 extern u32 layer_n, disk_n, disk_bytes;                  /* for the log: blocks in the layer, requests, bytes */
 /* screen.c. fb_w to fb_bpr are set by its open; main.c takes fb_bpr * fb_h bytes for the picture and sets fb_base before start */
 extern u32 fb_base, fb_w, fb_h, fb_bpr;
