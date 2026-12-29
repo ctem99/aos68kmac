@@ -308,6 +308,13 @@ l6_disp:
 	move.l	16(%sp), %a0			/* it goes on standing there (vecs.c stop_hold) */
 	btst	#5, (%a0)
 	beq.s	.Ldone
+	move.l	2(%a0), %a1
+	move.w	%a1, %d0
+	and.w	#0x0FFC, %d0
+	beq.s	1f				/* the word before it lies in another page */
+	cmp.w	#0x4E72, -4(%a1)
+	bne.s	.Ldone
+1:
 	move.l	%a0, -(%sp)
 	jsr	stop_hold
 	addq.l	#4, %sp
