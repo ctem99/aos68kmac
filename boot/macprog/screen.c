@@ -43,7 +43,7 @@ static const char *screen_open(const struct args *a)
 {
 	char v[32]; const char *s = v; struct Screen *wb; u32 w = 0, h = 0, bits = 0, wid = NOID, card = 0, wbh = 0, var[11] = { 0, (u32)"MacPrograms/Screen", (u32)v, 31 };
 	(void)a;
-	if (!IntuitionBase || !GfxBase) return "no intuition.library 37";
+	if (!IntuitionBase || !GfxBase) return "";
 	if ((s32)lcr(DOSBase, -906, var) > 0) { w = num(&s); h = num(&s); bits = num(&s); }                              /* GetVar */
 	if ((wb = (void *)intui(-510, 0, 0, (u32)"Workbench", 0))) {                    /* LockPubScreen */
 		wid = gfx(-792, 0, 0, (u32)&wb->ViewPort, 0);                           /* GetVPModeID */
@@ -202,12 +202,12 @@ static const char *screen_start(void)
 	if (P96) t[0].ti_Data = p96_id(id, 0);
 	none = (u16 *)AllocMem(16, 0x10002);
 	line = (u32 *)AllocMem(fb_w * LINES, 0);
-	if (!none || !line || !changes_open()) return "no memory for the screen";
+	if (!none || !line || !changes_open()) return "There is not enough free memory for the screen.";
 	scr = (void *)intui(-612, 0, 0, 0, (u32)t);
-	if (!scr) return "no screen";
-	if (!P96 && ((struct Library *)GfxBase)->lib_Version >= 39 && !(gfx(-960, 0, 12, (u32)scr->RastPort.BitMap, 0) & 8)) return "a screen without bitplanes";      /* GetBitMapAttr BMA_FLAGS, BMF_STANDARD */
+	if (!scr) return "The screen for Macintosh programs could not be opened.";
+	if (!P96 && ((struct Library *)GfxBase)->lib_Version >= 39 && !(gfx(-960, 0, 12, (u32)scr->RastPort.BitMap, 0) & 8)) return "This screen mode cannot be drawn on.";      /* GetBitMapAttr BMA_FLAGS, BMF_STANDARD */
 	w[0].ti_Data = (u32)scr;
-	if (!(mac_window = (void *)intui(-606, 0, 0, 0, (u32)w))) return "no window";
+	if (!(mac_window = (void *)intui(-606, 0, 0, 0, (u32)w))) return "The window for Macintosh programs could not be opened.";
 	lc(IntuitionBase, -270, 1, 16, 0, 0, (u32)mac_window, (u32)none, 0, 0);                  /* SetPointer: the Mac draws its own */
 #ifdef DRAWTIME
 	TB = (void *)exec(-276, 0, 0, (u32)SysBase + 350, (u32)"timer.device");
