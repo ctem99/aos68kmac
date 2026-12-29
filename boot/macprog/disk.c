@@ -16,14 +16,14 @@ u32 disk_n, disk_bytes, layer_n;
 static struct MsgPort *port; static u32 window;
 
 /* ---- blocks in memory: those of the layers, and those on their way into Documents ---- */
-struct ent { struct ent *next, *later; u32 key, pos, next_pos, *d; u8 fresh, cover; };   /* pos: the block's place in the layer's file, 0 none; fresh: since the last point */
+struct ent { struct ent *next, *later; u32 key, pos, next_pos, *d; u8 fresh, cover, used; };   /* pos: the block's place in the layer's file, 0 none; fresh: since the last point */
 #define KEY(v, b) ((v) << 28 | (b))
 #define LH 4096
 #define SLAB 126
 static struct ent *lh[LH], *spare;
 static struct slab { struct slab *next; struct ent e[SLAB]; } *slabs;
 static u32 held;                                         /* blocks with their contents in memory */
-#define HELD_MAX  4096                                   /* 2 MB: above it those that a file holds as well are given back */
+#define HELD_MAX  4096                                   /* 2 MB: above it those that a file holds as well are given back, the ones not used lately first (spill) */
 #define FRESH_MAX 1800                                   /* blocks of one volume that wait for a point; the file of Documents takes these at once */
 
 /* a volume's own state */
@@ -46,7 +46,7 @@ static struct ent *ent(u32 key)
 		for (i = 0; i < SLAB; i++) { s->e[i].next = spare; spare = &s->e[i]; }
 	}
 	l = spare; spare = l->next;
-	l->key = key; l->pos = 0; l->d = 0; l->fresh = l->cover = 0; l->later = 0;
+	l->key = key; l->pos = 0; l->d = 0; l->fresh = l->cover = l->used = 0; l->later = 0;
 	l->next = lh[key & (LH - 1)]; lh[key & (LH - 1)] = l;
 	st[key >> 28].n++; layer_n++;
 	return l;
@@ -61,6 +61,14 @@ static void drop(struct ent *e)
 	let_go(e); e->next = spare; spare = e;
 }
 static int hold(struct ent *e) { if (e->d) return 1; if (!room() || !(e->d = (u32 *)AllocMem(512, 1))) return 0; held++; return 1; }
+/* Blocks that the layers' files hold too are given back, in turn; one used since the last turn stays for this one. The Mac OS reads the catalog and the
+ * bitmap again and again, and each read from the file is a seek through all its blocks of block numbers */
+static void spill(void)
+{
+	static u32 at; u32 k; struct ent *e;
+	for (k = 0; k < 2 * LH && held > HELD_MAX; k++, at = (at + 1) & (LH - 1))
+		for (e = lh[at]; e; e = e->next) if (e->d && e->pos && !e->fresh && !e->cover) { if (e->used) e->used = 0; else let_go(e); }
+}
 static void copy(void *d, const void *s, u32 n) { exec(-624, n, 0, s, (u32)d); }
 
 /* ---- reading a volume ---- */
@@ -127,12 +135,20 @@ static int base_read(u32 v, u32 b, u32 n, u8 *to)
 }
 static int look(u32 v, u32 b, u32 n, u8 *to)
 {
-	struct ent *e; u32 i; int r = base_read(v, b, n, to);
+	struct ent *e, *f; u32 i, k; int r = base_read(v, b, n, to);
 	if (r) return r;
-	if (st[v].n) for (i = 0; i < n; i++) if ((e = find(KEY(v, b + i)))) {
-		if (e->d) copy(to + i * 512, e->d, 512);
-		else if (jr_io(st[v].j.fh, 0, e->pos, to + i * 512, 1)) return -36;
+	if (st[v].n) for (i = 0; i < n; i += k) {
+		k = 1;
+		if (!(e = find(KEY(v, b + i)))) continue;
+		if (e->d) { copy(to + i * 512, e->d, 512); e->used = 1; continue; }
+		while (i + k < n && (f = find(KEY(v, b + i + k))) && !f->d && f->pos == e->pos + k) k++;      /* one behind the other in the file: one request */
+		if (jr_io(st[v].j.fh, 0, e->pos, to + i * 512, k)) return -36;
+		if (k <= 8) for (r = 0; r < (int)k; r++) if ((f = find(KEY(v, b + i + r))) && hold(f)) { copy(f->d, to + (i + r) * 512, 512); f->used = 1; }
 	}
+	spill();
+	/* The layer ends with a point, at which all structures of the volume were written: its master directory block says so (drAtrb, bit 8: unmounted properly).
+	 * Without that the Mac OS examines the volume when it starts, and after an installer's 6,400 blocks in the layer it did not come up again */
+	if (v != DOCS && b <= 2 && b + n > 2 && find(KEY(v, 2))) W((u32)to + (2 - b) * 512 + 10) |= 0x0100;
 	shell_lay(v, b, n, (u32)to);                         /* the opener in the Finder's place: read, never written */
 	pic_wrote((u32)to, n * 512);
 	return 0;
@@ -252,22 +268,30 @@ static int layer_write(u32 v, u32 point, u32 clean)
 static void aged(u32 v, int gone)           /* the fresh blocks are none any more */
 {
 	struct st *s = &st[v]; struct ent *e, *n;
-	for (e = s->first; e; e = n) { n = e->later; e->later = 0; e->fresh = e->cover = 0; if (gone) drop(e); else if (held > HELD_MAX) let_go(e); }
+	for (e = s->first; e; e = n) { n = e->later; e->later = 0; e->fresh = e->cover = 0; if (gone) drop(e); }
 	s->first = s->last = 0; s->fresh = 0;
+	spill();
 }
-/* the blocks that count alone into a new file, when they are less than half of it */
+/* the blocks that count alone into a new file, when they are less than half of it. In the order of the file: a seek of the filesystem to a place before the
+ * last one goes through the file's blocks of block numbers from the start, and 14,000 of them stopped an installer for minutes */
 static void layer_pack(u32 v)
 {
-	struct st *s = &st[v]; struct jr n; struct ent *e; u32 i, k = 0, bad, end = s->j.at, live = 0;
+	struct st *s = &st[v]; struct jr n, r = s->j; struct ent *e; u32 i, k = 0, g, bad = 0, end = s->j.at, live = 0, done = 0, *b;
 	for (i = 0; i < LH; i++) for (e = lh[i]; e; e = e->next) if (e->key >> 28 == v && e->pos) live++;
-	if (!live || end < s->j.size / 2 || end < live * 2 || layer_next(s, &n, live * 2 < 2048 ? 2048 : live * 2)) return;
-	n.gen++; jr_first(&n);
-	for (bad = i = 0; i < LH && !bad; i++) for (e = lh[i]; e && !bad; e = e->next) if (e->key >> 28 == v && e->pos) {
-		gb[5 + k] = e->key & 0xFFFFFFF; bad = jr_io(s->j.fh, 0, e->pos, gb + 128 + k * 128, 1);
-		e->next_pos = n.at + 1 + k;
-		if (++k == JR_MAX && !bad) { bad = jr_put(&n, gb, k, 0); k = 0; }
+	if (!live || end < s->j.size / 2 || end < live * 2 || !(b = (u32 *)AllocMem(JR_BUF, 1))) return;
+	if (layer_next(s, &n, live * 2 < 2048 ? 2048 : live * 2)) { FreeMem(b, JR_BUF); return; }
+	n.gen++; jr_first(&n); jr_first(&r);
+	while (r.at < end && !bad) {
+		g = r.at + 1;
+		if (!jr_next(&r, b) || (r.whole && b[1] && jr_io(r.fh, 0, g, b + 128, b[1]))) { bad = 1; break; }
+		for (i = 0; i < b[1] && !bad; i++) if ((e = find(KEY(v, b[5 + i]))) && e->pos == g + i) {
+			gb[5 + k] = b[5 + i]; copy(gb + 128 + k * 128, b + 128 + i * 128, 512);
+			e->next_pos = n.at + 1 + k; done++;
+			if (++k == JR_MAX) { bad = jr_put(&n, gb, k, 0); k = 0; }
+		}
 	}
-	if (!bad) bad = jr_put(&n, gb, k, 1);
+	FreeMem(b, JR_BUF);
+	if (!bad) bad = done != live || jr_put(&n, gb, k, 1);
 	if (!bad) { jr_flush(n.fh); bad = jr_header(&n); }
 	if (bad) { dos(-36, n.fh, 0, 0); dos(-72, (u32)n.name, 0, 0); return; }
 	for (i = 0; i < LH; i++) for (e = lh[i]; e; e = e->next) if (e->key >> 28 == v && e->pos) e->pos = e->next_pos;
@@ -353,7 +377,7 @@ static int write(u32 v, u32 b, u32 n, const u8 *from)
 			relieve(v);
 			if (!(e = ent(KEY(v, b + i))) || !hold(e)) { if (e && !e->fresh && !e->pos) drop(e); return -34; }   /* dskFulErr */
 		}
-		copy(e->d, from + i * 512, 512);
+		copy(e->d, from + i * 512, 512); e->used = 1;
 		if (!e->fresh) { e->fresh = 1; e->later = 0; if (s->last) s->last->later = e; else s->first = e; s->last = e; s->fresh++; }
 	}
 	s->quiet = 0; s->tried = 0; s->idle = 0; s->mdb = b + n == 3 || b + n >= vols[v].blocks - 1;
@@ -378,6 +402,7 @@ s32 disk_saved(u32 *a)
 	return 0;
 }
 u32 disk_waits(u32 v) { return st[v].idle ? 0 : st[v].fresh + st[v].loose; }
+u32 disk_base(u32 v) { return st[v].base; }
 u32 disk_state(u32 v) { return (st[v].user ? DS_USER : 0) | (st[v].lost ? DS_LOST : 0) | (st[v].old ? DS_OLD : 0); }
 
 /* ---- the drives found ---- */

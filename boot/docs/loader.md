@@ -22,7 +22,7 @@ Stage 1, gate, stage 2, other Macs, Mac disk driver, restart, expected serial ou
 
 | Requirement | Extent |
 |---|---|
-| Machine | Quadra 800, Quadra 610 or 650, Centris 610 or 650 (Gestalt machine types 35, 53, 36, 52, 30); every other Mac: message, return to the ROM ("Other Macs") |
+| Machine | Quadra 800, Quadra 610 or 650, Centris 610 or 650 (Gestalt machine types 35, 53, 36, 52, 30; 51 and 59, two more numbers of the same board in the ROM's table, not tested); every other Mac: message, return to the ROM ("Other Macs") |
 | RAM | at least 8 MB: chip RAM, the 1 MB block and fast RAM (memory.md "Memory layout") |
 | Image file name | HDxy_512.hda: SCSI ID x, LUN y, 512-byte sectors (BlueSCSI naming); installer CD: CDx at the beginning; x: 0 to 6 ("SCSI ID of the startup disk") |
 | Floppy drive | empty |

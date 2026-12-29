@@ -114,6 +114,7 @@ Documents: boot/docs/devices.md, boot/docs/drives.md, boot/docs/cd-hfs.md, boot/
 | Function | Extent |
 |---|---|
 | macscsi.device | hard drives, removable drives, CD-ROM drives, BlueSCSI images; 64-bit commands, HD_SCSICMD; 512-byte requests on drives with larger blocks |
+| AmigaDOS partitions | up to 4 GB each, at any place on a hard drive of up to 2 TB |
 | Disk image files | up to four HDF files as units, with one partition or a Rigid Disk Block; mounted before DOS starts |
 | Folder disks | a drawer of a mounted volume as a separate volume |
 | System folders | several AmigaOS installations in drawers of one partition, one of them started |

@@ -2,8 +2,8 @@
 "Installer", Partitions and Sizes) and the drive's image from the Mac part and the partitions' volumes. wrapper.py and mkdisk.py build with it, the
 window aos68kmac shows and sets sizes with it.
 
-The first partition starts at the first whole MB after the Mac part, each is a whole number of MB, all lie below 4 GB (the FFS in Kickstart
-has 32-bit byte offsets). MB: 1,048,576 bytes, 2048 blocks."""
+The first partition starts at the first whole MB after the Mac part, each is a whole number of MB, anywhere on the drive and none larger than
+4 GB (the FFS in Kickstart has 32-bit byte offsets; ../boot/partunit.h). MB: 1,048,576 bytes, 2048 blocks."""
 import os, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -13,7 +13,7 @@ from hosttool import Refused
 
 B, MB = 512, 2048                                  # bytes of a block, blocks of a MB
 EMPTY_MB = 2                                       # the smallest empty partition (installer.c EMPTY_MB)
-LIMIT_MB = 4095                                    # the end of the last partition (installer.c room_mb)
+PART_MB = 4095                                     # the largest partition: 4 GB, 1 MB less (installer.c PART_MB)
 LEAST_DRIVE, MOST_DRIVE = 32, 65536                # MB of a drive: the installer takes none below 32
 WORK, MAC = 'Work', 'Macintosh'
 CHUNK = 1 << 20
@@ -43,12 +43,12 @@ class Part:
     def default(self):
         """twice the files plus 100 MB, in 10 MB steps (installer.c default_mb)"""
         if self.full: return self.least
-        return EMPTY_MB if self.blocks is None else (2 * -(-(self.cd or self.blocks) // MB) + 100 + 9) // 10 * 10
+        return EMPTY_MB if self.blocks is None else max(self.least, min(PART_MB, (2 * -(-(self.cd or self.blocks) // MB) + 100 + 9) // 10 * 10))
 
 
 def room(drive, first):
     """MB of a drive of that size for partitions, the first of which starts at MB first (installer.c room_mb)"""
-    return max(0, min(drive, LIMIT_MB) - first)
+    return max(0, drive - first)
 
 
 def left(parts, drive, first):
@@ -57,14 +57,14 @@ def left(parts, drive, first):
 
 
 def propose(parts, drive, first):
-    """the sizes at the start (installer.c auto_sizes): the default ones for the Workbench partitions and the rest in equal parts for Work;
-    where that is too much, the smallest ones and a part of the rest, as large as what each lacks"""
+    """the sizes at the start (installer.c auto_sizes): the default ones for the Workbench partitions and the rest in equal parts for Work,
+    none above PART_MB; where that is too much, the smallest ones and a part of the rest, as large as what each lacks"""
     have, want, least = room(drive, first), sum(p.default for p in parts), sum(p.least for p in parts)
     works = sum(p.blocks is None for p in parts)
     rest = max(0, have - want)
     for p in parts:
         if p.blocks is None:
-            p.mb = p.least + rest // works
+            p.mb = min(PART_MB, p.least + rest // works)
             rest -= rest // works
             works -= 1
         elif want <= have: p.mb = p.default
@@ -73,9 +73,9 @@ def propose(parts, drive, first):
 
 
 def fit(parts, drive, first, last=None):
-    """Fit Sizes (installer.c fit_sizes): too small ones get the smallest size; what is too much is taken from Work, then from the others, from last,
+    """Fit Sizes (installer.c fit_sizes): too small ones get the smallest size, too large ones PART_MB; what is too much is taken from Work, then from the others, from last,
     whose size was set last, at the end"""
-    for p in parts: p.mb = max(p.mb, p.least)
+    for p in parts: p.mb = max(min(p.mb, PART_MB), p.least)
     over = -left(parts, drive, first)
     order = [p for p in reversed(parts) if p.blocks is None and p is not last] + [p for p in reversed(parts) if p.blocks is not None and p is not last]
     for p in order + ([last] if last else []):
@@ -86,8 +86,8 @@ def fit(parts, drive, first, last=None):
 
 
 def whole(parts, drive, first):
-    """Use Entire Drive (installer.c whole_disk): the room in equal parts, none below its smallest size"""
-    have, todo = room(drive, first), list(parts)
+    """Use Entire Drive (installer.c whole_disk): the room in equal parts, none below its smallest size, none above PART_MB"""
+    have, todo = min(room(drive, first), PART_MB * len(parts)), list(parts)
     while True:
         big = next((p for p in todo if p.least > have // len(todo)), None)
         if not big: break
@@ -100,9 +100,14 @@ def whole(parts, drive, first):
         have -= p.mb
 
 
+def size_wrong(p):
+    """what is wrong with the size of the partition p by itself, or None"""
+    return 'at least %d MB' % p.least if p.mb < p.least else 'at most %d MB' % PART_MB if p.mb > PART_MB else None
+
+
 def wrong(parts, drive, first):
     """[what is wrong with the size of each partition, or None], as the installer says it; the last one has what is wrong with all"""
-    out = ['at least %d MB' % p.least if p.mb < p.least else None for p in parts]
+    out = [size_wrong(p) for p in parts]
     over = -left(parts, drive, first)
     if over > 0 and parts:
         out[-1] = out[-1] or ('%d MB too much' % over if sum(p.least for p in parts) <= room(drive, first) else 'no room for it')

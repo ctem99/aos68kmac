@@ -103,7 +103,7 @@ Both files: the same bytes on a BlueSCSI and in qemu. SCSI ID in the file name: 
 
   `Boot`: mark of the partition that AmigaOS starts from. Gadgets: `New Partition`, `Delete Partition` (the partition selected, its number in bold),
   `Use Entire Drive`, `Fit Sizes`. Proposal, limits and gadgets: as in the installer (boot/docs/install.md "Installer", Sizes). Proposal: each
-  volume image with twice its files plus 100 MB, Work on the rest, all below 4 GB. The proposal follows the files until a partition is changed.
+  volume image with twice its files plus 100 MB, Work on the rest, up to 4 GB (4095 MB) per partition. The proposal follows the files until a partition is changed.
 - Hard drive without a volume image: empty partitions, or none. The Kickstart boots from a floppy disk, for example the ADF of an install disk on a
   BlueSCSI (boot/docs/floppy.md "Disks at startup"). Without the floppy disk: insert-disk picture; with an empty formatted partition (Work): AmigaDOS
   Shell.
@@ -133,7 +133,7 @@ Tab `Copy`: block copy of disks, without a build. The blocks written are read ba
 
 - Destination smaller than the source: refused before the first block.
 - Destination larger than the source: the rest is not written. In an image of this project the driver descriptor map and the last partition are fitted
-  to the hard drive, up to 4 GB.
+  to the hard drive, the partition up to 4 GB (4095 MB).
 - Command line: `python3 wrapper/wrapper.py copy --list`, then `copy --from <file or disk> --to <disk or file> --identifier <identifier>`.
   Replacement of an existing image file: `--replace`.
 
@@ -395,6 +395,8 @@ Not needed for the start: the other patches of boot/qemupatches/ (list: boot/qem
 | qemu-m68k-illegal-00c0.patch | qemu ends ("insn_opsize: code should not be reached") at one of the words $00C0-$00CF, $00D8-$00E7 and $00FC-$00FF, also in data behind a program's code; illegal instructions on the CPU. Met by some games started from their disk, not by the start |
 | qemu-m68k-interrupt-sr.patch | an interrupt in a program with the trace bit set enters its handler traced; the instructions of the handler go to the program's trace vector. Needed for programs that trace themselves, such as a loader that decodes its code |
 | qemu-m68k-stop.patch | a program in STOP goes on at an interrupt that its mask holds back |
+| qemu-m68k-precise-smc.patch | a program that writes instructions just ahead of itself runs the old ones and can end with an error |
+| qemu-m68k-packed-decimal.patch | a program that uses packed decimal numbers of the FPU stands still at the first one |
 | qemu-tcg-code-map.patch, qemu-mutex-spin.patch | lower speed of qemu (boot/docs/bench.md "The qemu build") |
 | qemu-tcg-full-buffer.patch | rare crash of qemu when its translation buffer is full |
 | qemu-icount-warp.patch | with `-icount sleep=off` two runs from one start can differ on a loaded host |

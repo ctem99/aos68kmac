@@ -92,8 +92,8 @@ static const struct { u32 sum; char n[33]; } romnames[] = {
 	{ 0x4147DD77, "Macintosh IIfx" }, { 0x350EACF0, "Macintosh LC" }, { 0x36B7FB6C, "Macintosh IIsi" },
 };
 /* the supported family: Quadra 800 and the Centris/Quadra 610 and 650 of the same ROM and logic board
- * family */
-static const u8 family[] = { 35, 30, 36, 52, 53 };
+ * family. 51 and 59: two more machine numbers of this board in the table of the ROM $F1ACAD13 */
+static const u8 family[] = { 35, 30, 36, 52, 53, 51, 59 };
 
 struct gate_info { u32 rombase, romsum, romver, romsize, cpu, gest, mach, mmu, sumok, ok; };
 static struct gate_info gi;
