@@ -20,6 +20,9 @@ u32 ha(u32 a)
 /* nothing goes on a stack that has left the Mac's memory: this runs in supervisor mode, where the map does not protect AmigaOS */
 static int push(u16 sr, u32 pc, u16 fv)
 {
+	u32 top = L(mp_low + 0x108);
+	/* the System's start code puts its stack at three quarters of MemTop, in A1 and SP: right for RAM that begins at 0, below ours when that is small or lies high */
+	if (SP == R[9] && SP == top - (top >> 2) && SP - ram_base >= ram_size) SP = R[9] = ram_base + ((ram_size - (ram_size >> 2)) & ~3u);
 	if (SP - 64 >= LOW_SIZE && SP - 512 - ram_base >= ram_size - 512) { dead[0] = SP; dead[1] = pc; dead[2] = fv; dead[3]++; return 0; }
 	SP -= 8;
 	W(ha(SP)) = sr; W(ha(SP + 2)) = pc >> 16; W(ha(SP + 4)) = pc; W(ha(SP + 6)) = fv;

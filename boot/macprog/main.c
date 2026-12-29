@@ -80,7 +80,7 @@ void mac_end(u32 how, u32 n)
 void mac_stop(const char *why) { if (!over.how) over.why = why; mac_end(E_FAULT, 0); }
 static struct MsgPort *port;
 static struct timerequest *tr;
-static u32 mem, memsz, timer;
+static u32 mem, mem2, memsz, timer;
 static u32 bit(u32 m) { u32 n = 0; while (m >>= 1) n++; return n; }
 static void tick(void) { tr->tr_node.io_Command = TR_ADDREQUEST; tr->tr_time.tv_secs = 0; tr->tr_time.tv_micro = 16667; exec(-462, 0, 0, 0, (u32)tr); }
 #ifdef SHARE
@@ -127,19 +127,22 @@ static void parse_end(void)
 	if (rdargs) dos(-858, rdargs, 0, 0);                         /* FreeArgs */
 	if (wb) FreeMem(wb, sizeof *wb);
 }
-/* one piece of memory: the Mac's RAM from a page's start with the picture at its end, its low memory, the ROM's copy, the chips' cells, the map's tables.
+/* two pieces of memory: the Mac's RAM from a multiple of 256 KB with the picture at its end and its low memory; the ROM's copy, the chips' cells, the map's tables.
  * The Mac's RAM is 16 MB, 8 or 4, the most that leaves AmigaOS SPARE */
 #define SPARE 0x200000
+#define MEM2  (ROM_SIZE + IO_SIZE / 2 + 0x3000 + 0x1000)
 static const char *memory(void)
 {
+	static const char few[] = "There is not enough free memory: more than 5 MB are needed, 4 MB of it in one piece.";
 	u32 i, mb, top, pic = (fb_bpr * fb_h + 0xFFFF) & ~0xFFFFu;
+	if (!(mem2 = AllocMem(MEM2, 0x10001))) return few;
 	for (mb = 16; mb >= 4 && !mem; mb >>= 1) {
-		ram_size = mb << 20; memsz = ram_size + LOW_SIZE + ROM_SIZE + IO_SIZE / 2 + 0x3000 + 0x40000;
+		ram_size = mb << 20; memsz = ram_size + LOW_SIZE + 0x40000;
 		if (exec(-216, 0, 0, 0, 0) >= memsz + SPARE) mem = AllocMem(memsz, 0x10001);                /* AvailMem */
 	}
-	if (!mem) return "There is not enough free memory: 8 MB in one piece are needed.";
+	if (!mem) return few;
 	ram_base = (mem + 0x3FFFF) & ~0x3FFFFu; ram_blocks = ram_size >> 18; top = ram_base + ram_size;
-	mp_low = top; rom_copy = mp_low + LOW_SIZE; io_cells = rom_copy + ROM_SIZE; tab_mem = io_cells + IO_SIZE / 2; rom_spare = tab_mem + 0x2000;
+	mp_low = top; rom_copy = (mem2 + 0xFFF) & ~0xFFFu; io_cells = rom_copy + ROM_SIZE; tab_mem = io_cells + IO_SIZE / 2; rom_spare = tab_mem + 0x2000;
 	ram_size -= pic; fb_base = ram_base + ram_size;
 	for (i = 0; i < ROM_SIZE; i += 4) L(rom_copy + i) = L(rom_from + i);
 	if (!rom_prepare() || !map_make()) return "This Macintosh ROM or this processor's address map is not known.";
@@ -243,6 +246,7 @@ int mp_main(const char *arg, u32 len)
 	if (port) exec(-672, 0, 0, (u32)port, 0);
 	lc(SysBase, -336, bit(my_req), 0, 0, 0, 0, 0, 0, 0);
 	if (mem) FreeMem(mem, memsz);
+	if (mem2) FreeMem(mem2, MEM2);
 	parse_end();
 	lflush();
 	if (!a.secs) {

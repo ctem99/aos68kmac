@@ -14,7 +14,7 @@ static void img_head(u32 *h)
 	for (i = 0; i < ROM_SIZE; i += 1024) c = (c << 1 | c >> 31) + L(rom_copy + i);
 	h[0] = 0x4D414331; h[1] = ram_base; h[2] = ram_size; h[3] = (u32)drv_disk; h[4] = c; h[5] = vols[0].blocks;
 }
-static u32 img_pages(void) { return (rom_copy - ram_base) >> 12; }                /* RAM with the picture, low memory */
+static u32 img_pages(void) { return (mp_low + LOW_SIZE - ram_base) >> 12; }                /* RAM with the picture, low memory */
 static void image_save(void)
 {
 	u32 fh = dos(-30, (u32)IMG, 1006, 0), i, k, n = 0, a;
