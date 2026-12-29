@@ -29,6 +29,7 @@ enum {
 	SET_GROUND,      /* MACINTOSH AMIGA: a dialog's background: white, or the screen's background pen (elements) */
 	SET_POINTER,     /* AMIGA MACINTOSH: the arrow (windows.c) */
 	SET_NOTICES,     /* AMIGA MACINTOSH: beep and the Notification Manager's notices (elements) */
+	SET_NAME,        /* SHORT FULL: the program's name in the screen's bar: 14 characters at most, or whole (menus.c) */
 	SET_FONTS,       /* OFF AUTOMATIC ALWAYS EVERYWHERE: the Amiga's font in buttons, check boxes, radio buttons and messages: where the text fits its rectangle; without a fallback; those
 	                  * places and what a program writes itself in the Mac's system and application font. Never in a document (elements) */
 	SET_FORMATS,     /* AMIGA MACINTOSH: date, time, number, money, first day of the week (elements) */

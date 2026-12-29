@@ -10,7 +10,7 @@ OBJ    = $(PARTS:%=$(O)/%.o) $(O)/embed.o
 # the opener: a Mac application, its resource fork inside the program; linked at two addresses, which shows that it runs at any
 OPCF   = -mcpu=68040 -fno-delete-null-pointer-checks -Wno-array-bounds -mpcrel -msoft-float -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-auto-inc-dec -fomit-frame-pointer -nostdlib -Wall \
          -Wno-multichar -Wno-pointer-sign
-all: $(O)/MacProgramCheck $(O)/OpenMacProgram $(O)/MacProgramNames $(O)/MacintoshCompatibility
+all: $(O)/MacProgramCheck $(O)/OpenMacProgram $(O)/MacProgramNames $(O)/MacintoshCompatibility $(O)/MacintoshCompatibility.info
 # hook.c alone: names of Mac programs in the Shell
 $(O)/MacProgramNames: $(O)/hook.o $(B)/bench/hwprobe/hwprobe.ld $(B)/p96/elf2hunk.py
 	m68k-elf-ld -q -T $(B)/bench/hwprobe/hwprobe.ld -o $(O)/hook.elf $(O)/hook.o
@@ -77,3 +77,6 @@ $(O)/MacintoshCompatibility: $(PO) $(B)/bench/hwprobe/hwprobe.ld $(B)/p96/elf2hu
 	m68k-elf-ld -q -T $(B)/bench/hwprobe/hwprobe.ld -o $(O)/macprefs.elf $(PO) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	python3 -I $(B)/net/chkautoinc.py $(O)/macprefs.elf
 	python3 -I $(B)/p96/elf2hunk.py $(O)/macprefs.elf $@
+$(O)/MacintoshCompatibility.info: $(B)/amiga/macprefs_icon.py
+	@mkdir -p $(O)
+	python3 -I $< $@

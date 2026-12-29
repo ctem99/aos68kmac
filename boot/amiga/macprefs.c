@@ -83,19 +83,19 @@ static const char *const str[TEXTS] = {
 static const char *const v_am[] = { "Amiga", "Macintosh", 0 }, *const v_ma[] = { "Macintosh", "Amiga", 0 }, *const v_on[] = { "On", "Off", 0 }, *const v_win[] = { "Public Screen", "Own Screen", 0 },
 	*const v_share[] = { "Shared", "Separate", 0 }, *const v_mem[] = { "Automatic", "4 MB", "8 MB", "16 MB", 0 }, *const v_bits[] = { "Automatic", "2", "4", "16", "256", 0 },
 	*const v_doc[] = { "Automatic", "1 MB", "2 MB", "4 MB", "8 MB", "16 MB", "32 MB", "64 MB", 0 }, *const v_size[] = { "As Workbench", "Own", 0 },
-	*const v_menus[] = { "In Screen Bar", "Menu Button", 0 }, *const v_fonts[] = { "Off", "Automatic", "Always", "Everywhere", 0 };
+	*const v_menus[] = { "In Screen Bar", "Menu Button", 0 }, *const v_name[] = { "Short", "Full", 0 }, *const v_fonts[] = { "Off", "Automatic", "Always", "Everywhere", 0 };
 static const struct { const char *label, *const *names; } sets[SETTINGS] = {
 	[SET_MEMORY] = { "_Memory:", v_mem }, [SET_EXTENSIONS] = { "E_xtensions:", v_on }, [SET_WINDOWS] = { "_Windows:", v_win }, [SET_SIZE] = { "S_ize of Own Screen:", v_size }, [SET_DEPTH] = { "C_olours:", v_bits },
 	[SET_FRAMES] = { "Window _Frames:", v_am }, [SET_MENUS] = { "_Menus:", v_menus }, [SET_REQUESTER] = { "File Re_quester:", v_am }, [SET_ALERTS] = { "A_lerts:", v_am }, [SET_CONTROLS] = { "Gadge_ts:", v_am },
 	[SET_GROUND] = { "_Dialog Background:", v_ma }, [SET_POINTER] = { "_Pointer:", v_am }, [SET_NOTICES] = { "_Notices and Beep:", v_am }, [SET_FORMATS] = { "Date, Number Fo_rmats:", v_am },
-	[SET_FONTS] = { "Amiga F_onts:", v_fonts },
+	[SET_NAME] = { "Program Nam_e:", v_name }, [SET_FONTS] = { "Amiga F_onts:", v_fonts },
 	[SET_CLIPBOARD] = { "Clip_board:", v_share }, [SET_INPUT] = { "_Key and Click Times:", v_am }, [SET_DRIVES] = { "Amiga _Volumes:", v_on }, [SET_DOCSIZE] = { "Si_ze:", v_doc },
 };
 enum { P_SYSTEM, P_DISPLAY, P_ELEMENTS, P_FILES, P_PROGRAMS, PAGES };
 static const char *const page_names[PAGES] = { "System", "Display", "Elements", "Files", "Programs" };
 /* SET_FONTS has a check mark and radio buttons on the page Elements */
-static const u8 on_elements[] = { SET_FRAMES, SET_MENUS, SET_ALERTS, SET_CONTROLS, SET_GROUND, SET_POINTER, SET_NOTICES, SET_FORMATS, SET_CLIPBOARD, SET_INPUT },
-	on_programs[] = { SET_WINDOWS, SET_FRAMES, SET_MENUS, SET_REQUESTER, SET_ALERTS, SET_CONTROLS, SET_GROUND, SET_POINTER, SET_NOTICES, SET_FONTS };
+static const u8 on_elements[] = { SET_FRAMES, SET_MENUS, SET_NAME, SET_ALERTS, SET_CONTROLS, SET_GROUND, SET_POINTER, SET_NOTICES, SET_FORMATS, SET_CLIPBOARD, SET_INPUT },
+	on_programs[] = { SET_WINDOWS, SET_FRAMES, SET_MENUS, SET_NAME, SET_REQUESTER, SET_ALERTS, SET_CONTROLS, SET_GROUND, SET_POINTER, SET_NOTICES, SET_FONTS };
 
 /* ---- the state */
 static struct settings *work, *initial, *other;                   /* shown; as at the start; for a file on its way in */
