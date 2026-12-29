@@ -377,6 +377,7 @@ out the registers, the code and the stack as numbers (== Places == has them as p
 :Stack size: not plausible
 :Stack + {x} {!code} + {x}
 :Stack + {x} segment {d} ({d} bytes) + {x}
+:Stack pointer: points nowhere (no RAM there); the stack is not read
 :Not listed: further addresses on the stack
 :== Events ==
 :{d} {!event} {x}

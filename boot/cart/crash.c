@@ -111,6 +111,7 @@
 #define C_P_USED   " bytes, in use "
 #define C_P_BADST  "Stack size: not plausible"
 #define C_P_AT     "Stack + "
+#define C_P_NOSP   "Stack pointer: points nowhere (no RAM there); the stack is not read"
 #define C_P_MORE   "Not listed: further addresses on the stack"
 #define C_WAITED   "Written after the SCSI bus was free again"
 #define C_FORCED   "Written after 10 s with the SCSI bus still held (its request taken as dead)"
@@ -124,7 +125,7 @@
 
 extern volatile u32 ticks_c, frames_c, blog_pos;     /* frames_c: 50 Hz from VIA1 T2, real time */
 extern u8 blog_buf[];
-int vecs_ram_addr(u32 a);
+int vecs_ram_addr(u32 a), vecs_prog_ram(u32 a);
 int scsi_raw(int id, int write, u32 lba, u32 n, u8 *buf, int force);
 
 u32 crash_regs[16];                       /* cart.S exc_hook / alert_hook: d0-d7, a0-a6 at entry */
@@ -146,6 +147,11 @@ static u32 last_vec, last_tick, boot_now;
 u32 crash_loop_pc, crash_loop_n;
 static u32 rec_loop, loop_last_pc, loop_last_tick, rec_deep;
 
+/* a is read without a fault and without an effect: RAM that a program can own, page 0, the block (cartridge, Kickstart) or the
+ * ROM's extension. The custom chips' and the CIAs' pages are mapped too, but a read there traps or changes a chip. Every address
+ * that comes from a register, a frame or a structure of the crashed system goes through this first */
+static int can_read(u32 a) { return vecs_ram_addr(a) && (a < 0x1000 || a - 0x00E00000u < 0x00200000u || vecs_prog_ram(a)); }
+
 /* ---- text and dump builders ---- */
 static void ps(const char *s) { while (*s && R->tn < RPT_SLOT_BYTES - 128) R->text[R->tn++] = *s++; }
 static void pc(char c) { if (R->tn < RPT_SLOT_BYTES - 128) R->text[R->tn++] = c; }
@@ -157,13 +163,13 @@ static void ph(u32 v, int n) { static const char h[] = "0123456789ABCDEF"; pc('$
 static void pstr(u32 s, u32 max)
 {
 	u32 i;
-	if (!s || !vecs_ram_addr(s)) { pc('?'); return; }
+	if (!s || !can_read(s)) { pc('?'); return; }
 	for (i = 0; i < max && B8(s + i); i++) pc(B8(s + i) >= 32 && B8(s + i) < 127 ? (char)B8(s + i) : '.');
 }
 static void pbstr(u32 b)                  /* BCPL string at BPTR b */
 {
 	u32 s = b << 2, n, i;
-	if (!b || !vecs_ram_addr(s)) { pc('?'); return; }
+	if (!b || !can_read(s)) { pc('?'); return; }
 	n = B8(s);
 	for (i = 1; i <= n && i < 64; i++) pc(B8(s + i) >= 32 && B8(s + i) < 127 ? (char)B8(s + i) : '.');
 }
@@ -172,7 +178,7 @@ static void hexrows(u32 a, u32 n)
 	u32 r, i;
 	for (r = 0; r < n; r += 16) {
 		ps("  "); ph(a + r, 8); pc(':');
-		if (!vecs_ram_addr(a + r) || !vecs_ram_addr(a + r + 15)) { ps(" "); ps(C_NOMEM); ph(a + r, 8); ps(C_NOMEMR); nl(); continue; }
+		if (!can_read(a + r) || !can_read(a + r + 15)) { ps(" "); ps(C_NOMEM); ph(a + r, 8); ps(C_NOMEMR); nl(); continue; }
 		for (i = 0; i < 16; i += 2) { pc(' '); ph(W16(a + r + i), 4); }
 		nl();
 	}
@@ -185,7 +191,7 @@ static void drec(u32 tag, u32 src, u32 n, int mem)     /* mem: src is an address
 	*(u32 *)(d + R->dn) = tag; *(u32 *)(d + R->dn + 4) = n;
 	for (i = 0; i < m; i++) {
 		u8 v = 0;
-		if (i < n) v = mem ? (vecs_ram_addr(src + i) ? B8(src + i) : 0) : ((const u8 *)src)[i];
+		if (i < n) v = mem ? (can_read(src + i) ? B8(src + i) : 0) : ((const u8 *)src)[i];
 		d[R->dn + 8 + i] = v;
 	}
 	R->dn += 8 + m;
@@ -208,9 +214,9 @@ static int in_seglist(u32 bptr, u32 pc_, u32 *hunk, u32 *off, u32 *start)
 	u32 n;
 	for (n = 0; bptr && n < 256; n++) {
 		u32 s = bptr << 2, size;
-		if (!vecs_ram_addr(s) || !vecs_ram_addr(s - 4)) return 0;
+		if (!can_read(s) || !can_read(s - 4)) return 0;
 		size = L32(s - 4);
-		if (size < 8 || size > 0x1000000 || !vecs_ram_addr(s + size - 5)) return 0;     /* no segment: a list of the ROM's */
+		if (size < 8 || size > 0x1000000 || !can_read(s + size - 5)) return 0;     /* no segment: a list of the ROM's */
 		if (pc_ >= s + 4 && pc_ < s - 4 + size) { *hunk = n; *off = pc_ - (s + 4); *start = s + 4; return 1; }
 		bptr = L32(s);
 	}
@@ -223,12 +229,12 @@ static int proc_seg(u32 t, u32 pc_, u32 *hunk, u32 *off, u32 *start, u32 *name_b
 	if (B8(t + 8) != 13) return 0;
 	cli = L32(t + 172) << 2;
 	*name_bstr = 0;
-	if (cli && vecs_ram_addr(cli)) {
+	if (cli && can_read(cli)) {
 		*name_bstr = L32(cli + 16);
 		if (in_seglist(L32(cli + 60), pc_, hunk, off, start)) return 1;
 	}
 	arr = L32(t + 128) << 2;
-	if (arr && vecs_ram_addr(arr))
+	if (arr && can_read(arr))
 		for (k = 1; k <= 3; k++) if (in_seglist(L32(arr + 4 * k), pc_, hunk, off, start)) { if (!*name_bstr) *name_bstr = 0; return 1; }
 	return 0;
 }
@@ -236,7 +242,7 @@ static void segment(u32 eb, u32 task, u32 pc_)
 {
 	u32 hunk, off, start, nb, l;
 	head_(C_H_SEG);
-	if (eb && task && vecs_ram_addr(task) && proc_seg(task, pc_, &hunk, &off, &start, &nb)) {
+	if (eb && task && can_read(task) && proc_seg(task, pc_, &hunk, &off, &start, &nb)) {
 		ps(C_SEGPROG); if (nb) pbstr(nb); else pstr(L32(task + 10), 32); ps(C_HUNK); pd(hunk); ps(C_PLUS); ph(off, 6); ps(C_SEGAT); ph(start, 8); nl();
 		return;
 	}
@@ -244,7 +250,7 @@ static void segment(u32 eb, u32 task, u32 pc_)
 		static const u16 lists[2] = { 0x196, 0x1A4 };
 		for (l = 0; l < 2; l++) {
 			u32 n = L32(eb + lists[l]), k;
-			for (k = 0; n && L32(n) && vecs_ram_addr(n) && k < 128; k++, n = L32(n))
+			for (k = 0; n && can_read(n) && L32(n) && k < 128; k++, n = L32(n))
 				if (proc_seg(n, pc_, &hunk, &off, &start, &nb)) {
 					ps(C_SEGPROG); if (nb) pbstr(nb); else pstr(L32(n + 10), 32); ps(C_HUNK); pd(hunk); ps(C_PLUS); ph(off, 6);
 					ps(C_SEGAT); ph(start, 8); ps(C_OTHER); nl();
@@ -254,18 +260,18 @@ static void segment(u32 eb, u32 task, u32 pc_)
 	}
 	if (pc_ >= 0x00F80000 && pc_ < 0x01000000 && eb) {
 		u32 a = L32(eb + 0x12C), best = 0, k;
-		for (k = 0; a && vecs_ram_addr(a) && k < 512; k++, a += 4) {
+		for (k = 0; a && can_read(a) && k < 512; k++, a += 4) {
 			u32 rt = L32(a);
 			if (!rt) break;
 			if (rt & 0x80000000) { a = (rt & 0x7FFFFFFF) - 4; continue; }
-			if (rt <= pc_ && rt > best && pc_ < L32(rt + 6)) best = rt;
+			if (can_read(rt) && rt <= pc_ && rt > best && pc_ < L32(rt + 6)) best = rt;
 		}
 		if (best) { ps(C_ROMMOD); pstr(L32(best + 18), 48); ps(C_ROMAT); ph(best, 8); ps(C_PLUS); ph(pc_ - best, 6); nl(); return; }
 	}
 	if (pc_ >= 0x00F00000 && pc_ < 0x00F80000) { ps(C_EXT); ph(pc_ - 0x00F00000, 6); nl(); return; }
 	if (eb) {
 		u32 n = L32(eb + 378), best = 0, k;                    /* LibList */
-		for (k = 0; n && L32(n) && vecs_ram_addr(n) && k < 256; k++, n = L32(n))
+		for (k = 0; n && can_read(n) && L32(n) && k < 256; k++, n = L32(n))
 			if (n <= pc_ && n > best && pc_ - n < 0x40000 && n < 0x00F00000) best = n;
 		if (best) { ps(C_NEARLIB); pstr(L32(best + 10), 32); ps("\" "); ph(best, 8); ps(C_PLUS); ph(pc_ - best, 6); nl(); return; }
 	}
@@ -288,7 +294,7 @@ static int place_of(u32 v, u32 task, int quiet)
 	u32 h, o, st, nb;
 	const char *n = v - 0x00F00000u < 0x80000u ? C_P_PORT : v - 0x00F80000u < 0x80000u ? C_P_KICK : v - 0x00E00000u < 0x80000u ? C_P_KEXT : 0;
 	if (n) { if (!quiet) { ps(n); ph(v & 0x7FFFF, 6); } return 1; }
-	if (!task || !vecs_ram_addr(v) || !proc_seg(task, v, &h, &o, &st, &nb)) return 0;
+	if (!task || !can_read(v) || !proc_seg(task, v, &h, &o, &st, &nb)) return 0;
 	if (!quiet) { ps(C_P_SEG); pd(h); ps(" ("); pd(L32(st - 8) - 8); ps(C_P_BYTES); ph(o, 6); }
 	return 1;
 }
@@ -299,7 +305,7 @@ static void place(u32 v, u32 task)
 	else if (v - st_lo < st_up - st_lo) { ps(C_P_STACK); ph(v - st_lo, 6); }
 	else if (task && v - task < 232) { ps(C_P_TASK); ph(v - task, 2); }
 	else if (v - 0x00DFF000u < 0x1000 || v - 0x00BF0000u < 0x10000) { ps(C_P_REG); ph(v, 6); }
-	else { ps(vecs_ram_addr(v) ? C_P_RAM : C_P_NORAM); if (v & 1) ps(C_P_ODD); }
+	else { ps(can_read(v) ? C_P_RAM : C_P_NORAM); if (v & 1) ps(C_P_ODD); }
 	nl();
 }
 #define P_MOST 40                          /* addresses of the stack in the text */
@@ -310,7 +316,7 @@ static void places(int kind, u32 task, u32 pc_, u32 frame, u32 sp, const u32 *re
 	st_lo = st_up = 0;
 	if (task) { st_lo = L32(task + 58); st_up = L32(task + 62); if (st_up - st_lo > 0x1000000) st_up = st_lo; }
 	ps("PC "); place(pc_, task);
-	if (vecs_ram_addr(pc_) && !(pc_ & 1)) {
+	if (can_read(pc_) && !(pc_ & 1)) {
 		u32 w = W16(pc_), a = w >> 8, b = w & 255;
 		if (a - 32 < 95 && b - 32 < 95) line(C_P_NOWORD);      /* it may be text: a wild PC */
 		else { ps(C_P_WORD); ph(w, 4); nl(); }
@@ -323,9 +329,10 @@ static void places(int kind, u32 task, u32 pc_, u32 frame, u32 sp, const u32 *re
 		if (sp - st_lo < st_up - st_lo) { ps(C_P_USED); pd(st_up - sp); }
 		nl();
 	}
+	if (!can_read(sp)) { line(C_P_NOSP); nl(); return; }
 	sp &= ~1u;
 	end = sp - st_lo < st_up - st_lo && st_up - sp < 4096 ? st_up : sp + 4096;
-	for (i = sp; i + 4 <= end && vecs_ram_addr(i) && vecs_ram_addr(i + 3); i += 2)
+	for (i = sp; i + 4 <= end && can_read(i) && can_read(i + 3); i += 2)
 		if (place_of(L32(i), task, 1)) {
 			if (n++ == P_MOST) { line(C_P_MORE); break; }
 			ps(C_P_AT); ph(i - sp, 3); pc(' '); place_of(L32(i), task, 0); nl();
@@ -365,9 +372,9 @@ static void build(int kind, u32 frame, u32 vec, u32 alert, u32 caller)
 {
 	u32 eb = L32(4), task = 0, sr = 0, pc_ = caller, sp, i, ssp;
 	u32 regs[16];
-	if (!vecs_ram_addr(eb) || (eb & 1)) eb = 0;
+	if (!can_read(eb) || (eb & 1)) eb = 0;
 	if (eb) task = L32(eb + 0x114);
-	if (task && (!vecs_ram_addr(task) || (task & 1))) task = 0;
+	if (task && (!can_read(task) || (task & 1))) task = 0;
 	for (i = 0; i < 15; i++) regs[i] = crash_regs[i];
 	R->tn = 0; R->dn = RPT_BIN_HEAD; R->how = 0; R->dropped = 0;
 	R->boot = boot_now; R->tick = frames_c; R->vec = vec; R->alert = alert;
@@ -406,7 +413,7 @@ static void build(int kind, u32 frame, u32 vec, u32 alert, u32 caller)
 	if (!task) line(C_NOTASK);
 	else {
 		ps(C_TASK); ph(task, 8); ps(" \""); pstr(L32(task + 10), 40); pc('"'); ps(B8(task + 8) == 13 ? C_PROC : C_TASKT); nl();
-		if (B8(task + 8) == 13 && L32(task + 172) && vecs_ram_addr(L32(task + 172) << 2)) { ps(C_CMD); pc('"'); pbstr(L32((L32(task + 172) << 2) + 16)); pc('"'); nl(); }
+		if (B8(task + 8) == 13 && L32(task + 172) && can_read(L32(task + 172) << 2)) { ps(C_CMD); pc('"'); pbstr(L32((L32(task + 172) << 2) + 16)); pc('"'); nl(); }
 		ps(C_STATE); pd(B8(task + 15)); ps(C_PRI); psd((signed char)B8(task + 9)); nl();
 		ps(C_STACKR); ph(L32(task + 58), 8); pc('-'); ph(L32(task + 62), 8); ps(C_SP); ph(sp, 8); nl();
 		ps(C_TRAP); ph(L32(task + 50), 8);
@@ -434,8 +441,11 @@ static void build(int kind, u32 frame, u32 vec, u32 alert, u32 caller)
 	drec(0x434F4445, pc_ - 256, 512, 1);                          /* 'CODE': PC - 256 .. PC + 256 */
 	nl();
 	head_(C_H_STACK);
-	hexrows(sp & ~1u, 256);
-	drec(0x5354414B, sp & ~1u, 4096, 1);                          /* 'STAK': 4 KB from the stack pointer */
+	if (!can_read(sp)) line(C_P_NOSP);                        /* a program that lost it: nothing is read there */
+	else {
+		hexrows(sp & ~1u, 256);
+		drec(0x5354414B, sp & ~1u, 4096, 1);                  /* 'STAK': 4 KB from the stack pointer */
+	}
 	nl();
 	head_(C_H_MACH);
 	ps(C_VBR); ph(rd_vbr(), 8); ps(C_CACR); ph(rd_cacr(), 8); ps(C_TC); ph(rd_tc(), 8); nl();
@@ -594,8 +604,8 @@ void crash_exc(u32 frame, u32 vec)
 		if (L32(frame + 2) == loop_last_pc && frames_c - loop_last_tick < 100) return;
 		loop_last_pc = L32(frame + 2); loop_last_tick = frames_c;
 	} else if (!(sr & 0x2000) && !own_alert[0]) {              /* user mode: does the task's trap code end it? (vecs.c exc_report: the restart does) */
-		u32 eb = L32(4), task = vecs_ram_addr(eb) ? L32(eb + 0x114) : 0, tc;
-		if (task && vecs_ram_addr(task)) {
+		u32 eb = L32(4), task = can_read(eb) ? L32(eb + 0x114) : 0, tc;
+		if (task && can_read(task)) {
 			tc = L32(task + 50);
 			if (tc != L32(eb + 0x130) && !(tc >= 0x00F80000 && tc < 0x01000000)) return;   /* a program's own handler */
 		}

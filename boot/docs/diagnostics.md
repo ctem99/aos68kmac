@@ -477,7 +477,7 @@ Level 2, crash capture.
 | Registers | |
 | Segment | program and hunk with offset, a Kickstart module by RomTag, the cartridge, or the nearest library |
 | Code | |
-| Stack | |
+| Stack | 256 bytes from the stack pointer; "points nowhere" where it is no address in RAM: every address taken from the registers is checked against the RAM before it is read |
 | Machine | VBR, CACR, TC, the Amiga table's handler |
 | Places | the PC, the access address, the registers and the addresses on the stack (4 KB from the stack pointer, 40 at most) as places: an offset in the cartridge ("port"), Kickstart, a segment of the program (by its number and size), the task's stack or structure; a chip register; a number below 4096 either side of 0. Any other value: "RAM" or "no RAM", with "odd address" |
 | RAM log | tail; development builds |
