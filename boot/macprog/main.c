@@ -1,11 +1,13 @@
 /* This program's host process: a Mac OS in a task of its own beside AmigaOS's programs. The Mac's code runs on the CPU as it is, in user
  * mode (trap.c); this process does what needs AmigaOS. Here: the start, the memory, the two tasks, the tick, the end, the log; the rest is in the parts (macprog.h).
- * Usage: OpenMacProgram UNIT [SECONDS [UNIT2 [KEEP]]]: the units of macscsi.device that hold the Mac volumes; or OpenMacProgram FILE ... */
+ * Usage: OpenMacProgram UNIT [SECONDS [UNIT2 [KEEP]]]: the units of macscsi.device that hold the Mac volumes; or OpenMacProgram FILE ..., from the Shell or an icon.
+ * Ends: by the last program (shell.c), Ctrl-C, Ctrl Amiga Esc (input.c), the Mac's shutting down, restart or system error (gate.c), a fault that comes back (trap.c). */
 #include <exec/types.h>
-#include <exec/tasks.h>
+#include <dos/dosextens.h>
 #include <devices/timer.h>
+#include <intuition/intuition.h>
+#include <workbench/startup.h>
 #include "macprog.h"
-#define RAM_MB 16
 void *SysBase, *DOSBase, *IntuitionBase, *GfxBase;
 u32 ram_base, ram_size, ram_blocks;
 #define Signal(t, s)    exec(-324, s, 0, 0, (u32)(t))
@@ -18,7 +20,9 @@ u8 mac_task[92 + 8] __attribute__((aligned(4)));
 #define MT ((u32)mac_task)
 extern u32 trap_n[8], trap_last[8];
 static u32 my_req, stack0[8192];
-static struct { s32 (*volatile fn)(u32 *a); u32 *volatile a; volatile s32 err; const char *volatile stop; } rq;
+static struct { s32 (*volatile fn)(u32 *a); u32 *volatile a; volatile s32 err; } rq;
+static volatile struct { u32 how, n; const char *why; } over;            /* the end: E_... */
+volatile u32 host_ticks;
 /* the order of the opening; the closing goes backwards */
 static const struct part *const parts[] = { &find_part, &disk_part, &clock_part, &screen_part, &input_part, &shell_part, &image_part };
 #define PARTS (sizeof parts / sizeof *parts)
@@ -65,15 +69,18 @@ s32 host_call(s32 (*fn)(u32 *a), u32 *a)
 }
 volatile u8 mp_sleep;
 void host_idle(void) { mp_sleep = 1; if (in_t == in_h) Wait(S_DONE); mp_sleep = 0; }
-void mac_stop(const char *why)
+void mac_end(u32 how, u32 n)
 {
-	rq.stop = why;
+	if (!over.how) { over.n = n; over.how = how; }
+	if (FindTask(0) != MT) return;
 	Signal(me, my_req);
 	for (;;) Wait(S_DONE);
 }
+void mac_stop(const char *why) { if (!over.how) over.why = why; mac_end(E_FAULT, 0); }
 static struct MsgPort *port;
 static struct timerequest *tr;
-static u32 mem, memsz;
+static u32 mem, memsz, timer;
+static u32 bit(u32 m) { u32 n = 0; while (m >>= 1) n++; return n; }
 static void tick(void) { tr->tr_node.io_Command = TR_ADDREQUEST; tr->tr_time.tv_secs = 0; tr->tr_time.tv_micro = 16667; exec(-462, 0, 0, 0, (u32)tr); }
 #ifdef SHARE
 /* make CDEF=-DSHARE: a counting task below the Mac task's priority: what it reaches in two seconds beside it, against alone, is what the Mac leaves over */
@@ -88,29 +95,51 @@ static void share_start(void)
 	mlog("share: alone %d in 2 s\n", cnt - c0); cnt = 0;
 }
 #endif
+static u32 rdargs, wbmsg; static struct { char *files[33]; char names[32][256]; } *wb;
 static void parse(struct args *a, const char *arg)
 {
-	u32 *const n[] = { &a->unit, &a->secs, &a->unit2, &a->keep }, i, x;
-	a->unit = 1; a->secs = a->unit2 = a->keep = 0; a->files = 0;
-	while (*arg == ' ') arg++;
-	if (*arg && *arg != '\n' && (*arg < '0' || *arg > '9')) { a->files = arg; return; }
-	for (i = 0; i < 4 && *arg >= '0' && *arg <= '9'; i++) {
-		for (x = 0; *arg >= '0' && *arg <= '9'; arg++) x = x * 10 + *arg - '0';
-		*n[i] = x;
-		while (*arg == ' ') arg++;
+	u32 *const n[] = { &a->unit, &a->secs, &a->unit2, &a->keep }, i, x; static u32 res[1]; struct WBStartup *w = (void *)wbmsg;
+	a->unit = 1; a->secs = a->unit2 = a->keep = a->test = 0; a->files = 0;
+	if (w) {
+		if (w->sm_NumArgs < 2 || !(wb = (void *)AllocMem(sizeof *wb, 0x10001))) return;
+		for (i = 1, x = 0; i < w->sm_NumArgs && x < 32; i++) {       /* 0 is this program */
+			if (!dos(-402, w->sm_ArgList[i].wa_Lock, (u32)wb->names[x], 256) || !dos(-882, (u32)wb->names[x], (u32)w->sm_ArgList[i].wa_Name, 256)) continue;     /* NameFromLock, AddPart */
+			wb->files[x] = wb->names[x]; x++;
+		}
+		if (x) a->files = wb->files;
+		return;
 	}
+	while (*arg == ' ') arg++;
+	if (*arg >= '0' && *arg <= '9') {
+		a->test = 1;
+		for (i = 0; i < 4 && *arg >= '0' && *arg <= '9'; i++) {
+			for (x = 0; *arg >= '0' && *arg <= '9'; arg++) x = x * 10 + *arg - '0';
+			*n[i] = x;
+			while (*arg == ' ') arg++;
+		}
+	} else if ((rdargs = dos(-798, (u32)"FILE/M", (u32)res, 0))) a->files = (char **)res[0];        /* ReadArgs */
 }
-/* one piece of memory: the Mac's RAM from a page's start with the picture at its end, its low memory, the ROM's copy, the chips' cells, the map's tables */
+static void parse_end(void)
+{
+	if (rdargs) dos(-858, rdargs, 0, 0);                         /* FreeArgs */
+	if (wb) FreeMem(wb, sizeof *wb);
+}
+/* one piece of memory: the Mac's RAM from a page's start with the picture at its end, its low memory, the ROM's copy, the chips' cells, the map's tables.
+ * The Mac's RAM is 16 MB, 8 or 4, the most that leaves AmigaOS SPARE */
+#define SPARE 0x200000
 static const char *memory(void)
 {
-	u32 i, top, pic = (fb_bpr * fb_h + 0xFFFF) & ~0xFFFFu;
-	ram_size = RAM_MB << 20; memsz = ram_size + LOW_SIZE + ROM_SIZE + IO_SIZE / 2 + 0x3000 + 0x40000;
-	if (!(mem = AllocMem(memsz, 0x10001))) return "no memory";
+	u32 i, mb, top, pic = (fb_bpr * fb_h + 0xFFFF) & ~0xFFFFu;
+	for (mb = 16; mb >= 4 && !mem; mb >>= 1) {
+		ram_size = mb << 20; memsz = ram_size + LOW_SIZE + ROM_SIZE + IO_SIZE / 2 + 0x3000 + 0x40000;
+		if (exec(-216, 0, 0, 0, 0) >= memsz + SPARE) mem = AllocMem(memsz, 0x10001);                /* AvailMem */
+	}
+	if (!mem) return "There is not enough free memory: 8 MB in one piece are needed.";
 	ram_base = (mem + 0x3FFFF) & ~0x3FFFFu; ram_blocks = ram_size >> 18; top = ram_base + ram_size;
 	mp_low = top; rom_copy = mp_low + LOW_SIZE; io_cells = rom_copy + ROM_SIZE; tab_mem = io_cells + IO_SIZE / 2; rom_spare = tab_mem + 0x2000;
 	ram_size -= pic; fb_base = ram_base + ram_size;
 	for (i = 0; i < ROM_SIZE; i += 4) L(rom_copy + i) = L(rom_from + i);
-	if (!rom_prepare() || !map_make()) return "the ROM or the address map";
+	if (!rom_prepare() || !map_make()) return "This Macintosh ROM or this processor's address map is not known.";
 	mp_hsp = (u32)(stack0 + 8192); mp_srh = 0x27; mp_host = 0; mp_cur = &mp_mac;
 	mlog("ram %x size %x low %x rom %x; ROMBase copy %x\n", ram_base, ram_size, mp_low, rom_copy, L(rom_copy));
 	return 0;
@@ -139,14 +168,11 @@ static void run(u32 secs)                 /* until the end; the Mac task runs wh
 	tick();
 	for (;;) {
 		sig = Wait(CTRL_C | my_req | 1u << port->mp_SigBit);
-		if (sig & CTRL_C) { mlog("ended by break\n"); break; }
-		if (sig & my_req) {
-			if (rq.stop) { mlog("stopped: %s\n", rq.stop); break; }
-			rq.err = rq.fn(rq.a);
-			Signal(MT, S_DONE);
-		}
+		if (sig & CTRL_C) mac_end(E_BREAK, 0);
+		if (sig & my_req && !over.how) { rq.err = rq.fn(rq.a); Signal(MT, S_DONE); }
+		if (over.how) break;
 		if (!exec(-468, 0, 0, 0, (u32)tr)) continue;
-		exec(-474, 0, 0, 0, (u32)tr); tick(); n++;
+		exec(-474, 0, 0, 0, (u32)tr); tick(); n++; host_ticks = n;
 		mp_pend = mp_go;                   /* taken when exec launches the task again, right after this (trap.c launch_c) */
 		mp_polls = 0;
 		if (mp_sleep) Signal(MT, S_DONE);
@@ -156,20 +182,42 @@ static void run(u32 secs)                 /* until the end; the Mac task runs wh
 #endif
 		if (n % 120 == 0 && more++ < 400) status(n);
 		lflush();
-		if (secs && n / 60 >= secs) { last_traps(); mlog("time over\n"); break; }
+		if (secs && n / 60 >= secs) { last_traps(); mac_end(E_TIME, 0); break; }
+		if (over.how) break;
 	}
+	mlog("the end: %d, %d %s\n", over.how, over.n, over.why ? over.why : "");
 	exec(-480, 0, 0, 0, (u32)tr); exec(-474, 0, 0, 0, (u32)tr);
+}
+/* a requester with one text, when there is somebody to read it */
+static void say(const char *f, u32 n, const char *t)
+{
+	static struct EasyStruct es = { sizeof es, 0, "Macintosh Software Support", 0, "OK" };
+	u32 v[2] = { n, (u32)t };
+	es.es_TextFormat = (void *)f;
+	if (IntuitionBase) lc(IntuitionBase, -588, 0, 0, 0, 0, 0, (u32)&es, 0, (u32)v);                  /* EasyRequestArgs */
+}
+static const char *error_name(u32 n)      /* the names of Inside Macintosh: Operating System Utilities, "System Errors" */
+{
+	static const char *const t[] = { "Bus error", "Address error", "Illegal instruction", "Zero divide", "Check exception", "TrapV exception", "Privilege violation",
+		"Trace exception", "A-line exception", "F-line exception", "Miscellaneous exception", "Unimplemented core routine", "Spurious interrupt", "I/O system error",
+		"Segment loader error", "Floating-point error" };
+	return n - 1 < sizeof t / sizeof *t ? t[n - 1] : n - 17 < 8 ? "Can't load package" : n == 25 ? "Out of memory" : n == 26 ? "Segment loader error" : n == 27 ? "File map destroyed" :
+		n == 28 ? "Stack overflow" : n == 41 ? "Finder not found" : n == 100 ? "Can't mount the startup volume" : "";
 }
 int mp_main(const char *arg, u32 len)
 {
-	u32 i; const char *no = 0; struct args a;
+	u32 i, avail; const char *no = 0; struct args a;
 	(void)len;
 	SysBase = *(void **)4;
-	parse(&a, arg);
-	me = (struct Task *)FindTask(0); my_req = 1u << lc(SysBase, -330, -1, 0, 0, 0, 0, 0, 0, 0);
+	me = (struct Task *)FindTask(0);
+	if (!((struct Process *)me)->pr_CLI) { exec(-384, 0, 0, (u32)&((struct Process *)me)->pr_MsgPort, 0); wbmsg = exec(-372, 0, 0, (u32)&((struct Process *)me)->pr_MsgPort, 0); }     /* WaitPort, GetMsg */
+	avail = exec(-216, 0, 0, 0, 0);
 	DOSBase = (void *)exec(-552, 36, 0, 0, (u32)"dos.library"); IntuitionBase = (void *)exec(-552, 37, 0, 0, (u32)"intuition.library"); GfxBase = (void *)exec(-552, 37, 0, 0, (u32)"graphics.library");
+	if (!DOSBase || !IntuitionBase || !GfxBase) { no = ""; goto libs; }
+	parse(&a, arg);
+	my_req = 1u << lc(SysBase, -330, -1, 0, 0, 0, 0, 0, 0, 0);
 	port = (void *)exec(-666, 0, 0, 0, 0); tr = (void *)exec(-654, sizeof *tr, 0, (u32)port, 0);
-	if (lc(SysBase, -444, 0, 0, 0, 0, (u32)"timer.device", (u32)tr, 0, 0)) return 20;
+	if (!tr || lc(SysBase, -444, 0, 0, 0, 0, (u32)"timer.device", (u32)tr, 0, 0)) no = "There is no timer.device."; else timer = 1;
 	for (i = 0; i < PARTS && !no; i++) if (parts[i]->open) no = parts[i]->open(&a);
 	if (!no) no = memory();
 	for (i = 0; i < PARTS && !no; i++) if (parts[i]->start) no = parts[i]->start();
@@ -187,8 +235,22 @@ int mp_main(const char *arg, u32 len)
 		exec(-288, 0, 0, 0, MT);           /* RemTask: it is not running, so the system's map is in place */
 	}
 	for (i = PARTS; i--;) if (parts[i]->close) parts[i]->close();
-	exec(-450, 0, 0, 0, (u32)tr);
+	if (timer) exec(-450, 0, 0, 0, (u32)tr);
+	if (tr) exec(-660, 0, 0, (u32)tr, 0);
+	if (port) exec(-672, 0, 0, (u32)port, 0);
+	lc(SysBase, -336, bit(my_req), 0, 0, 0, 0, 0, 0, 0);
 	if (mem) FreeMem(mem, memsz);
-	mlog("program ended\n"); lflush();
+	parse_end();
+	lflush();
+	if (!a.secs) {
+		if (no && *no) say("The Macintosh program cannot be opened.\n\n%s%s", (u32)"", no);
+		if (over.how == E_ERROR) say("The Macintosh system has stopped: system error %ld.\n%s\n\nWhat was not saved is lost.", over.n, error_name(over.n));
+		if (over.how == E_FAULT) say("The Macintosh system has stopped%s:\n%s.\n\nWhat was not saved is lost.", (u32)"", over.why);
+	}
+libs:	mlog("program ended; free memory %d, before %d\n", exec(-216, 0, 0, 0, 0), avail); lflush();
+	if (GfxBase) exec(-414, 0, 0, 0, (u32)GfxBase);
+	if (IntuitionBase) exec(-414, 0, 0, 0, (u32)IntuitionBase);
+	if (DOSBase) exec(-414, 0, 0, 0, (u32)DOSBase);
+	if (wbmsg) { exec(-132, 0, 0, 0, 0); exec(-378, 0, 0, 0, wbmsg); }                               /* Forbid, ReplyMsg: the program's memory goes with it */
 	return no ? 20 : 0;
 }

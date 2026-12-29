@@ -410,10 +410,10 @@ static const char *disk_open(const struct args *a)
 {
 	u32 v;
 	(void)a;
-	if (!(port = (void *)exec(-666, 0, 0, 0, 0)) || !(gb = (u32 *)AllocMem(JR_BUF, 1))) return "no memory";
+	if (!(port = (void *)exec(-666, 0, 0, 0, 0)) || !(gb = (u32 *)AllocMem(JR_BUF, 1))) return "There is not enough free memory.";
 	for (lines = 32; lines >= 4 && !(line_mem = (u32 *)AllocMem(lines * LINE * 512, 1)); lines /= 2) ;
 	if (lines < 4) lines = 0;
-	if (!enter(0, 0)) return "no Mac volume";
+	if (!enter(0, 0)) return "No Macintosh volume was found.";
 	others();
 	for (v = 0; v < DOCS; v++) if (vols[v].blocks) layer_open(v);
 	st[DOCS].fh = docs_open(&vols[DOCS].blocks);

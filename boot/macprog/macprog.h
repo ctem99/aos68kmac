@@ -50,15 +50,16 @@ extern void *SysBase, *DOSBase, *IntuitionBase, *GfxBase;
 #define AllocMem(s, f)  exec(-198, s, f, 0, 0)
 #define FreeMem(p, s)   exec(-210, s, 0, 0, (u32)(p))
 
-/* the command: UNIT [SECONDS [UNIT2 [KEEP]]] for tests (units of macscsi.device, the run's length, when the image is kept), or the names of files */
-struct args { u32 unit, secs, unit2, keep; const char *files; };
+/* the command: UNIT [SECONDS [UNIT2 [KEEP]]] for tests (units of macscsi.device, the run's length, when the image is kept; test is 1), or files: their
+ * names, 0 behind the last, from the Shell or from the Workbench (there with the whole path) */
+struct args { u32 unit, secs, unit2, keep, test; char **files; };
 
 /* A part: what main.c calls of a file, in the host process.
  * open:  AmigaOS's side; the Mac's memory is not there yet
  * start: the Mac's memory, the ROM's copy and the map are there, the Mac's code has not begun
  * tick:  60 times a second, n counts them; the Mac task stands meanwhile
  * close: in the reverse order, the Mac task is gone; also of a part that did not open, so it gives back what it has and no more
- * open and start give 0, or in words why there is no going on. 0 in the table: nothing to do */
+ * open and start give 0, or in words why there is no going on (main.c shows them; "": the user knows already). 0 in the table: nothing to do */
 struct part {
 	const char *(*open)(const struct args *a), *(*start)(void);
 	void (*tick)(u32 n), (*close)(void);
@@ -97,7 +98,12 @@ extern u8 mac_task[];
 void mlog(const char *f, ...);                           /* %s %d %x; from both tasks */
 s32 host_call(s32 (*fn)(u32 *a), u32 *a);                /* a gate: fn(a) in the host process, the Mac task waits for its answer */
 void host_idle(void);                                    /* a gate: nothing to do until the next tick or input */
-void mac_stop(const char *why);                          /* a gate: the end of the Mac OS; does not come back */
+/* the end of the Mac OS, all of it given back. From a gate mac_end does not come back; from a part's tick or a function under host_call the end follows.
+ * E_ERROR n: the Mac's system error, shown with its number; E_FAULT: a fault of this program's, shown with its text (mac_stop) */
+enum { E_QUIT = 1, E_BREAK, E_KEY, E_TIME, E_OFF, E_RESTART, E_ERROR, E_FAULT };
+void mac_end(u32 how, u32 n);
+void mac_stop(const char *why);
+extern volatile u32 host_ticks;
 
 /* find.c */
 extern u32 rom_from;                                     /* the ROM's address */
