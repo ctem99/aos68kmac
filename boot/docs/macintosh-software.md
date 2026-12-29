@@ -54,7 +54,7 @@ Extra MacPrograms (install.md "Extras"). Source: ../macprog/. Icons and names of
 | Program on an Amiga volume | a program copied there by a Mac program, with its file `._<name>`; or a MacBinary file, made by `OpenMacProgram COPY <file> <to>`; a plain copy has no resource fork and does not open |
 
 - The program of a document: a running one with the document's creator, the volume's desktop database, the programs of the volume; for texts and pictures without one, SimpleText or TeachText (creator ttxt).
-- All Mac programs run in one Mac OS. The first one starts it, the last one ends it. Extensions of the System Folder are not loaded.
+- All Mac programs run in one Mac OS. The first one starts it, the last one ends it. Its extensions: "Extensions".
 - Display: a screen of its own, behind the Workbench until the program shows a window. Control Tab: from the Mac's screen to the Workbench and back.
 
 | Screen | Data |
@@ -62,6 +62,27 @@ Extra MacPrograms (install.md "Extras"). Source: ../macprog/. Icons and names of
 | Size | that of the Workbench |
 | Colours | 256 with Picasso96, 16 on the chip set |
 | Other size, other colours | preferences program, page Display |
+
+## Extensions
+
+| Subject | Data |
+|---|---|
+| Loaded | at the start of the Mac OS, in its own order: Extensions, Control Panels, System Folder; writing systems before them |
+| Files | of the types INIT, cdev, APPC, RDEV, scri, pext, appe, fext, adev, ddev, ndrv, cbnd, fbnd, tbnd, vbnd, without the Finder flags "invisible" and "no INITs" |
+| Standard | all on |
+| Off | line `EXTENSIONOFF=<name>` in ENV:Macintosh/Macintosh.prefs (kept: ENVARC:); for all of them `EXTENSIONS=OFF`. Counts from the next start of the Mac OS. The Mac volume is not changed |
+| Shift key held while the Mac OS starts | that start without extensions, as on a Mac |
+| One that stops the start: an error, 30 s without any progress, a reset of the computer meanwhile | the Mac OS ends, a requester names the extension; it is off from then on |
+| A start that stops behind the last one | the next start is one without extensions |
+| One that asks something | the Mac's screen comes to the front; with the Mac's windows on the Workbench: its window. One without a window ends the start after 20 s and is off from then on |
+| Installed by a Mac installer | loaded from the next start of the Mac OS on, from the file of changes; gone with `OpenMacProgram DISCARDCHANGES` |
+| Restart asked for by a Mac program | the Mac OS ends, a requester says so; the next Mac program starts it |
+
+| Start (qemu, Mac OS 7.6.1) | Until a program's window, in s | System heap in KB |
+|---|---|---|
+| No extensions | 1.6 | 957 |
+| The 5 of the CD's System Folder | 2.5 | 1146 |
+| 54 | 4.3 | 1869 |
 
 ## Open and save
 
@@ -123,6 +144,8 @@ Never written: hard drive partitions, CDs and image files of Mac volumes, the Sy
 | DEVS:DOSDrivers/DOC0 | mount entry of the volume Documents | stays with it | deleted |
 | SYS:Macintosh/Changes-<number>.1, .2 | changes of one Mac volume | deleted | deleted |
 | SYS:Macintosh/Changes-<number>.old | changes of a volume that was written by another computer or by AmigaOS since | deleted | deleted |
+| SYS:Macintosh/Changes-List | the extensions, those in a file of changes included | deleted | deleted |
+| SYS:Macintosh/Extensions | how far the start of the Mac OS has come; extensions that have stopped one | deleted | deleted |
 | SYS:Macintosh/ParameterRAM | settings that the Mac OS keeps in its parameter RAM | deleted | deleted |
 | ENVARC:Macintosh/Macintosh.prefs, the same in ENV: | the settings | deleted | deleted |
 | SYS:Prefs/Macintosh Compatibility | the preferences program | deleted | deleted |
@@ -178,6 +201,10 @@ qemu, Quadra 800, Mac OS 7.6.1, 2026-12-29. "Shown": the program opened, nothing
 | LightningPaint 1.1 | shown; ended by Quit |
 | Kid Pix | menus; its frames stay empty |
 | Image 1.41 | shown with 256 colours; with fewer, its own message |
+| Exploring Mac OS 7.6 | shown, with Apple Guide |
+| SimpleText with a QuickTime film | played |
+| FreeMIDI 1.31 Installer | installed, with its restart; the extension loaded at the next start |
+| AppleScript | a script compiled and run, with the file English Dialect in the System Folder; the CD's System Folder has none |
 | FileTyper 1.0, Gestalt 2.7.9, CalendarMaker 2.2.1, CheckList 1.0, Sound Mover | shown |
 | FileEdit 3.0 | its own message: the Finder is to be ended |
 | Speedometer 3.0 | its own message: file changed |
@@ -196,5 +223,5 @@ qemu, Quadra 800, Mac OS 7.6.1, 2026-12-29. "Shown": the program opened, nothing
 | Serial ports, printers, network, MIDI | none in Mac programs |
 | Mac floppy disks | not seen by Mac programs |
 | Programs that drive the Mac's chips: disk formatters, some copy protections | not supported |
-| Extensions and control panels that load at startup | not loaded |
+| Extensions for hardware that Mac programs do not have here (network, serial ports, CD drives, displays) | loaded, without effect |
 | Clipboard | not shared with AmigaOS |

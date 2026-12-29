@@ -378,6 +378,7 @@ s32 disk_saved(u32 *a)
 	return 0;
 }
 u32 disk_waits(u32 v) { return st[v].idle ? 0 : st[v].fresh + st[v].loose; }
+u32 disk_base(u32 v) { return st[v].base; }
 u32 disk_state(u32 v) { return (st[v].user ? DS_USER : 0) | (st[v].lost ? DS_LOST : 0) | (st[v].old ? DS_OLD : 0); }
 
 /* ---- the drives found ---- */

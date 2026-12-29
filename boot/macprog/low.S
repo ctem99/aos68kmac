@@ -316,10 +316,17 @@ mp_trap:
 	beq.s	4f
 	cmp.w	#0xA9B4, %d0			/* SystemTask */
 	beq.s	4f
+	cmp.w	#0xA20C, %d0			/* HGetFileInfo, at the start: trap.c, extensions.c */
+	beq.s	7f
+	cmp.w	#0xA9C9, %d0			/* SysError */
+	beq.s	7f
 	cmp.w	#0xA974, %d0			/* Button */
 	beq.s	4f
 	cmp.w	#0xA973, %d0			/* StillDown */
 	bne.s	5f
+7:	tst.b	mp_ext
+	bne.s	2f
+	bra.s	5f
 4:	addq.b	#1, mp_polls
 	cmp.b	#3, mp_polls
 	bhi.s	2f
