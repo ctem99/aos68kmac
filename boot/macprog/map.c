@@ -22,7 +22,8 @@ static u32 walk(u32 root, u32 a)
 	if ((d & 3) == 2) d = L(d & ~3u);
 	return d & 1 ? d : 0;
 }
-static u32 phys(u32 a)
+u32 *io_pt;
+u32 phys(u32 a)
 {
 	u32 d = walk(v[1], a);
 	return d ? (d & ~0xFFFu) | (a & 0xFFF) : 0;
@@ -74,6 +75,7 @@ static u32 build(u32 arg)
 		rp[(ROM_AT >> 18 & 127) + d] = phys((u32)pt) | 3;
 	}
 	root[ROM_AT >> 25] = phys((u32)rp) | 3;
+	io_pt = pt;
 	for (i = 0; i < 64; i++) pt[i] = phys(io_cells + ((i & 31) << 12)) | PAGE_RAM;
 	ip[IO_AT >> 18 & 127] = phys((u32)pt) | 3;
 	root[IO_AT >> 25] = phys((u32)ip) | 3;

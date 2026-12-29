@@ -64,11 +64,11 @@ s32 host_call(s32 (*fn)(u32 *a), u32 *a)
 {
 	rq.a = a; rq.fn = fn;
 	Signal(me, my_req);
-	Wait(S_DONE);
+	do Wait(S_DONE); while (rq.fn);      /* the tick's signal to host_idle may come late */
 	return rq.err;
 }
 volatile u8 mp_sleep;
-void host_idle(void) { mp_sleep = 1; if (in_t == in_h) Wait(S_DONE); mp_sleep = 0; }
+void host_idle(void) { mp_sleep = 1; if (in_t == in_h && !mp_pend) Wait(S_DONE); mp_sleep = 0; }
 void mac_end(u32 how, u32 n)
 {
 	if (!over.how) { over.n = n; over.how = how; }
@@ -167,16 +167,16 @@ static void run(u32 secs)                 /* until the end; the Mac task runs wh
 	u32 i, n = 0, sig, more = 0;
 	tick();
 	for (;;) {
-		sig = Wait(CTRL_C | my_req | 1u << port->mp_SigBit);
+		sig = Wait(CTRL_C | my_req | clock_sig | 1u << port->mp_SigBit);
 		if (sig & CTRL_C) mac_end(E_BREAK, 0);
-		if (sig & my_req && !over.how) { rq.err = rq.fn(rq.a); Signal(MT, S_DONE); }
+		if (sig & my_req && !over.how && rq.fn) { rq.err = rq.fn(rq.a); rq.fn = 0; Signal(MT, S_DONE); }
+		if (sig & clock_sig) { clock_due(); if (mp_sleep && mp_pend) Signal(MT, S_DONE); }
 		if (over.how) break;
 		if (!exec(-468, 0, 0, 0, (u32)tr)) continue;
 		exec(-474, 0, 0, 0, (u32)tr); tick(); n++; host_ticks = n;
-		mp_pend = mp_go;                   /* taken when exec launches the task again, right after this (trap.c launch_c) */
 		mp_polls = 0;
 		if (mp_sleep) Signal(MT, S_DONE);
-		for (i = 0; i < PARTS; i++) if (parts[i]->tick) parts[i]->tick(n);
+		for (i = 0; i < PARTS; i++) if (parts[i]->tick) parts[i]->tick(n);          /* clock.c: the vertical blank; taken when exec launches the task again (trap.c launch_c) */
 #ifdef SHARE
 		if (n % 120 == 0) { mlog("share: beside %d\n", cnt); cnt = 0; }
 #endif

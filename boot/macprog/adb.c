@@ -54,4 +54,4 @@ static void input(void)
 	}
 	mac_trap(t_DoVBLTask, 0, 0);               /* the vertical blank tasks of the display's slot, 0: the pointer is drawn in one (a display card's interrupt calls them) */
 }
-void adb_gate(struct gate *g) { if (g->op & 15) input(); else adb_op(g->r); }
+void adb_gate(struct gate *g) { if (g->op & 15) { via_ack(2); input(); } else adb_op(g->r); }

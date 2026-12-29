@@ -130,6 +130,14 @@ void last_traps(void);                                   /* into the log: the la
 /* a gate's registers: d0-d7, a0-a7 of the Mac's code, its flags, the gate word, the place it goes on at. gate_c may change them */
 struct gate { u32 r[16]; u16 sr, op; u32 pc; };
 
+/* clock.c: the interrupts of VIA1 and of the sound chip, VIA1's timer; trap.c, main.c, adb.c */
+extern u32 clock_sig;                                    /* the host process waits for it as well: clock_due */
+void clock_due(void);
+extern volatile u8 chip_open;                            /* a chip's page is open for one instruction: no interrupt now */
+int chip_fault(u32 frame), chip_step(void);              /* an access fault, a trace: 0 not of the chips, 1 done, 2 done and gate $7104 is due */
+u32 irq_level(void);                                     /* of the interrupt that is due; 0: none */
+void irq_taken(u32 level), via_ack(u32 bits);
+
 /* gate.c. A group's function gets its gate whole; its number is op & 15 */
 void gate_c(struct gate *g);
 void clock_gate(struct gate *g), disk_gate(struct gate *g), video_gate(struct gate *g), scsi_gate(struct gate *g), adb_gate(struct gate *g), shell_gate(struct gate *g);
