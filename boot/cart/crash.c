@@ -210,6 +210,7 @@ static int in_seglist(u32 bptr, u32 pc_, u32 *hunk, u32 *off, u32 *start)
 		u32 s = bptr << 2, size;
 		if (!vecs_ram_addr(s) || !vecs_ram_addr(s - 4)) return 0;
 		size = L32(s - 4);
+		if (size < 8 || size > 0x1000000 || !vecs_ram_addr(s + size - 5)) return 0;     /* no segment: a list of the ROM's */
 		if (pc_ >= s + 4 && pc_ < s - 4 + size) { *hunk = n; *off = pc_ - (s + 4); *start = s + 4; return 1; }
 		bptr = L32(s);
 	}

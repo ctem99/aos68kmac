@@ -582,9 +582,9 @@ Sources, and what is left out of each:
 |---|---|---|
 | Report table, payload | sum of the build, Kickstart version, size and checksum | |
 | Boot settings block | the longs of the settings, as numbers | the Wi-Fi link's peer; the file picker's record; profiles and drives records |
-| Mac profile.txt | machine, Gestalt, ROM, low memory, slots, sResources by number, video modes, ADB devices, SCSI devices | parameter RAM, clock, keys, names of sResources |
+| Mac profile.txt | machine, Gestalt, ROM, low memory, slots, sResources by number, video modes, ADB devices, SCSI devices | parameter RAM, clock, keys, names of sResources, sums of declaration ROMs (that of an Ethernet card holds its address) |
 | Diagnostics.txt | hand-off page, CPU, chips, memory, RAM test, timer, ADB, SCSI, resident modules, cells of the diagnostic table by number, summary | RAM log; the peer in the hand-off page; cells with keys, serial data or network numbers |
-| Full check.txt, Hardware test.txt | items with their status and measured value, memory banks, video modes | expected values; the Ethernet address; the Wi-Fi network; parameter RAM's marks and sum |
+| Full check.txt, Hardware test.txt | items with their status and measured value, memory banks, video modes | expected values; the Ethernet address; the Wi-Fi network; parameter RAM's marks and sum; sums of declaration ROMs |
 | Crash report.txt | event, nesting, segment by number and offset, machine, places, events | registers, code and stack as numbers; RAM log |
 | Snapshot.txt | exec, tasks by state and stack use, libraries, devices and resources by version, memory, counters of the cartridge, read rates | everything else |
 | S:Probe, S:Boot.log, the .bin files | nothing | everything |

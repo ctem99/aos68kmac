@@ -157,7 +157,7 @@ list checkhead Clock chip and parameter RAM|Macintosh ROM left
 list port modem port|printer port
 
 file 1 0 Macintosh profile
-out == PRAM ==; the clock's time; keys and mouse button held; the names of drives (a maker's name of the list stays) and of sResources
+out == PRAM ==; the clock's time; keys and mouse button held; the names of drives (a maker's name of the list stays) and of sResources; the sums of declaration ROMs (an Ethernet card's holds its address)
 :Not collected: Macintosh profile (P not held at the Macintosh startup)
 :== Machine ==
 :Machine: {model} (Gestalt machine type {d})
@@ -180,7 +180,7 @@ out == PRAM ==; the clock's time; keys and mouse button held; the names of drive
 :{!lowmem} ({x}): {x}
 :== Slots ==
 :Slot {d}: state {d}, init status {d}/{d}, byte lanes {x}, declaration ROM top {x}
-:  Format header: directory offset {x}, length {x}, CRC {x}, revision {d}, format {d}, test pattern {x}, byte lanes {x}
+:  Format header: directory offset {x}, length {x}, CRC {-}, revision {d}, format {d}, test pattern {x}, byte lanes {x}
 :  Not read: format header ({!reason})
 :== sResources ==
 :Slot {d} sRsrc {x} type {x}/{x}/{x}/{x}{.}{?disabled} driver refnum {d}{.} flags {x}
@@ -240,15 +240,15 @@ out == RAM log ==; the Wi-Fi peer of the hand-off page; the names of drives and 
 :Part {!part}: {!state}
 
 file 8 0 Full check, Macintosh part
-out the Ethernet address; the parameter RAM's marks and sum; the names of drives; the column of expected values
+out the Ethernet address; the parameter RAM's marks and sum; the sums of declaration ROMs; the names of drives; the column of expected values
 :Not run: Macintosh part (F not held at the Macintosh startup)
 :== {!checkhead} ==
 :{!status}~Ethernet address PROM~{-}
 :{!status}~DaynaPORT Wi-Fi link~{-}, {d} dBm{.}
 :{!status}~DaynaPORT Wi-Fi link~{-}
 :{!status}~Parameter RAM validity~{-}
-:{!status}~Slot {d} declaration ROM CRC~{v}{.}
-:{!status}~Slot {d} declaration ROM read again~{v}{.}
+:{!status}~Slot {d} declaration ROM CRC~{-}
+:{!status}~Slot {d} declaration ROM read again~{-}
 :{!status}~RAM bank {d} data lines~{v}{.}
 :{!status}~RAM bank {d} address lines~{v}{.}
 :{!status}~RAM bank {d} March C-~{v}{.}
@@ -281,8 +281,8 @@ out the Ethernet address; the Wi-Fi network's name; the column of expected value
 :{!status}~DaynaPORT Wi-Fi link~{-}, {d} dBm{.}
 :{!status}~DaynaPORT Wi-Fi link~{-}
 :{!status}~Parameter RAM validity~{-}
-:{!status}~Slot {d} declaration ROM CRC~{v}{.}
-:{!status}~Slot {d} declaration ROM read again~{v}{.}
+:{!status}~Slot {d} declaration ROM CRC~{-}
+:{!status}~Slot {d} declaration ROM read again~{-}
 :{!status}~RAM bank {d} data lines~{v}{.}
 :{!status}~RAM bank {d} address lines~{v}{.}
 :{!status}~RAM bank {d} March C-~{v}{.}
@@ -306,15 +306,15 @@ out the Ethernet address; the Wi-Fi network's name; the column of expected value
 :{d} passed, {d} failed, {d} to check
 
 file 9 0 Hardware test
-out the Ethernet address; the parameter RAM's marks and sum; the names of drives; the column of expected values
+out the Ethernet address; the parameter RAM's marks and sum; the sums of declaration ROMs; the names of drives; the column of expected values
 :Not run: hardware test (D not held at the Macintosh startup)
 :== {!checkhead} ==
 :{!status}~Ethernet address PROM~{-}
 :{!status}~DaynaPORT Wi-Fi link~{-}, {d} dBm{.}
 :{!status}~DaynaPORT Wi-Fi link~{-}
 :{!status}~Parameter RAM validity~{-}
-:{!status}~Slot {d} declaration ROM CRC~{v}{.}
-:{!status}~Slot {d} declaration ROM read again~{v}{.}
+:{!status}~Slot {d} declaration ROM CRC~{-}
+:{!status}~Slot {d} declaration ROM read again~{-}
 :{!status}~RAM bank {d} data lines~{v}{.}
 :{!status}~RAM bank {d} address lines~{v}{.}
 :{!status}~RAM bank {d} March C-~{v}{.}
