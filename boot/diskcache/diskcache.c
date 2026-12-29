@@ -7,7 +7,7 @@
  *
  * Reads: blocks kept are copied from here; the rest of the request goes to the drive in one command and is kept. A request that
  * goes on where one of the last STREAMS requests of that drive ended is one read in order: a command for it takes blocks behind
- * it along, AHEAD_MIN bytes at first and twice as many each time, up to AHEAD_MAX. No other read takes more than was asked for,
+ * it along, AHEAD_MIN bytes at first and twice as many each time, up to AHEAD_MAX, unless they are fewer than it reads anyway. No other read takes more than was asked for,
  * and nothing is read in the background. A request of BIG bytes or more passes by. A command with blocks ahead that fails is
  * sent again without them.
  * Writes: to the drive at once; what is kept of those blocks is changed after the command has succeeded, and dropped after it has
@@ -261,6 +261,7 @@ static int rw(void *u, u32 id, int write, u32 l, u32 c, u8 *buf, u32 *act, u32 s
 		if (c + ahead > stage_len >> sh) ahead = c < stage_len >> sh ? (stage_len >> sh) - c : 0;
 		if (!total || l + c >= total) ahead = 0;
 		else if (ahead > total - l - c) ahead = total - l - c;
+		if (ahead < c) ahead = 0;                /* it would not serve the next request of this size: only copying */
 	}
 	if (ahead) {
 		cnt[DC_CMDS]++;
