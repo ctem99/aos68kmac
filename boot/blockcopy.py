@@ -5,7 +5,7 @@ copy() for an installation on a disk.
 
 A disk smaller than the source is refused before anything is written; on a larger one the rest stays as it is. An image of this project (a partition map
 with AOS31 partitions) is fitted to a larger disk: its driver descriptor map gets the disk's size, and its last partition reaches to the end of the disk or
-to 4 GB: an AmigaDOS volume is copied file by file into the larger one, an empty Mac volume formatted anew. A Mac volume with files stays as it is.
+is 4 GB large: an AmigaDOS volume is copied file by file into the larger one, an empty Mac volume formatted anew. A Mac volume with files stays as it is.
 The volumes of both disks are unmounted first; macOS asks for an administrator when the user may not open a disk (hostdrives.by_dialog).
 Right before the first block the disk is looked up again. SIGTERM ends the copy.
 Exit status: 0: written, read back and equal; 1: refused, nothing written; 2: a usage error; 3: ended or failed after the first block: the disk is incomplete."""
@@ -112,8 +112,8 @@ def ours(head):
 
 # ---- an image of this project on a larger drive
 def grown(first, blocks, drive_blocks):
-    """the blocks of a partition that begins at block first when it reaches to the end of the drive or to 4 GB, in whole MB"""
-    return max(blocks, min(drive_blocks, layout.LIMIT_MB * layout.MB) // layout.MB * layout.MB - first)
+    """the blocks of a partition that begins at block first when it reaches to the end of the drive or is 4 GB large (layout.PART_MB), in whole MB"""
+    return max(blocks, min(drive_blocks // layout.MB * layout.MB - first, layout.PART_MB * layout.MB))
 
 
 def fitted(src, size, drive_blocks, work):

@@ -385,7 +385,7 @@ def sizes(parts, first, drive=None, workbench=None, work=None):
     if workbench is not None: wb.mb = workbench
     if work: wk.mb = work
     if work is None and workbench is not None:
-        wk.mb = layout.left([wb], drive, first)
+        wk.mb = min(layout.left([wb], drive, first), layout.PART_MB)
         if wk.mb < wk.least: parts = [wb]
     if work and workbench is None: wb.mb = max(wb.least, min(wb.default, layout.left([wk], drive, first)))
     layout.check(parts, drive, first)

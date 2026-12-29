@@ -103,7 +103,7 @@ Both files: the same bytes on a BlueSCSI and in qemu. SCSI ID in the file name: 
 
   `Boot`: mark of the partition that AmigaOS starts from. Gadgets: `New Partition`, `Delete Partition` (the partition selected, its number in bold),
   `Use Entire Drive`, `Fit Sizes`. Proposal, limits and gadgets: as in the installer (boot/docs/install.md "Installer", Sizes). Proposal: each
-  volume image with twice its files plus 100 MB, Work on the rest, all below 4 GB. The proposal follows the files until a partition is changed.
+  volume image with twice its files plus 100 MB, Work on the rest, up to 4 GB (4095 MB) per partition. The proposal follows the files until a partition is changed.
 - Hard drive without a volume image: empty partitions, or none. The Kickstart boots from a floppy disk, for example the ADF of an install disk on a
   BlueSCSI (boot/docs/floppy.md "Disks at startup"). Without the floppy disk: insert-disk picture; with an empty formatted partition (Work): AmigaDOS
   Shell.
@@ -133,7 +133,7 @@ Tab `Copy`: block copy of disks, without a build. The blocks written are read ba
 
 - Destination smaller than the source: refused before the first block.
 - Destination larger than the source: the rest is not written. In an image of this project the driver descriptor map and the last partition are fitted
-  to the hard drive, up to 4 GB.
+  to the hard drive, the partition up to 4 GB (4095 MB).
 - Command line: `python3 wrapper/wrapper.py copy --list`, then `copy --from <file or disk> --to <disk or file> --identifier <identifier>`.
   Replacement of an existing image file: `--replace`.
 

@@ -56,7 +56,7 @@ TEXT = {
     # the partitions, in the installer's words (boot/amiga/installer.c)
     'volume': 'Volume Image...', 'work': 'Work (empty)', 'mac': 'Macintosh (HFS)', 'unformatted': 'Not formatted', 'addimage': 'Add Image...',
     'volume.file': 'Volume image', 'volume.is': '%s (%s)', 'part.text': 'Partition %d: %s\n%s', 'part.none': 'not formatted',
-    'bar.mac': 'Macintosh part', 'bar.free': 'Unused', 'bar.lost': 'Above 4 GB, not for AmigaOS', 'bar.mb': '%d MB', 'bar.part': '%d %s',
+    'bar.mac': 'Macintosh part', 'bar.free': 'Unused', 'bar.mb': '%d MB', 'bar.part': '%d %s',
     'part.files': '%d MB in use', 'part.empty': 'empty', 'part.mac': 'Macintosh, empty', 'left': '%d MB unused', 'nosize': 'not a number of MB', 'unread': 'Volume image: not read', 'part': 'partition %d (%s)',
     'boots': '%s. Boot partition: %s',  'macwrites': 'Macintosh volumes: writable from the volumes with a startup',
     # the additions
@@ -613,7 +613,6 @@ class Partitions:
         if f: blocks.append((TEXT['bar.part'] % (len(plan.parts) + 1, f.name), f.mb, f.mb, '#ffffff', None))
         free = plan.left()
         if free > 0: blocks.append((TEXT['bar.free'], free, None, '#e4e4e4', None))
-        if plan.drive > layout.LIMIT_MB: blocks.append((TEXT['bar.lost'], plan.drive - layout.LIMIT_MB, None, '#8c8c8c', None))
         least, total = 14, sum(b[1] for b in blocks)
         thin = [b for b in blocks if b[1] * width < least * total]
         share = max(0, width - least * len(thin)) / max(1, sum(b[1] for b in blocks if b not in thin))
