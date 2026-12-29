@@ -11,7 +11,7 @@
  * | screen.c   | the Amiga's screen and window, the picture drawn on it             | main.c, adb.c                          |       |
  * | video.c    | the display as the Mac has it: declaration ROM, driver, colours    | rom.c; the Mac's Device Manager        | $2x   |
  * | changes.c  | what of the picture has changed since the last look                | screen.c                               |       |
- * | clock.c    | date and time, parameter RAM, Time Manager, the sound driver       | main.c; the ROM's copy                 | $0x   |
+ * | clock.c    | date, parameter RAM, VIA1's timer and interrupts, the sound chip   | main.c; the ROM's copy                 | $0x   |
  * | input.c    | keys and mouse out of the window into inq                          | main.c                                 |       |
  * | adb.c      | keys and mouse out of inq into the Mac                             | the ROM's copy                         | $6x   |
  * | scsi.c     | the SCSI Manager: a bus with nothing on it                         | the ROM's copy                         | $5x   |
@@ -148,6 +148,17 @@ void last_traps(void);                                   /* into the log: the la
 #define ML(a) L(ha(a))
 /* a gate's registers: d0-d7, a0-a7 of the Mac's code, its flags, the gate word, the place it goes on at. gate_c may change them */
 struct gate { u32 r[16]; u16 sr, op; u32 pc; };
+
+/* clock.c: the interrupts of VIA1 and of the sound chip, VIA1's timer; trap.c, main.c, adb.c */
+extern u32 clock_sig;                                    /* the host process waits for it as well: clock_due */
+void clock_due(void);
+u32 clock_next(void);                                    /* microseconds to the next vertical blank: 60.15 a second, none lost by a late waking */
+extern volatile u8 chip_open;                            /* a chip's page is open for one instruction: no interrupt now */
+int chip_fault(u32 frame), chip_step(void);              /* an access fault, a trace: 0: not of the chips */
+void clock_ask(void);                                    /* supervisor mode, the Mac's code lets interrupts in: the timer's end, when it has been set */
+u32 clock_set(void);                                     /* supervisor mode, the word $7105; the address to go on at */
+u32 irq_level(void);                                     /* of the interrupt that is due; 0: none */
+void irq_taken(u32 level), via_ack(u32 bits);
 
 /* gate.c. A group's function gets its gate whole; its number is op & 15 */
 void gate_c(struct gate *g);
