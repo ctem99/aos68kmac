@@ -132,7 +132,7 @@ ck_sp:
 	andi.w	#0xF8FF, %sr
 	movem.l	(%sp)+, %d2-%d7/%a2-%a6
 	rts
-/* u32 ck_loop(which, ticks): rounds of one thing within 30 ticks */
+/* u32 ck_loop(which, ticks, most): rounds of one thing within 30 ticks, no more than most */
 ck_loop:
 	movem.l	%d2-%d4/%a2-%a4, -(%sp)
 	move.l	28(%sp), %d3
@@ -165,9 +165,11 @@ l6:	tst.l	0x3A000010
 	bra.s	l9
 l7:	cpusha	%bc
 l9:	addq.l	#1, %d4
+	cmp.l	36(%sp), %d4
+	bcc.s	3f
 	cmp.l	(%a3), %d2
 	bhi.s	2b
-	move.l	#ck_exc, 8.w
+3:	move.l	#ck_exc, 8.w
 	move.l	%d4, %d0
 	movem.l	(%sp)+, %d2-%d4/%a2-%a4
 	rts

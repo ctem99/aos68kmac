@@ -30,12 +30,13 @@ static u32 walk(u32 root, u32 a)
 	if ((d & 3) == 2) d = L(d & ~3u);
 	return d & 1 ? d : 0;
 }
-static u32 phys(u32 a)
+u32 *io_pt;
+u32 phys(u32 a)
 {
 	u32 d = walk(v[1], a);
 	return d ? (d & ~0xFFFu) | (a & 0xFFF) : 0;
 }
-#define NONE  0x7FFFF000u                 /* invalid, at every level: a physical page that nothing maps (../memmap.h MM_NEVER) */
+#define NONE  MAP_NONE                 /* invalid, at every level: a physical page that nothing maps (../memmap.h MM_NEVER) */
 #define TABLE 0x0B                        /* a table descriptor: resident, used */
 /* the descriptor of a page of this program's memory: resident, used, modified, the caching mode as the system has it */
 static u32 page(u32 a) { u32 d = walk(v[1], a); return d ? (d & ~0xFFFu) | 0x19 | (d & 0x60) : NONE; }
@@ -43,6 +44,7 @@ static u32 table(void *p) { return phys((u32)p) | TABLE; }
 /* the system's descriptors for the copies: used, and read only */
 static u32 cpt(u32 d) { return d & 2 ? d | 0x0C : NONE; }
 static u32 cpp(u32 d) { if ((d & 3) == 2) d = L(d & ~3u); return d & 1 ? d | 0x1C : NONE; }
+static u32 *mine_p[128];                   /* the pointer tables of this map */
 static u32 idp[256];                      /* the pointer table for it, somewhere in a table's place */
 static void ident(u32 *root, u32 *pt)
 {
@@ -92,6 +94,16 @@ int map_lend(u32 a)
 	map_load(mp_cur);
 	return r;
 }
+/* a pointer table of this map for the 32 MB d, at q: read only, as the system has it. What is behind it; 0: no room, or nothing there */
+static u32 *pointers(u32 *root, u32 *q, u32 d)
+{
+	u32 i;
+	if ((u32)q + 512 > tab_mem + TAB_SIZE || !(root[d] & 2)) return 0;
+	for (i = 0; i < 128; i++) q[i] = cpt(L((root[d] & ~0x1FFu) + i * 4));
+	root[d] = table(q); mine_p[d] = q; if (d < PTRS) ptr[d] = q;
+	return q + 128;
+}
+static u32 walk1(u32 *root, u32 a) { return (u32)((a >> 25 ? mine_p[a >> 25] : root + 128) + (a >> 18 & 127)); }      /* the place of a's pointer descriptor in this map */
 static u32 build(u32 arg)
 {
 	u32 *root = (u32 *)tab_mem, *low = root + 128, *lp = low + 128, *rp = lp + 128, *ip = rp + 128, *pt = ip + 128, *q, i, d, e;
@@ -113,6 +125,7 @@ static u32 build(u32 arg)
 		rp[(ROM_AT >> 18 & 127) + d] = table(pt);
 	}
 	root[ROM_AT >> 25] = table(rp);
+	io_pt = pt;
 	for (i = 0; i < 64; i++) pt[i] = page(io_cells + ((i & 31) << 12));
 	ip[IO_AT >> 18 & 127] = table(pt);
 	root[IO_AT >> 25] = table(ip);
@@ -122,20 +135,23 @@ static u32 build(u32 arg)
 	for (i = 0, pt += 64; i < 64; i++) pt[i] = page(rom_spare + 0x2000);
 	low[0xB80000 >> 18] = low[0xBC0000 >> 18] = low[0xDC0000 >> 18] = table(pt);
 	lend_pt = pt += 64;
-	/* the Mac's RAM and picture: whole blocks of 256 KB; a pointer table of this map also for what lies below them (lend) */
+	/* the Mac's RAM and picture: whole blocks of 256 KB */
 	e = (ram_base + ram_blocks * 0x40000 - 1) >> 25; q = (u32 *)(((u32)pt + 0x100 + 0x1FF) & ~0x1FFu);
-	if (e - (ram_base >> 25) >= ((u32)root + 0x2000 - (u32)q) / 512) return 5;
 	for (d = 1; d < PTRS; d++) ptr[d] = 0;
-	for (d = e; d + 1; d--) {                                      /* from the top: the Mac's own come first */
-		if (d) {
-			if ((u32)q + 512 > (u32)root + 0x2000) break;
-			if (!(root[d] & 2)) continue;
-			for (i = 0; i < 128; i++) q[i] = cpt(L((root[d] & ~0x1FFu) + i * 4));
-			root[d] = table(q); if (d < PTRS) ptr[d] = q;
-			q += 128;
-		}
-		for (i = 0; i < 128; i++) if ((d << 25 | i << 18) - ram_base < ram_blocks * 0x40000) L((d ? (u32)(q - 128) : (u32)low) + i * 4) &= ~4u;
+	for (d = ram_base >> 25; d <= e; d++) {
+		if (d && !(q = pointers(root, q, d))) return 5;
+		for (i = 0; i < 128; i++) if ((d << 25 | i << 18) - ram_base < ram_blocks * 0x40000) (d ? q - 128 : low)[i] &= ~4u;
 	}
+	/* the picture's blocks: page tables of the Mac task's own, whose modified bits changes.c looks at and clears; used from the start, as all others */
+	for (d = fb_base & ~0x3FFFFu, i = 0; d < fb_base + fb_bpr * fb_h && i < PIC_TABS; d += 0x40000, i++) {
+		u32 *w = (u32 *)walk1(root, d), k;
+		if ((u32)(q + 64) > tab_mem + TAB_SIZE) return 5;
+		for (k = 0; k < 64; k++) if (!(q[k] = walk(v[2], d + (k << 12)))) return 6; else q[k] = (q[k] & ~0x10u) | 8;
+		pic_tab[i] = (u32)q; pic_tab_p[i] = phys((u32)q); *w = table(q); q += 64;
+	}
+	/* a pointer table of this map also for what lies below them, as far as there is room (lend) */
+	q = (u32 *)(((u32)q + 0x1FF) & ~0x1FFu);
+	for (d = 1; d < ram_base >> 25 && d < PTRS && q && root[d] & 2; d++) q = pointers(root, q, d);
 	mp_sys.urp = v[2]; mp_mac.urp = phys((u32)root); mp_rlo = ram_base + 512;
 	mp_sys.itt0 = v[3]; mp_sys.itt1 = v[4]; mp_sys.dtt0 = v[5]; mp_sys.dtt1 = v[6];
 	mp_mac.itt0 = (v[3] & ~0x6000) | 0x2000; mp_mac.itt1 = (v[4] & ~0x6000) | 0x2000;

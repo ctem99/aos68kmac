@@ -80,29 +80,30 @@ static void reflect(struct frame *f, u32 vec)
 }
 static void interrupt(struct frame *f)
 {
+	u32 lv = irq_level();
 	if (!room(SP, 8)) return;                              /* it waits until the stack is one again */
-	mp_pend = 0; trap_n[3]++;
-	B(io_cells + 0x1A00) = 2; B(io_cells + 0x1C00) = 0x82;   /* VIA1: the vertical blank's bit (CA1) flagged and enabled */
-	if (!push(macsr(f), f->pc, 0x64)) { stop(f); return; }
-	mp_srh = 0x21; f->pc = L(mp_low + 0x64);
+	mp_pend = 0; clock_ask();
+	if (!lv) return;
+	trap_n[3]++;
+	if (!push(macsr(f), f->pc, 0x60 + lv * 4)) { stop(f); return; }
+	mp_srh = 0x20 | lv; f->pc = L(mp_low + 0x60 + lv * 4); irq_taken(lv);
 	if (trap_n[3] < 4) mlog("interrupt at %x: to %x; 192.. %x %x %x, VBL queue %x %x, a7 %x\n", L(ha(SP + 2)), f->pc, ML(0x192), ML(0x196), ML(0x19A), ML(0x160), ML(0x164), SP);
 }
-/* tc_Launch, supervisor mode: a tick waits (main.c sets mp_pend and has made exec switch tasks by its own waking). The Mac's interrupt
+/* tc_Launch, supervisor mode: an interrupt waits (clock.c sets mp_pend, and the host process has made exec switch tasks by its own waking). The Mac's interrupt
  * is put between the task's kept registers (exec Switch: below the user stack pointer d0-a6, SR, PC and the FPU's state down to tc_SPReg)
  * and its stack, as if the CPU had taken it there. While the Mac masks it or a gate runs it waits for trap_c. exec's own
  * exceptions (tc_ExceptCode) are no way: they come back through ExecBase at address 4, which is the Mac's */
 void launch_c(u32 task)
 {
-	u32 sp = L(task + 54), end = mp_usp, a, sr, pc;
-	if (!mp_go || mp_host || (mp_srh & 7)) return;
+	u32 sp = L(task + 54), end = mp_usp, a, sr, pc, lv = irq_level();
+	if (!mp_go || mp_host || (mp_srh & 7) || !lv || lent_wr || chip_open) return;
 	if (sp - 1024 - ram_base >= ram_size - 1024 || end - sp >= 512) return;
 	sr = W(end - 62); pc = L(end - 66);
 	for (a = sp; a < end; a += 2) W(a - 8) = W(a);
 	L(task + 54) = sp - 8;
-	W(end - 8) = (sr & 0xFF) | mp_srh << 8; W(end - 6) = pc >> 16; W(end - 4) = pc; W(end - 2) = 0x64;
-	L(end - 8 - 66) = L(mp_low + 0x64);
-	B(io_cells + 0x1A00) = 2; B(io_cells + 0x1C00) = 0x82;
-	mp_srh = 0x21; mp_pend = 0; trap_n[3]++; trap_n[5]++;
+	W(end - 8) = (sr & 0xFF) | mp_srh << 8; W(end - 6) = pc >> 16; W(end - 4) = pc; W(end - 2) = 0x60 + lv * 4;
+	L(end - 8 - 66) = L(mp_low + 0x60 + lv * 4);
+	mp_srh = 0x20 | lv; irq_taken(lv); trap_n[3]++; trap_n[5]++;
 }
 static int control(u32 op, u32 x)
 {
@@ -207,7 +208,7 @@ u16 acc_last[30];                         /* the last access fault's frame, as t
 static int access(struct frame *f)
 {
 	static const u8 so[3] = { 0x12, 0x10, 0x0E }, ao[3] = { 0x28, 0x20, 0x18 };
-	u32 F = (u32)f, ssw = W(F + 12), fa = L(F + 0x14), i, k, st, a, x, n, drop = 0, line = 0, left = 0;
+	u32 F = (u32)f, ssw = W(F + 12), fa = L(F + 0x14), i, k, st, a, x, n, drop = 0, line = 0, left = 0, made = 0;
 	for (i = 0; i < 30; i++) acc_last[i] = W(F + i * 2);
 	if (ssw & 0x0800) fa = (fa | 0xFFF) + 1;                /* MA: the second page of a misaligned access, FA its first byte */
 	for (i = 0; i < 3; i++) {
@@ -218,10 +219,12 @@ static int access(struct frame *f)
 		if (!i) { k = ((n == 4 ? 0 : n == 2 ? 16 : 8) + (a & 3) * 8) & 31; if (k) x = x << k | x >> (32 - k); }     /* WB1's data stand as on the bus (UM table 8-5) */
 		for (k = 0; k < n && (mine(a + k) || away(a + k)); k++) ;
 		if (k < n) { if (!left) { left = i + 1; L(F + ao[i] + 4) = x; } continue; }
-		for (k = 0; k < n; k++) if (mine(a + k)) B(ha(a + k)) = x >> (n - 1 - k) * 8; else drop = 1;
-		W(F + so[i]) = 0;
+		for (k = 0; k < n; k++) if (!mine(a + k)) drop = 1; else if (!chip_put(a + k, x >> (n - 1 - k) * 8 & 0xFF)) B(ha(a + k)) = x >> (n - 1 - k) * 8;
+		W(F + so[i]) = 0; if (a == fa) made = 1;
 	}
-	if ((ssw & 0x0300) == 0x0100 || !away(fa)) return 0;
+	if ((ssw & 0x0300) == 0x0100) return 0;
+	if (made && mine(fa) && !line && !left && !(ssw & 0x1200)) return 1;                        /* a register of the chips */
+	if (!away(fa)) return 0;
 	if (trap_n[6]++ < 4) mlog("a write to %x by %x is dropped (ssw %x, drop %d line %d)\n", fa, f->pc, ssw, drop, line);
 	if (drop && !line && !(ssw & 0x1200)) {
 		if (!left) return 1;
@@ -231,7 +234,7 @@ static int access(struct frame *f)
 		return 0;
 	}
 	if (left || lent_wr > 8 || !map_lend(fa)) return 0;
-	lent_wr++; f->sr |= 0x8000;
+	lent_wr++;
 	return 1;
 }
 static struct { u32 hsp, usp, pc, *r; } jump[8]; static u32 jn;
@@ -286,7 +289,7 @@ void trap_c(u32 vec, struct frame *f)
 		}
 		if (op == 0x71FA && f->pc == (u32)mp_back) {   /* exec has switched away from a stack that is not the Mac's, and is back (low.S mp_sw) */
 			SP = mp_gsp; f->pc = mp_gpc;
-			if (lent_wr) { f->sr |= 0x8000; return; }
+			if (chip_open || lent_wr) f->sr |= 0x8000;
 			goto out;
 		}
 		if (op == 0x71FC && mp_host) {                 /* a gate calls the Mac's code: a0 its registers, a1 the routine */
@@ -303,6 +306,7 @@ void trap_c(u32 vec, struct frame *f)
 			mp_hsp = jump[jn].hsp; SP = jump[jn].usp; f->pc = jump[jn].pc; mp_host = 1; map_load(&mp_sys);
 			return;
 		}
+		if (op == 0x7105 && !mp_host) { f->pc = clock_set(); goto out; }      /* clock.c: no gate, for its cost */
 		if ((op & 0xFF00) == 0x7100 && !mp_host) {     /* a gate: gate_c on this program's stack, with the system's map */
 			gate(f, op);
 			return;
@@ -312,7 +316,11 @@ void trap_c(u32 vec, struct frame *f)
 		mlog("trap %d in a gate at %x\n", vec, f->pc); trap_last[5] = f->pc; f->pc = (u32)gate_dead; return;
 	}
 	if (vec == 9 && lent_wr) { lent_wr = 0; map_lend(0); goto out; }                 /* the instruction with the lent page is done */
-	if (vec == 2 && access(f)) return;
+	if (vec == 9 && chip_step()) goto out;                 /* clock.c: a register of the chips, its page open for one instruction */
+	if (vec == 2 && (access(f) || chip_fault((u32)f))) {
+		if (chip_open || lent_wr) f->sr |= 0x8000;      /* also behind a second fault of the instruction, or of one before it */
+		goto out;
+	}
 	if (vec != 10) {
 		if (!op && !(vec == 2 && (W((u32)f + 12) & 7) == 2)) op = W(ha(f->pc));         /* not where the fetch itself has faulted */
 		if (trap_n[2]++ < 5) mlog("vector %d at %x, word %x, to %x; d0 %x a0 %x sp %x\n", vec, f->pc, op, L(mp_low + vec * 4), R[0], R[8], SP);
@@ -340,7 +348,8 @@ void trap_c(u32 vec, struct frame *f)
 	}
 	reflect(f, vec);
 	return;
-out:	if (mp_pend && !mp_host && !(mp_srh & 7)) interrupt(f);
+	/* not into what an access fault's frame holds back, a MOVEM begun or an exception due (UM 8.4.6.7): RTE goes on with that */
+out:	if (mp_pend && !mp_host && !chip_open && !lent_wr && !(mp_srh & 7) && !(f->fv >> 12 == 7 && W((u32)f + 12) & 0xF000)) interrupt(f);
 }
 /* Put into the system for the Mac task's time:
  * - exec's Switch: it writes the task's registers below the user stack pointer, in supervisor mode, before tc_Switch is called. Where that pointer is not in the

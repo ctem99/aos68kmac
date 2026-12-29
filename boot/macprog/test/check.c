@@ -6,7 +6,7 @@
  * write-back status words. The code of a case runs in user mode with the task's map: it writes only the Mac's memory (struct sh, the stack, low memory). */
 #include "../macprog.h"
 void *SysBase, *DOSBase, *IntuitionBase, *GfxBase;
-u32 ram_base, ram_size, ram_blocks, fb_base;
+u32 ram_base, ram_size, ram_blocks, fb_base, fb_bpr, fb_h, pic_tab[PIC_TABS], pic_tab_p[PIC_TABS];
 volatile u32 host_ticks;
 u8 mac_task[100] __attribute__((aligned(4)));
 #define MT ((u32)mac_task)
@@ -18,12 +18,12 @@ static u32 real;                          /* the first case has seen a write-bac
 static char fname[108];
 #define CK_FSAVE 0x8DB22u              /* the FSAVE of the ROM's package for a format 2 frame */
 #define RAM  0x100000u
-#define MEM2 (ROM_SIZE + IO_SIZE / 2 + 0x6000)
+#define MEM2 (ROM_SIZE + IO_SIZE / 2 + TAB_SIZE + 0x4000)
 struct sh { volatile u32 go, done, fail, v[8], ticks; u32 a[256]; u8 pg[0x4000], code[256]; };      /* ticks: check_low.S */
 #define SH ((struct sh *)(ram_base + 0x40000))
 struct exc { u32 sp, n, back_sp, back_pc; u16 f[46]; u32 good; };        /* what an exception on the Mac's side leaves (check_low.S) */
 #define EX ((struct exc *)(ram_base + 0x60000))
-extern u32 ck_try(u32 (*fn)(u32), u32 arg), ck_frest(u32), ck_sin(u32), ck_pack(u32), ck_rom_sin(u32), ck_sp(u32 sp, volatile u32 *t), ck_loop(u32 which, volatile u32 *t);
+extern u32 ck_try(u32 (*fn)(u32), u32 arg), ck_frest(u32), ck_sin(u32), ck_pack(u32), ck_rom_sin(u32), ck_sp(u32 sp, volatile u32 *t), ck_loop(u32 which, volatile u32 *t, u32 most);
 extern void ck_main(void), ck_exc(void), ck_fix(void), ck_tick(void);
 
 void *memcpy(void *d, const void *s, unsigned long n) { u8 *a = d; const u8 *b = s; while (n--) *a++ = *b++; return d; }
@@ -60,6 +60,15 @@ static void flush(void)
 static void ended(u32 how, const char *why) { over_why = why; over = how; for (;;) lc(SysBase, -318, 0x20000, 0, 0, 0, 0, 0, 0, 0); }
 void mac_end(u32 how, u32 n) { (void)n; ended(how, "the same fault again and again"); }
 void mac_stop(const char *why) { ended(99, why); }
+/* clock.c's side of trap.c: one interrupt of level 1 a tick, no register behind closed pages */
+volatile u8 chip_open;
+int chip_put(u32 a, u32 v) { (void)a; (void)v; return 0; }
+int chip_fault(u32 f) { (void)f; return 0; }
+int chip_step(void) { return 0; }
+void clock_ask(void) { }
+u32 clock_set(void) { return 0; }
+u32 irq_level(void) { return 1; }
+void irq_taken(u32 l) { (void)l; mp_pend = 0; }
 /* gates of the test code: $71C0 the long at a0 through ha(), $71C1 d0 there, $71C2 in the place of an FSAVE: the frame that $B04 points to */
 void gate_c(struct gate *g)
 {
@@ -245,7 +254,8 @@ static u32 c_misc(struct sh *s)
 	for (i = 0; i < 1000; i++) { __asm__ volatile("move.w %%sr, -(%%sp)\n\tori.w #0x0700, %%sr\n\tmove.w (%%sp)+, %%sr\n\tmove.w %%sr, %0" : "=d"(x) : : "cc", "memory"); OK(7, (x & 0xFF00) == 0x2000); }
 	return fail;
 }
-static u32 c_speed(struct sh *s) { u32 i; for (i = 0; i < 8; i++) s->v[i] = ck_loop(i, &host_ticks); return 0; }
+/* what qemu lends a page for is done 300 times there: 4 KB copied each time, in supervisor mode, and no other task gets on meanwhile */
+static u32 c_speed(struct sh *s) { u32 i; for (i = 0; i < 8; i++) s->v[i] = ck_loop(i, &host_ticks, real || (i != 4 && i != 5) ? ~0u : 300); return 0; }
 static const struct { const char *name; u32 (*fn)(struct sh *s); u8 n, dec; const char *v; } cs[] = {
 	{ "writes to the ROM", c_rom, 1, 1, "right of 200" },
 	{ "MOVEM, MOVE16, TAS, CAS to the ROM", c_rom2, 4, 0, "SSW of MOVEM, of MOVE16, its WB2S, SSW of TAS" },
@@ -269,6 +279,55 @@ void ck_cases(void)                       /* the Mac task, for ever */
 	}
 }
 /* ---- the host process ---- */
+/* Frames as the M68040 User's Manual describes them (8.4.6, figures 8-7 and 8-8, tables 8-5 and 8-6), given to trap_c before the Mac task is there: shows the
+ * handler's side of it on an emulator too. In supervisor mode as a whole: the task's map may be loaded meanwhile */
+extern void trap_c(u32 vec, void *f);
+static u16 mk[30] __attribute__((aligned(4)));
+#define ML2(o) L((u32)mk + (o))
+#define PCV 0x00123456u
+enum { WR = 0x0401, RD = 0x0501, V = 0x81, BYTE = 0x20, WORD = 0x40, LINE = 0x60, M16 = 0x08, CM = 0x1000, CU = 0x4000 };      /* user data; ATC */
+static void frame(u32 ssw, u32 fa)
+{
+	u32 i;
+	for (i = 0; i < 30; i++) mk[i] = 0;
+	mk[0] = 0x0004; ML2(2) = PCV; mk[3] = 0x7008; mk[6] = ssw; ML2(0x14) = fa;
+	mp_regs[15] = ram_base + 0x20000; mp_srh = 0x20; mp_pend = 0;
+}
+static void slot(u32 n, u32 st, u32 a, u32 d) { mk[n == 1 ? 9 : n == 2 ? 8 : 7] = st; ML2(n == 1 ? 0x28 : n == 2 ? 0x20 : 0x18) = a; ML2(n == 1 ? 0x2C : n == 2 ? 0x24 : 0x1C) = d; }
+static u32 frames(u32 arg)
+{
+	u32 fail = 0, r = ram_base + 0x50000, rom = rom_copy + 0x81000, old = L(rom), i, k, n, st, sp = ram_base + 0x20000, size[3] = { 4, 1, 2 };
+	(void)arg;
+	L(r) = L(r + 4) = L(r + 8) = 0;
+	frame(WR, ROMP); slot(2, V, ROMP, 0x11223344); slot(3, V | BYTE, r + 5, 0xAB); trap_c(2, mk);                /* a write to the ROM, a byte to RAM behind it */
+	OK(0, L(rom) == old && L(r + 4) == 0x00AB0000 && ML2(2) == PCV && !(mk[0] & 0x8000) && mp_regs[15] == sp);
+	for (k = 0; k < 3; k++) for (i = 0; i < 4; i++) {                                                            /* write-back 1: the bytes on their lanes */
+		u32 d = 0, x = 0xA1B2C3D4 >> (32 - size[k] * 8);
+		for (n = 0; n < size[k]; n++) d |= (x >> (size[k] - 1 - n) * 8 & 0xFF) << (24 - ((i + n) & 3) * 8);
+		st = k == 0 ? V : k == 1 ? V | BYTE : V | WORD;
+		L(r) = L(r + 4) = 0; frame(WR, ROMP); slot(1, st, r + i, d); slot(2, V, ROMP, 1); trap_c(2, mk);
+		for (n = 0; n < 8; n++) OK(1, B(r + n) == (n - i < size[k] ? (x >> (size[k] - 1 - (n - i)) * 8 & 0xFF) : 0));
+	}
+	L(r) = L(r + 4) = 0; frame(RD, NOWHERE); slot(3, V | WORD, r + 3, 0x5566); trap_c(2, mk);                    /* a read, a word of before still to be written */
+	OK(2, L(r) == 0x55 && L(r + 4) == 0x66000000 && mp_regs[15] == sp - 60 && ML2(2) == L(mp_low + 8) && L(sp - 60 + 0x14) == NOWHERE && W(sp - 60 + 14) == 0 && W(sp - 60) == 0x2004);
+	L(r) = 0; frame(WR | CU, NOWHERE); slot(2, V, NOWHERE, 7); slot(3, V, r, 0x77777777); trap_c(2, mk);         /* a write to nowhere; the RTE must not go on with the FPU's exception */
+	OK(3, L(r) == 0x77777777 && W(sp - 60 + 16) == V && W(sp - 60 + 14) == 0 && W(sp - 60 + 12) == (WR | CU) && !(mk[6] & 0xF000));
+	frame(WR, ROMP); slot(2, V, ROMP, 1); slot(3, V | WORD, NOWHERE + 2, 0x1234); trap_c(2, mk);                 /* the write behind the dropped one is the fault */
+	OK(4, L(sp - 60 + 0x14) == NOWHERE + 2 && W(sp - 60 + 16) == (V | WORD) && L(sp - 60 + 0x20) == NOWHERE + 2 && L(sp - 60 + 0x24) == 0x1234 && W(sp - 60 + 12) == (0x0400 | V >> 7 << 0 | WORD) && W(sp - 60 + 14) == 0);
+	L(r) = 0; frame(WR | CM, ROMP + 0xFF8); slot(2, V, ROMP + 0xFF8, 1); slot(3, V, r, 9); trap_c(2, mk);        /* a MOVEM: lent, traced, begun again; the write of before made */
+	OK(5, L(r) == 9 && mk[0] == 0x8004 && mk[6] == (WR | CM) && ML2(2) == PCV);
+	mp_pend = 1; for (i = 0; i < 4; i++) mk[i] = i == 3 ? 0x2024 : i ? 0 : 0x8004; mp_pend = 0; trap_c(9, mk); OK(6, mk[0] == 4 && L(rom) == old);
+	frame(WR | 0x68, ROMP); slot(2, V | LINE | M16, ROMP, 0); trap_c(2, mk); OK(7, mk[0] == 0x8004 && mp_regs[15] == sp && ML2(2) == PCV);
+	mk[0] = 0x8004; mk[3] = 0x2024; trap_c(9, mk);
+	L(r) = 0; frame(WR, ROMP); slot(1, V, r, 0x01020304); slot(2, V, ROMP, 1); slot(3, V, r, 0x01020304); trap_c(2, mk); OK(8, L(r) == 0x01020304);       /* reported twice */
+	frame(WR | CU, ROMP); slot(2, V, ROMP, 1); mp_pend = 1; trap_c(2, mk); OK(9, mk[6] == (WR | CU) && ML2(2) == PCV && mp_pend); mp_pend = 0;     /* the FPU's exception is still due, no interrupt between */
+	frame(0, 0); mk[3] = 0x0020; W(r) = 0x4E73; ML2(2) = r;                                                      /* the Mac's RTE from a frame with a MOVEM begun */
+	mp_regs[15] = sp - 60; for (i = 0; i < 60; i += 4) L(sp - 60 + i) = i; W(sp - 60) = 0x2015; L(sp - 58) = PCV; W(sp - 54) = 0x7008; W(sp - 48) = RD | CM;
+	trap_c(8, mk); OK(10, mp_f7 && mp_fb[0] == 0x15 && L((u32)mp_fb + 2) == PCV && mp_fb[3] == 0x7008 && mp_fb[6] == (RD | CM) && L((u32)mp_fb + 8) == 8 && mp_regs[15] == sp);
+	mp_f7 = 0; mp_cur = &mp_mac; map_load(&mp_sys); mp_cur = &mp_mac;
+	for (i = 0; i < 8; i++) trap_n[i] = 0;
+	return fail;
+}
 static volatile u32 cnt; static u8 ct[92] __attribute__((aligned(4))); static u32 cstk[512];
 static void count(void) { for (;;) cnt++; }
 #define KEPT 67
@@ -289,7 +348,7 @@ int mp_main(const char *arg, u32 len)
 	if (!mem || !mem2) no = "not enough memory";
 	if (!no) {
 		ram_blocks = RAM >> 18; ram_size = RAM - 0x10000; ram_base = (mem + 0x3FFFF) & ~0x3FFFFu; mp_low = ram_base + RAM; fb_base = ram_base + ram_size;
-		rom_copy = (mem2 + 0xFFF) & ~0xFFFu; io_cells = rom_copy + ROM_SIZE; tab_mem = io_cells + IO_SIZE / 2; rom_spare = tab_mem + 0x2000;
+		rom_copy = (mem2 + 0xFFF) & ~0xFFFu; io_cells = rom_copy + ROM_SIZE; tab_mem = io_cells + IO_SIZE / 2; rom_spare = tab_mem + TAB_SIZE;
 		for (i = 0; i < ROM_SIZE; i += 4) L(rom_copy + i) = L(ROM_AT + i);
 		rom = L(rom_copy + 0x8D9FE) == 0x0C6F202C && W(rom_copy + CK_FSAVE) == 0xF327;
 		if (rom) W(rom_copy + CK_FSAVE) = 0x71C2; else W(rom_copy + 0x8D9FE) = 0;
@@ -305,6 +364,8 @@ int mp_main(const char *arg, u32 len)
 	flush();
 	for (i = 0; i < KEPT; i++) page0[i] = L(kept(i));
 	mp_hsp = (u32)(stack0 + 8192); mp_srh = 0x20; mp_host = 0; mp_cur = &mp_mac; mp_first[15] = ram_base + 0x30000; mp_first[16] = (u32)ck_main; mp_go = 1;
+	i = super(frames, 0); mlog("frames of the manual, made up: %s %x\n", i ? "FAILED" : "ok", i); if (i) bad++;
+	flush(); mp_srh = 0x20; mp_pend = 0;
 	trap_open();
 	mac_task[8] = 1; mac_task[9] = -2; L(MT + 10) = (u32)"Mac check"; L(MT + 18) = 0x3FFFF; L(MT + 50) = (u32)mp_trap;
 	L(MT + 54) = (u32)(stack0 + 1024); L(MT + 58) = ram_base; L(MT + 62) = fb_base; L(MT + 66) = (u32)mp_switch; L(MT + 70) = (u32)mp_launch;
