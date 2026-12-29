@@ -298,10 +298,10 @@ table", at address 0 as on a 68000.
   Before, the moving counters made it find a genlock ($0016, $0302: ERSY and GAUD in every display's BPLCON0, and
   the modes of an added monitor without DIPF_IS_GENLOCK marked not available, addmonitor.c db_avail).
 - A copper move shows on the line it is made on, for the whole line; one made less than 8 colour clocks (16 lores pixels)
-  before the window's right edge, or after it, shows from the next line (cart/vecs.c cop_lines). Two kinds of move show
+  before the window's right edge, or after it, shows from the next line (cart/vecs.c cop_lines). These moves show
   from the pixel the beam is at instead (cart/vecs.c "Moves within a line"):
   - SPRxPOS, SPRxCTL, SPRxDATA and SPRxDATB after the sprite's DMA slots: the sprite as it stood stays where its position
-    was met before the move (cart/sprite.c spr_cut), up to 23 such pieces a line. Battle Squadron's score panel is sprites
+    was met before the move (cart/sprite.c spr_cut), as many pieces as moves fit on a line (56). Battle Squadron's score panel is sprites
     0 and 1 moved up to twelve times along each line.
   - Colours, however many of them a line has, in every mode (HAM, half colours, two playfields, ECS super-hires) and in the border
     too, up to the line's end (chips/chips.c "colours within a line" and "the border"; "The chips' module" below). Battle Squadron's
@@ -309,7 +309,10 @@ table", at address 0 as on a 68000.
     with the window's edge at $D8; a copper chunky picture has some 40 moves a line. Without the module, or on a machine with chip RAM
     alone, a line shows the last value of each.
   The beam's place comes from the copper's cycles beside the bitplane fetches (cop_at, cop_ix), measured in WinUAE 6.1.0;
-  bench/sprtest phase 5 checks it. All other registers have one value a line.
+  bench/sprtest phase 5 checks it. Beside a fetch of 32 or 64 bits the planes take their cycles in the first 8 clocks of each block.
+  - BPLCON0 to 4, FMODE, the modulos, DDFSTRT, DDFSTOP, CLXCON, BPLxDAT and a sprite pair's attach bit (chips/chips.c "registers within
+    a line"; "The chips' module" below). One value a line, the last: without the module; ECS super-hires, scan doubling (FMODE), a beam of the
+    program's own; a plane pointer and DMACON at any place.
 - Plane registers and DMACON written behind a line's last bitplane fetch count for the next line (cart/vecs.c plm); a sprite's
   move is never put off. Phase 5 has a plane pointer moved at HP $D8.
 - Colours set at the end of a frame, behind its last drawn line, are the next frame's at its top (cart/vecs.c last_gen).
@@ -384,9 +387,9 @@ table", at address 0 as on a 68000.
     modelled.
   - Only the list's last MOVE to COP1LC and to COP2LC is kept (Brian the Lion moves COP1LC on every line).
   - A sprite moved away behind its pixels on a line keeps the attach bit its pair had there (sprite.c spr_piece; Super Stardust clears SPR4CTL and
-    SPR5CTL behind them). Not modelled: the bit changed while the pair shows.
-  - BPLCON4 moved within a line: a sprite the beam has met by then keeps its colour banks (sprite.c spr_bank; Shaq Fu's portraits at the left
-    and the right have a bank each). Not modelled: the part behind the move of a sprite that shows then; BPLAM.
+    SPR5CTL behind them); changed while the pair shows, it counts from its pixel on (chips/chips.c rg_draw).
+  - BPLCON4 moved within a line: the sprites' colour banks count from half a lores pixel before the move's place on, BPLAM's from two behind that
+    (chips/chips.c rg_draw); Shaq Fu's portraits at the left and the right have a bank each.
   - A MOVE whose second word takes the line's last copper cycle belongs to that line (copper_run). Counted on the next one, Beast III's move of a
     sprite's VSTOP came behind the comparison with the old value, and the sprite was a line late.
   - A WAIT for a place past $E2, which no line has, is met as the next line begins (cop_meet). Taken as met behind the line's end, Turrican 2's
@@ -683,7 +686,7 @@ table", at address 0 as on a 68000.
   each value, so that DIWSTRT $2801 with DIWSTOP $30FF is open from line to line (Minimig rtl/agnus.v 512; vAmigaTS Agnus/DIW/OLDDIW diw10).
   DIWSTRT, DIWSTOP and DIWHIGH count from the colour clock behind their move's (`ev_clk`; vAmigaTS Denise/DIW/DIWH minmax3).
   dw_scan follows the flip-flop through the lines of a scanned frame and notes each window that differs from that of the line before
-  (dw_run, 640 at most); vecs_render lays a line out by it. A line has one closed part, the widest; it is colour 0 without sprites. Cost: 0.08 ms
+  (dw_run, 640 at most); vecs_render lays a line out by it. A closed part is colour 0 without sprites; a line with more than one is drawn by rg_draw. Cost: 0.08 ms
   a scanned frame of 300 moves. Without the module a line has its own registers' window, open to its end. A screen wider than its display
   gets such a stop: Intuition's DIWSTOP past $1FF, its H8 cleared by DIWHIGH (HWProbe SPEED's scrolling screens:
   DIWSTRT $2C81, DIWSTOP $390A, DIWHIGH $0100). The " diw " of the "[vecs] frame" line also shows DIWHIGH's cell, the
@@ -1423,6 +1426,26 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   shows a colour's in the last pixels of its line, bd_runs in the border. lc_top gives the frame its first palette when the first line with colours changes some
   within it. On an 8-bit screen the frame CLUT has all these colours when they fit, else the line is shown in the palette made for the frame (Colours on 8-bit video, below).
   Not shown: a late colour on the picture's last line when no other colour changes in the picture.
+- Registers within a line (cart/vecs.c vecs_render calls it): vecs_render notes each move within the line that changes such a register, with the
+  value before (rg_note, 60 a line). rg_line gives the moves their colour clocks and says whether one of them shows; if so, it goes through the line's fetch and
+  sets the registers the line is laid out from. rg_draw makes the pixels: the words go into the shifters where BPLCON1's value of that moment has them, the planes
+  are those on at the load, the resolution counts for a word under way as well. The line is then cut at each move; each piece gets its sprites, its collisions
+  and its colours. rg_end puts the registers back; the plane pointers go on by what was read.
+
+  | Move at colour clock c | Counts from |
+  |---|---|
+  | BPLCON0, FMODE for the fetch | the slot at c + 4 |
+  | DDFSTRT, DDFSTOP | the comparison at c + 5 |
+  | A modulo | the word at c + 1; it is added with a plane's last word |
+  | BPLCON0, 2 and 3, CLXCON for the pixels | lores pixel 2 c + 2 |
+  | BPLCON1, BPLCON0 for the shifters | 2 c + 3 |
+  | BPLAM; the sprites' banks; the attach bit | 2 c + 1 1/2; 2 c - 1/2; 2 c + 1 |
+
+  Sources: WinUAE drawing.cpp and custom.cpp; vAmigaTS Agnus/Copper/oldJump jumpbpu1 to 3, Agnus/Registers/DMACON bpumod1 to 4 and resmod1 to 4, Denise/Registers/BPLCON1
+  timing1 to 5, with their photographs. A plane that comes on in the middle of a block shows the word its BPLxDAT cell has, not the last one read.
+  Cost (qemu, -icount shift=5, 640 x 480 in 32 bits, 200 such lines, the ticks included), a line more than with one value of each: BPLCON1 four times 0.50 ms,
+  BPLCON2 once over two sprites 0.42, two playfields and one 0.61, HAM and half colours 1.00. A frame without such moves: 0.37 ms at most for a
+  scrolled one, 0.46 for a full redraw. Where the planes become fewer, a colour behind the move can lie 2 to 4 clocks off (unmeasured).
   Cost (qemu, 32 ns an instruction, 640x480 at 8 bits, every frame drawn whole, the renderer's own time a frame; before -> after): 40 moves
   of COLOR00 on each of 256 lines 255 -> 295 ms, of which the lines 98 -> 141; the same without bitplanes, one colour a line before, 98 -> 173; 22
   colours on each line of 5 planes, half of them within it, 146 -> 196. A drawn line without such moves takes 7,092 instructions, before 7,055 (5 planes, a

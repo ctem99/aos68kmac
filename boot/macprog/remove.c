@@ -4,6 +4,7 @@
  * missing (missing.c), which L:MacFileSystem's icons need; without that handler nothing.
  * The program itself goes last: after a failure it is there for another run.
  * s32 mac_remove(sys, dos, all): 0, 5 where Documents stays, 10 where something could not be removed; each such file is named in the output. */
+#include "macprog.h"
 #include "macbin.h"
 #define KEPT "SYS:Macintosh"
 #define PROGRAM "C:OpenMacProgram"
@@ -92,14 +93,16 @@ static void layers(void)
 
 s32 mac_remove(void *sys, void *dos, int all)
 {
-	static const char *const files[] = { LINE, "ENVARC:Macintosh/System", "ENVARC:Macintosh/Screen", "ENVARC:Macintosh/Macintosh.prefs", "ENVARC:Macintosh", "ENV:Macintosh/System", "ENV:Macintosh/Screen", "ENV:Macintosh/Macintosh.prefs", "ENV:Macintosh",
+	static const char *const files[] = { LINE, "ENVARC:Macintosh/Macintosh.prefs", "ENVARC:Macintosh", "ENV:Macintosh/Macintosh.prefs", "ENV:Macintosh",
 		"SYS:Prefs/Macintosh Compatibility", "SYS:Prefs/Macintosh Compatibility.info", KEPT "/ParameterRAM" };
-	static const char *const docs[] = { KEPT "/Documents", KEPT "/Documents.new", KEPT "/Documents.journal", "SYS:Devs/DOSDrivers/DOC0", "SYS:Devs/DOSDrivers/DOC0.info", KEPT };
+	static char at[4][DOCS_NAME + 9]; const char *const docs[] = { at[0], at[1], at[2], "SYS:Devs/DOSDrivers/DOC0", "SYS:Devs/DOSDrivers/DOC0.info", KEPT };
 	u32 i, busy, *win; int stays;
 	sysb = sys; dosb = dos; rc = 0;
 	EXEC(-132, 0, 0, 0, 0); busy = EXEC(-390, 0, 0, 0, "OpenMacProgram"); EXEC(-138, 0, 0, 0, 0);      /* FindPort: a Mac OS runs */
 	if (busy) { bad(PROGRAM, 202); return rc; }
 	win = (u32 *)(EXEC(-294, 0, 0, 0, 0) + 184); i = *win; *win = ~0u; busy = i;                        /* pr_WindowPtr: no requester */
+	docs_where(at[3]);                                      /* the image where its mount entry says (kept.c) */
+	for (i = 0; i < 3; i++) { char *d = at[i]; const char *p = at[3]; while (*p) *d++ = *p++; for (p = i == 1 ? ".new" : i ? ".journal" : ""; (*d++ = *p++); ) ; }
 	startup();
 	for (i = 0; i < sizeof files / sizeof *files; i++) del(files[i]);
 	layers();
@@ -113,7 +116,7 @@ s32 mac_remove(void *sys, void *dos, int all)
 		else del(PROGRAM);
 	}
 	*win = busy;
-	if (!rc && stays) { DOS(-948, "Kept: " KEPT "/Documents, SYS:Devs/DOSDrivers/DOC0\n", 0, 0); rc = 5; }      /* PutStr */
+	if (!rc && stays) { DOS(-948, "Kept: SYS:Devs/DOSDrivers/DOC0, ", 0, 0); DOS(-948, at[0], 0, 0); DOS(-948, "\n", 0, 0); rc = 5; }      /* PutStr */
 	else if (!rc) DOS(-948, "Removed: Macintosh Software Support\n", 0, 0);
 	return rc;
 }

@@ -10,6 +10,7 @@
 #include <intuition/intuition.h>
 #include <workbench/startup.h>
 #include "macprog.h"
+#include "settings.h"
 void *SysBase, *DOSBase, *IntuitionBase, *GfxBase;
 u32 ram_base, ram_size, ram_blocks;
 #define Signal(t, s)    exec(-324, s, 0, 0, (u32)(t))
@@ -26,7 +27,7 @@ static struct { s32 (*volatile fn)(u32 *a); u32 *volatile a; volatile s32 err; }
 static volatile struct { u32 how, n; const char *why; } over;            /* the end: E_... */
 volatile u32 host_ticks;
 /* the order of the opening; the closing goes backwards */
-static const struct part *const parts[] = { &shell_part, &find_part, &disk_part, &clock_part, &screen_part, &input_part, &image_part };
+static const struct part *const parts[] = { &settings_part, &shell_part, &find_part, &disk_part, &drives_part, &clock_part, &screen_part, &input_part, &requester_part, &image_part };
 #define PARTS (sizeof parts / sizeof *parts)
 
 void *memcpy(void *d, const void *s, unsigned long n) { u8 *a = d; const u8 *b = s; while (n--) *a++ = *b++; return d; }
@@ -131,7 +132,7 @@ static void parse_end(void)
 	if (wb) FreeMem(wb, sizeof *wb);
 }
 /* two pieces of memory: the Mac's RAM from a multiple of 256 KB with the picture at its end and its low memory; the ROM's copy, the chips' cells, the map's tables.
- * The Mac's RAM is 16 MB, 8 or 4, the most that leaves AmigaOS SPARE */
+ * The Mac's RAM is 16 MB, 8 or 4, the most that leaves AmigaOS SPARE, or no more than the settings say */
 #define SPARE 0x200000
 #define MEM2  (ROM_SIZE + IO_SIZE / 2 + TAB_SIZE + 0x3000 + 0x1000)
 static const char *memory(void)
@@ -139,7 +140,7 @@ static const char *memory(void)
 	static const char few[] = "There is not enough free memory: more than 5 MB are needed, 4 MB of it in one piece.";
 	u32 i, mb, top, pic = (fb_bpr * fb_h + 4 + 0xFFFF) & ~0xFFFFu;          /* QuickDraw reads the long behind the last row (ROM $2FFE6) */
 	if (!(mem2 = AllocMem(MEM2, 0x10001))) return few;
-	for (mb = 16; mb >= 4 && !mem; mb >>= 1) {
+	for (mb = setting(SET_MEMORY) ? 2u << setting(SET_MEMORY) : 16; mb >= 4 && !mem; mb >>= 1) {
 		ram_size = mb << 20; memsz = ram_size + LOW_SIZE + 0x40000;
 		if (exec(-216, 0, 0, 0, 0) >= memsz + SPARE) mem = AllocMem(memsz, 0x10001);                /* AvailMem */
 	}

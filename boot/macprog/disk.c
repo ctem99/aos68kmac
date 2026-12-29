@@ -150,14 +150,6 @@ static int disk_cover(u32 place, u32 block, const void *b)      /* a block laid 
 /* ---- the layers' files ---- */
 static void hex(char *p, u32 x) { u32 i; for (i = 0; i < 8; i++, x <<= 4) p[i] = "0123456789ABCDEF"[x >> 28]; p[8] = 0; }
 static char *put(char *p, const char *s) { while (*s) *p++ = *s++; *p = 0; return p; }
-/* a volume by its creation date, size and name (Inside Macintosh: Files, "Master Directory Blocks": drCrDate 2, drNmAlBlks 18, drVN 36) */
-static u32 volume_id(const u8 *m)
-{
-	u32 id[9], i;
-	id[0] = W(m + 2) << 16 | W(m + 4); id[1] = W(m + 18);
-	for (i = 0; i < 28; i += 4) id[2 + i / 4] = i > (u32)m[36] ? 0 : L(m + 36 + i);
-	return jr_sum(id, 9);
-}
 /* a layer's file: Changes-ID.1 or .2, by turns: the next one is whole before the one in use is deleted */
 static void layer_name(struct jr *j, const char *end) { char *p = put(j->name, KEPT "/Changes-"); hex(p, j->id); put(p + 8, end); }
 static int layer_next(struct st *s, struct jr *n, u32 blocks)
@@ -522,7 +514,7 @@ const struct part disk_part = { disk_open, 0, disk_tick, disk_close };
 
 /* the Mac's side */
 static const u16 t_DrvrInstall[] = { 0xA43D, 0x4E75 }, t_AddDrive[] = { 0xA04E, 0x4E75 }, t_NewPtrSysClear[] = { 0xA71E, 0x4E75 };
-static u32 disk_ref;
+u32 disk_ref;
 static void name(u32 p, char *b) { u32 i, n = p ? MB(p) : 0; for (i = 0; i < n && i < 31; i++) b[i] = MB(p + 1 + i); b[i] = 0; }
 static void install(u32 *r)
 {

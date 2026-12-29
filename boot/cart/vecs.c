@@ -4077,18 +4077,26 @@ static struct diw cop_w;
 static u32 cop_key;                             /* the registers cop_l is made from (line_cop); 0: copper_run's */
 static __attribute__((noinline, optimize("Os"))) int cop_at(const struct cop_ln *l, int s)
 {
-	int q = s - l->a, n;
+	int q = s - l->a, n, w = l->blk > 8 ? l->blk - 8 : 0;      /* a wide block: its slots lie in the first 8 clocks */
 	if (q < 0) return 2 * s;
 	n = l->f ? q / l->f : l->nb;
-	if (n < l->nb) return l->ds + n * l->blk + (((q - n * l->f) * l->blk / l->f) & ~1);
+	if (n < l->nb) {
+		const int f = l->f - (w >> 1);
+		q -= n * l->f;
+		return l->ds + n * l->blk + (q < f ? (q * (l->blk - w) / f) & ~1 : l->blk - w + 2 * (q - f));
+	}
 	return l->ds + l->nb * l->blk + 2 * (q - l->nb * l->f);
 }
 static __attribute__((noinline, optimize("Os"))) u32 cop_ix(const struct cop_ln *l, int h)
 {
-	int q = h - l->ds, n;
+	int q = h - l->ds, n, w = l->blk > 8 ? l->blk - 8 : 0;
 	if (q < 0) return (u32)(h + 1) >> 1;
 	n = q / l->blk;
-	if (n < l->nb) return (u32)(l->a + n * l->f + ((q - n * l->blk) * l->f + l->blk - 1) / l->blk);
+	if (n < l->nb) {
+		const int f = l->f - (w >> 1), b = l->blk - w;
+		q -= n * l->blk;
+		return (u32)(l->a + n * l->f + (q < b ? (q * f + b - 1) / b : f + ((q - b + 1) >> 1)));
+	}
 	return (u32)(l->a + l->nb * l->f + ((q - l->nb * l->blk + 1) >> 1));
 }
 static __attribute__((noinline, optimize("Os"))) void cop_lines(u16 c0, u16 fm, u16 ds, u16 de, u16 ws, u32 we, u16 dm)
@@ -5687,7 +5695,7 @@ static __attribute__((noinline, optimize("Os"))) int idl_same(u32 cs)
 /* Moves within a line. The copper's moves of SPRxPOS, SPRxCTL, SPRxDATA and SPRxDATB behind the channel's DMA slots (colour
  * clocks $15 + 4 x and $17 + 4 x; before the first fetches, where copper cycle s is colour clock 2 s) act where the beam is:
  * the sprite as it stood shows when its position was met before (sprite.c spr_cut), as in Battle Squadron's score panel,
- * sprites 0 and 1 moved up to 12 times along each line. */
+ * sprites 0 and 1 moved up to 12 times along each line. Moves of the display's registers: chips/chips.c "registers within a line". */
 #define SPR_LATE(reg) (12u + (((reg) >> 2) & 14u))            /* EV_AT from which the move is behind them */
 /* the copper's cycles on line y with the line's registers */
 static __attribute__((noinline, optimize("Os"))) const struct cop_ln *line_cop(const u16 *r, u16 dm, u32 y)
@@ -5698,6 +5706,19 @@ static __attribute__((noinline, optimize("Os"))) const struct cop_ln *line_cop(c
 }
 /* Colours: vecs_render notes the colour that each move within a line replaces (lcol), and the chips' module gives such a line its
  * colours from one move to the next (chips/chips.c "colours within a line"). Without the module a line has its last ones. */
+/* a move of reg that the module draws at its place: a display register's, from old to v (BPLCON3: the bits that Denise's pixels go by). BPLxDAT with
+ * the value it has as well: the planes' DMA writes there in between */
+static __attribute__((noinline, optimize("Os"))) int rg_reg(u32 reg, u16 old, u16 v)
+{
+	return reg - 0x100 < 0x20 ? reg != 0x106 || ((old ^ v) & 0x1CC0) : reg == 0x1FC || reg - 0x092 < 4 || reg == 0x098;
+}
+/* the moves of the line behind y that are made at the end of line y: one of them among those */
+static __attribute__((noinline, optimize("Os"))) int rg_late(const struct cev *q, const struct cev *end, const u16 *r)
+{
+	const u32 l = q->line;
+	for (; q < end && q->line == l && EV_LATE(*q); q++) if (r[EV_REG(*q) >> 1] != q->val && rg_reg(EV_REG(*q), r[EV_REG(*q) >> 1], q->val)) return 1;
+	return 0;
+}
 /* the pixels of L[0, w) outside [a, b): the border of a line with BRDSPRT; with a > b [b, a): the closed part of a window */
 static __attribute__((noinline, optimize("Os"))) void bs_edge(u8 *L, int a, int b, int w, u8 v)
 {
@@ -5708,13 +5729,12 @@ static __attribute__((noinline, optimize("Os"))) void bs_edge(u8 *L, int a, int 
 }
 /* the first w pixels of L twice each */
 static __attribute__((noinline, optimize("Os"))) void dbl8(u8 *L, int w) { while (--w >= 0) L[2 * w] = L[2 * w + 1] = L[w]; }
-/* the line's sprite moves of [q, e), its DMA done: what it shows */
-static __attribute__((noinline, optimize("Os"))) int line_spr(const struct cop_ln *l, const struct cev *q, const struct cev *e)
+/* the line's sprite moves of [q, e), its DMA done: what it shows. l 0: the module knows their places, q the k-th move */
+static __attribute__((noinline, optimize("Os"))) int line_spr(const struct cop_ln *l, const struct cev *q, const struct cev *e, u32 k)
 {
-	for (; q < e; q++) {
+	for (; q < e; q++, k++) {
 		u32 reg = EV_REG(*q);
-		if (reg >= 0x140 && reg < 0x180 && EV_PL(*q) >= SPR_LATE(reg)) spr_cut((u16)reg, q->val, 2 * cop_at(l, (int)EV_PL(*q) - 1));
-		else if (reg == 0x10C) spr_bank(q->val, 2 * cop_at(l, (int)EV_PL(*q) - 1));
+		if (reg >= 0x140 && reg < 0x180 && EV_PL(*q) >= SPR_LATE(reg)) spr_cut((u16)reg, q->val, 2 * (l ? cop_at(l, (int)EV_PL(*q) - 1) : co->rg_at(k, EV_PL(*q))));
 	}
 	return spr_cut_end();
 }
@@ -5850,6 +5870,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	int npl;                                    /* a line without bitplanes that is drawn all the same (chips/chips.c sp_line) */
 	int nlc;                                    /* moves of colours on the line (lcol) */
 	u32 lcm = 0x200;                            /* the least reg of a move that can lie within the line */
+	u32 pgn = 0;                                /* the line palette's changes in the frame */
+	u32 rgy = ~0u;                              /* the next line that is looked at for them */
+	int nrg = 0, rgk = 0;                       /* moves of other registers on the line (rg_note); 1: it is drawn by its parts all the same */
 	s32 adv1 = 0, adv2 = 0;
 	s16 mod1 = 0, mod2 = 0;
 	u32 tc = clk_now(), tb = 0;
@@ -5977,7 +6000,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		for (i = 0; i < 256; i++) T->fpal[i] = T->pal0[i] = aga_pal[i];
 		diw_at(&dv, ds, DIW_E(d2, de));
 		for (yy = 0; yy < (int)rnd_nl; yy++) {
-			int vs, np;
+			int vs, np, n0 = 0;                     /* n0: planes shown on a part of the line */
 			if (rnd_want && !cpw && rnd_park(0, r, ev, ev + nev, 0)) return;
 			if (yy == 0x20) { s_bb = chip_ecs && (c0 & 1) && (c3 & 0x20); s_bg24 = s_bb ? 0 : T->fpal[0]; }
 			while (k < nev && ev[k].line <= (u16)yy) {
@@ -5988,7 +6011,16 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					if (aga_setcol(T->fpal, (u32)(reg - 0x180) >> 1, v, c3, c2) && s_c0 >= 0 && chg < 0) chg = yy;
 					if (s_c0 >= 0) { dsig = sig_add(dsig, ((u32)yy << 16) ^ ev[k].reg); dsig = sig_add(dsig, ((u32)c3 << 16) ^ v); }
 				}
-				else if (reg == 0x100) c0 = v; else if (reg == 0x104) c2 = v; else if (reg == 0x106) c3 = v; else if (reg == 0x10C) c4 = v;
+				else if (reg - 0x100u < 0x10) {
+					/* moved within the line: what its part before the move shows counts too */
+					if (co && ev[k].reg >= (0x1Cu << 9) && ev[k].line == (u16)yy && vw && !EV_LATE(ev[k]) && (np = nplanes(c0, s_sfm))) {
+						if (np > n0) n0 = np;
+						if (is_ham(c0, np)) s_ham = 1;
+						if (s_firstp >= 0 && is_ehb(c0, c2, np) != ehb0) ehbm = 1;
+						if (xm) xm_used(c0, c2, c3, c4, np);
+					}
+					if (reg == 0x100) c0 = v; else if (reg == 0x104) c2 = v; else if (reg == 0x106) c3 = v; else if (reg == 0x10C) c4 = v;
+				}
 				else if (reg == 0x8E || reg == 0x90 || reg == 0x1E4) {
 					if (wk > k) wk = k;
 					wn = k + 1;
@@ -6001,6 +6033,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				k++;
 			}
 			np = nplanes(c0, s_sfm);
+			if (n0 > np) np = n0;
 			/* The vertical window is a flip-flop, not a range: set on the line that equals the start, cleared on the
 			 * one that equals the stop (the stop first when both are equal) and at the frame's start (Minimig 375e344
 			 * rtl/agnus_bitplanedma.v vdiwena: "if vdiwstrt>vdiwstop : display from vdiwstrt till screen bottom"; WinUAE
@@ -6147,15 +6180,18 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		while (e < nev && ev[e].line <= y) {
 			lay = 0; lm_next = 0;
 			u16 reg = (u16)EV_REG(ev[e]);
+			if (ev[e].reg >= lcm && reg - 0x120u >= 0xA0 && (r[reg >> 1] != ev[e].val || reg - 0x110u < 0x10) && co && !EV_LATE(ev[e]) && nrg < RG_N && rg_reg(reg, r[reg >> 1], ev[e].val)) {
+				co->rg_note[nrg].e = e; co->rg_note[nrg++].old = r[reg >> 1];
+			}
 			r[reg >> 1] = ev[e].val;
 			if (reg >= 0xE0 && reg < 0x100) { p = (reg - 0xE0) >> 2; pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p]; }
 			else if (reg >= 0x180 && reg < 0x1C0) {
 				if (s_multi) {
 					const u32 n = ((reg - 0x180) >> 1) + (chip_aga ? r[0x106 >> 1] >> 8 & 0xE0 : 0), o = T->fpal[n];
 					if (aga_setcol(T->fpal, (u32)(reg - 0x180) >> 1, ev[e].val, r[0x106 >> 1], r[0x104 >> 1])) {
-						palok = 0;
+						palok = 0; pgn++;
 						if (ev[e].reg >= lcm) {
-							if (co && !EV_LATE(ev[e]) && nlc < LCOL_N) { struct lcol *const q = &co->lcol[nlc++]; q->rgb = o; q->nw = T->fpal[n]; q->at = EV_PL(ev[e]); q->n = n; }
+							if (co && !EV_LATE(ev[e]) && nlc < LCOL_N) { struct lcol *const q = &co->lcol[nlc++]; q->rgb = o; q->nw = T->fpal[n]; q->at = EV_PL(ev[e]); q->n = n; q->e = e; }
 						}
 						else if (ev[e].reg < 0x200) nlc = 0;  /* the CPU's: from the line's start, and the moves before it too */
 						if (direct == 2 && e >= xm_k0) xm_mark(reg, r[0x106 >> 1]);     /* the frame CLUT's map */
@@ -6170,10 +6206,12 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				if (!pass) ;
 				else if (EV_AT(ev[e]) < SPR_LATE(reg < 0x140 ? reg * 2u : reg)) spr_move(reg, ev[e].val);
 				else if (reg < 0x140) spr_move(reg | 1, ev[e].val);     /* a pointer behind its first slot: the next line's */
-				else if (!nsl) nsl = e + 1;
+				else {
+					if (co && spr_attd(reg, ev[e].val)) rgk = 1;
+					if (!nsl) nsl = e + 1;
+				}
 			}
 			else if (reg == 0x1FC) { if (pass) spr_fmode(ev[e].val); }
-			else if (reg == 0x10C) { if (!pass || nsl) ; else if (ev[e].reg >= lcm && !EV_LATE(ev[e])) nsl = e + 1; else spr_c4 = (u8)ev[e].val; }
 			else if (reg == 0x096) dmac = dma_set(dmac, ev[e].val);
 			e++;
 		}
@@ -6182,8 +6220,21 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			while ((int)y >= dwq[1].line) { dwq++; lay = 0; }
 			if (nxe > (u32)dwq[1].line) nxe = (u32)dwq[1].line;
 		}
+		rgy = nrg | rgk || (dwq && dwq->n) ? y : e < nev && EV_LATE(ev[e]) ? ev[e].line - 1u : ~0u;
 		}
 		LLAP(RP_LEND);
+		/* registers moved within the line, or more than one closed part of its window: laid out from what the module says, drawn by it */
+		if (y >= rgy) {
+			const int lt = e < nev && EV_LATE(ev[e]), n = dwq && dwq->n;
+			if ((lt && ev[e].line == y + 1 && rg_late(&ev[e], &ev[nev], r)) || n) rgk = 1;
+			if (nrg | rgk) {
+				diw_at(&win, r[0x8E >> 1], DIW_E(r[0x1E4 >> 1], r[0x90 >> 1]));
+				nrg = co && (y == (u32)win.vs || vw) && y != (u32)win.ve ? co->rg_line(nrg, y, e, r, dmac, pt, win.hs, win.he, dwq, rgk) : 0;
+				if (nrg) lay = 0;
+				rgk = 0;
+			}
+			rgy = n ? y + 1 : lt && ev[e].line > y + 1 ? ev[e].line - 1u : ~0u;
+		}
 		if (!lay) {
 			npl = 0;
 		relay:
@@ -6191,7 +6242,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			diw_at(&win, r[0x8E >> 1], DIW_E(r[0x1E4 >> 1], r[0x90 >> 1]));
 			bplcon0 = r[0x100 >> 1];
 			/* DMACON BPLEN off: no fetch, the plane pointers stand (Guardian: its list switches it off for two lines) */
-			planes = !npl && (dmac & 0x0300) == 0x0300 ? nplanes(bplcon0, r[0x1FC >> 1]) : 0;
+			planes = nrg ? co->rg_out->planes : !npl && (dmac & 0x0300) == 0x0300 ? nplanes(bplcon0, r[0x1FC >> 1]) : 0;
 			res = (chip_ecs && (bplcon0 & 0x0040)) ? 2 : (bplcon0 & 0x8000) ? 1 : 0;     /* SHRES: ECS Denise and later */
 			mult = 1 << res;
 			bw = chip_aga ? bwsh[r[0x1FC >> 1] & 3] : 0;
@@ -6236,7 +6287,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				{
 					int hs = win.hs, he = win.he, sb, fit;
 					hg0 = hg1 = over = 0;
-					if (dwq) {
+					if (nrg) { hs = co->rg_out->hs; he = co->rg_out->he; }
+					else if (dwq) {
 						hs = dwq->hs; he = dwq->he; hg0 = dwq->g0; hg1 = dwq->g1;
 						if (!npl && hg1 > hg0 && hg0 <= 2 * (int)ddfstrt + lead + 1) { hs = hg1; hg1 = hg0; }
 					}
@@ -6307,11 +6359,12 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		if ((int)y == win.ve) vw = 0; else if ((int)y == win.vs) vw = 1;
 		if (lay == 2 || (bsc == 2 && lf)) lf = 0; else lf = vw;      /* the line is fetched */
 		sm = !pass ? 0 : spr_dmaq(y, (dmac & 0x0220) != 0x0220 ? 0 : lf && ddfstrt < 0x34 ? (ddfstrt - 0x14) >> 2 : 8);
-		if (nsl) { sm = line_spr(line_cop(r, dmac, y), &ev[nsl - 1], &ev[e]); nsl = 0; }
+		if (nsl) { sm = line_spr(nrg ? 0 : line_cop(r, dmac, y), &ev[nsl - 1], &ev[e], nsl - 1); nsl = 0; }
 		LLAP(RP_LSPR);
 		LLAP(RP_LLAY);
 		if (!lf) {
 			/* without bitplanes: drawn for the border's sprites, or a playfield that the copper writes (sprite.c, its end) */
+			if (nrg) goto next;
 			if (!pass || !sp_r.on || (int)y < vb || !(npl = co->sp_line((int)y, sm, e, r, dmac, vw))) continue;
 			goto relay;
 		}
@@ -6415,9 +6468,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				h = sig_add(sig_add(h, ((u32)cx << 16) | (u16)wd), ((u32)ox << 16) | ((u32)xs << 8) | ((u32)dec << 1) | (u32)ham);
 				if (ham) h = sig_add(h, (u32)skip);
 				if (hg1 > hg0) h = sig_add(h, (u32)hg0 << 16 | (u16)hg1);
-				kn = bsc || dbl || bs ? 0 : sig_add(h, (u32)skip2 - (u32)skip) | 1;
+				kn = bsc || dbl || bs || nrg ? 0 : sig_add(h, (u32)skip2 - (u32)skip) | 1;
 				for (p = 1; p < (u32)nf; p++) h = sig_add(h, (((pt[p] & chip_mask) - (pt[0] & chip_mask)) << 3) + (u32)((p & 1) ? skip2 : skip) - (u32)skip);
-				kk = bsc || dbl || bs || (planes > 1 && adv1 != adv2) ? 0 : h | 1;
+				kk = bsc || dbl || bs || nrg || (planes > 1 && adv1 != adv2) ? 0 : h | 1;
 				kd = 0;
 			}
 			q->o = ((pt[0] & chip_mask) << 3) + (u32)(skip - po);
@@ -6439,7 +6492,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				for (k = 0; k < (u32)nd; k++) if (a < dhi[k] && b > dlo[k]) { draw = 1; break; }
 			}
 		if (mq) draw = line_m(rsg, (int)y, draw, pt, nf, words, adv1, adv2, cs);
-		cl = c2p_t ? c2p_at(pt, planes) : 0;
+		cl = c2p_t && !nrg ? c2p_at(pt, planes) : 0;
 		LLAP(RP_LDIRTY);
 		if (cl && (c2p_fresh || flip)) draw = 1;                   /* a newer copy than the one drawn */
 	bysprite:
@@ -6501,7 +6554,11 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			en = ((clx >> 6) & 63) | (chip_aga ? (clx2 & 0xC0) : 0);
 			/* its collisions: from its pixels, made below (cxp), or kept for later with its planes */
 			cxp = en && (nf != planes || (eshr ? sm != 0 : cl && clx_rd && !bs && (skip2 == skip || planes < 2)));
-			if (cxp) st = 0;                                 /* the whole line, not a strip */
+			if (nrg) {                                       /* its parts' collisions at once (rg_draw), for a program that reads them */
+				cxp = st = 0; bq = 0;
+				if (!out && !(cxr || clx_rd)) nh = 0;
+			}
+			else if (cxp) st = 0;                            /* the whole line, not a strip */
 			else {
 				int o = bs ? pad : po;
 				if (bq && !sm && b0 && bq->y + bq->n == (int)y) bq->n++;     /* as the line above it */
@@ -6521,7 +6578,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			u32 k2;
 			int lcl = 0;                                     /* a colour that shows from the line's last pixels on (EV_LATE) */
 			if (out && s_multi && nxe == y + 1) for (k2 = e; k2 < nev && ev[k2].line == nxe && EV_LATE(ev[k2]); k2++) if (EV_REG(ev[k2]) - 0x180 < 0x40) { lcl = 1; break; }
-			if (out && xs == 2 && !dbl && ((sm && (pw < (4 >> res) || (spr_fr & (0x10 >> res)))) || ((nlc || lcl) && chip_aga))) {
+			if (out && xs == 2 && !dbl && ((sm && (pw < (4 >> res) || (spr_fr & (0x10 >> res)))) || ((nlc || lcl || (nrg && co->rg_out->fine)) && chip_aga))) {
 				fs = 1; st = lay = 0; xs = 1; res++;
 				w *= 2; wd *= 2; cut *= 2; cx *= 2; g0 *= 2; g1 *= 2; e0 *= 2; e1 *= 2;
 			}
@@ -6536,8 +6593,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			/* colours changed within the line's pixels */
 			int lc = out && s_multi && (nlc || lcl) && co ?
 				co->lc_set(nlc, y, e, dmac, w, (win.hs << res) + cut, res, hk | (hb ? LC_HB : 0) | (eshr ? LC_ES : 0) | (dec && !mix ? LC_DEC : 0)) : 0;
-			lpal = clut_direct || hb || lc ? 0 : T->pal;
-			if (out && ham) {
+			lpal = clut_direct || hb || lc || nrg ? 0 : T->pal;
+			if (nrg) ;
+			else if (out && ham) {
 				if (!palok || pal_ehb != hk) {
 					ham_tab(lp, planes == 8, pal_ehb != hk);
 					palok = 1; pal_ehb = hk;
@@ -6559,6 +6617,16 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				int r0 = row, r1 = rowe, nsp = 0, k;
 				const u8 *src, *Li = 0;
 				u32 *Lh = 0;
+				u8 *const L = raw + skip;
+				if (nrg) {
+					struct rg_in g;
+					if (direct == 2) xm_line(T->fpal, ehb, 0);
+					g.raw = raw; g.skip = skip; g.w = w; g.x0 = x0 + 4; g.res = res; g.hs = win.hs; g.sm = sm; g.clx = cxr || clx_rd; g.b0 = b0; g.out = out;
+					g.bs = bs; g.e0 = e0; g.e1 = e1; g.nlc = lc; g.hb = fbdepth == 8 && clut_mode == 1; g.lp = lp; g.pg = pgn;
+					if (co->rg_draw(&g)) Lh = rgbl + skip;
+					if (co->rg_out->pal) { palok = pal_valid = 0; pal_ehb = -1; }
+					goto drawn;
+				}
 				/* the playfield pixels: for the display, or for collisions (cxp) */
 				if (!npl) {
 					int we = skip + (w >> fs), n8 = (we - po + 7) >> 3, i0 = st ? (skip + pa) >> 5 : 0;      /* a strip: its longs only */
@@ -6599,6 +6667,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					if (sm) nsp = spr_pixels(sm, raw + skip, w, g0, g1, x0, res, pw, c2, c4, dpf, am, T->spx, spc, MAXSP);
 					if (ed && am) bs_edge(raw + skip, e0, e1, w, 0);
 				}
+			drawn:
 				LLAP(RP_LSP);
 				if (!out) break;
 				nb = 0;
@@ -6607,8 +6676,8 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				 * 16-byte line, so that row_put copies them by MOVE16 lines (move16.h; the other rows too when
 				 * fbrow is a multiple of 16) */
 #define M16_AT(buf) ((fb + (u32)r0 * fbrow + (u32)((ox + jx * xs) * bpp) - (u32)(buf)) & 15)
-				u8 *const L = raw + skip;
 				const u8 *m = 0;                                /* playfields and frame CLUT in one table */
+				if (nrg) goto shown;
 				if (direct == 2) xm_line(T->fpal, ehb, 0);
 				if (clut_inv && !ham && !eshr) co->hp_see(L, w, lp, ehb);
 				if (eshr) {
@@ -6635,6 +6704,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				}
 				if (lc) { if (co->lc_draw(raw, skip, nsp)) Lh = rgbl + skip; }
 				else if (direct == 2 && xm_nd && !m) map8(L + pa, pb - pa, xm->map);     /* the frame CLUT: the line's colours */
+			shown:
 				if (Lh) {
 					if (dec && !eshr) dec32(Lh, w >> 1);
 					if (dbl) for (k = w - 1; k >= 0; k--) Lh[2 * k] = Lh[2 * k + 1] = Lh[k];
@@ -6670,6 +6740,12 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		}
 		if (band && out) { rnd_bandclk += clk_since(tb); rnd_bandrows += (u32)(rowe - row); }
 	next:
+		if (nrg) {
+			for (p = 0; p < 8; p++) pt[p] = co->rg_out->pt[p];
+			co->rg_end(r);
+			nrg = lay = 0; lm_next = 0;
+			continue;
+		}
 		/* the plane pointers moved on by a line: the odd planes (pt[0], pt[2], ...) by adv1, the even ones by adv2;
 		 * scan-doubled (BSCAN2) all by the one the line's V0 chooses */
 		{
@@ -6705,7 +6781,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 
 		for (i = 0; i < 256; i++) r[i] = CR(i * 2);
 		for (p = 0; p < 8; p++) pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p];
-		e = 0; lay = 0; lm_next = 0; vfirst = VF_NONE; dmac = dma0;
+		e = 0; lay = 0; lm_next = 0; vfirst = VF_NONE; dmac = dma0; rgy = ~0u;
 	}
 	}
 	rnd_keep(r, ev + e, ev + e, cpw != 0);
@@ -6768,11 +6844,14 @@ const struct ch_cart ch_cart = {
 	.blt = &blt, .clk_c = &clk_c, .vpos_c = &vpos_c, .t2_acc = &t2_acc, .beam_lq = &beam_lq, .beam_hcc = &beam_hcc,
 
 	/* sprites */
-	.sp_r = &sp_r, .line_cop = line_cop, .cop_at = cop_at,
+	.sp_r = &sp_r, .line_cop = line_cop, .cop_at = cop_at, .spr_pixels = spr_pixels, .spr_attach = spr_attach, .spr_at = spr_at, .spr_atn = &spr_atn, .spr_atm = &spr_atm,
+
+	/* registers within a line */
+	.chip_mask = &chip_mask, .ddf_n = ddf_n, .c2p_line = c2p_line, .dpf_map = dpf_map, .ham_tab = ham_tab,
 
 	/* collisions */
 	.spr_clx = &spr_clx, .spr_clxp = &spr_clxp, .spr_cq = &spr_cq, .spr_cqm = &spr_cqm, .spr_cqp = &spr_cqp, .clx_rd = &clx_rd,
-	.cx_work = cx_work, .ci_frame = &ci_frame, .rnd_on = &rnd_on, .rnd_y = &rnd_y,
+	.cx_work = cx_work, .spr_later = spr_later, .ci_frame = &ci_frame, .rnd_on = &rnd_on, .rnd_y = &rnd_y,
 
 	/* the floppy disk's tracks */
 	.fd_hw = &fd_hw, .fd = fd, .adkcon = &adkcon, .dev_lock = &dev_lock, .dev_enter = dev_enter, .dev_leave = dev_leave,

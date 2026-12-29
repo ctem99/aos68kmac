@@ -3,6 +3,7 @@
   C/OpenMacProgram        opens the programs and documents of Mac volumes, whose icons name it (../macfs/icons.c)
   C/MacProgramNames       names of Mac programs in the Shell (hook.c)
   S/User-Startup          the line "C:MacProgramNames" (added once)
+  Prefs/Macintosh Compatibility, .info    the preferences program (../amiga/macprefs.c)
   Devs/DOSDrivers/DOC0    the mount entry of DOC0:, the volume Documents (documents.c), + .info: the volume's own PIPE.info without its tool type ACTIVATE,
                           left out without one
 L/MacFileSystem has to be there (../cdfs/install.py). What the programs keep is made by themselves: SYS:Macintosh, ENVARC:Macintosh. The way back:
@@ -21,6 +22,7 @@ LINE = 'C:MacProgramNames'
 STARTUP = 'S/User-Startup'
 ENTRY = 'Devs/DOSDrivers/DOC0'
 ICON = 'Devs/DOSDrivers/PIPE.info'
+PREFS = 'Prefs/Macintosh Compatibility'
 
 
 def install(vol, build=BUILD):
@@ -28,10 +30,10 @@ def install(vol, build=BUILD):
     that cannot be read; returns the bytes written"""
     if not vol.exists('L/MacFileSystem'): raise amivol.VolError('Not found: L/MacFileSystem on %s (cdfs/install.py)' % vol.image)
     put = []
-    for name in ('OpenMacProgram', 'MacProgramNames'):
+    for name, to in (('OpenMacProgram', 'C/OpenMacProgram'), ('MacProgramNames', 'C/MacProgramNames'), ('MacintoshCompatibility', PREFS), ('MacintoshCompatibility.info', PREFS + '.info')):
         path = os.path.join(build, name)
         if not os.path.exists(path): raise amivol.VolError('Not found: %s (make macprog)' % path)
-        with open(path, 'rb') as f: put.append(('C/' + name, f.read()))
+        with open(path, 'rb') as f: put.append((to, f.read()))
     with open(os.path.join(HERE, 'DOC0'), 'rb') as f: put.append((ENTRY, f.read()))
     if vol.exists(ICON): put.append((ENTRY + '.info', vol.delete_tooltype(vol.read(ICON), 'ACTIVATE')))
     for path, data in put:
