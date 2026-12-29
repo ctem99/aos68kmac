@@ -1124,12 +1124,11 @@ static __attribute__((noinline)) void cw_start(int l3)
  * the same whatever line of the blank a handler comes to. One that comes twice at about the same line, some frames between
  * them at most, is expected there again; it is forgotten after 4 frames without, for a long redraw can keep the program from its line so long.
  * A frame can have CJ_N of them. One off by a line from frame to frame stays where it was; two in a row at another line move it.
- * A program that waits for its line by reading the beam is behind it after a redraw (cart/vecs.c beam_lag): the line that it has read (own).
  * A COPER handler's on the line of the move that raised it comes behind that move: CJ_LAT copper cycles, a 68000's 44 clocks to its handler */
 #define CJ_TOP 20
 #define CJ_LAT 12
 #define CJ_MID 29                                /* the place else: behind what the CPU wrote on the line before (EV_AT, cw_merge) */
-static int cw_line(struct cop_s *s, u32 own)
+static int cw_line(struct cop_s *s)
 {
 	struct cop_j *j = cc->cop_j, *b = 0, *o = j;
 	u32 ln = CW_BEAM, t = 0, f = *cc->ci_frame, at = CJ_MID;
@@ -1140,8 +1139,7 @@ static int cw_line(struct cop_s *s, u32 own)
 		if (cw_l0 == CW_NOLN) known = 0;
 		else t = cw_l0 + (u16)(cw_t0 - bmc->t2()) / CW_LCK;
 		ln = t <= ln + CW_NEAR ? t : 0;
-	} else if (own) ln = own <= ln + CW_NEAR ? own : 0;
-	else if (CW_HID()) known = 0;
+	} else if (CW_HID()) known = 0;
 	if (!known) ln = s->line;
 	if (ln < CJ_TOP) return 0;
 	if (known && t && t == ln && ln == cw_l0 && (at = s->at + CJ_LAT) < CJ_MID) at = CJ_MID;

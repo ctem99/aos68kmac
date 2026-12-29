@@ -1115,16 +1115,14 @@ __attribute__((optimize("Os"))) void cop_go(u32 off)
 {
 	const int on = (dmacon & 0x0280) == 0x0280, dma = !off;
 	struct cop_s s, *t;
-	u32 own;
 	u16 sr;
 	__asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");
-	own = beam_rd && beam_lag > 50 && !(*(volatile u16 *)trap_fr & 0x0700) ? CRL(0x004) >> 8 & 0x7FF : 0;     /* before beam_live */
 	if (off) beam_live(); else off = cop_idle;
 	if (!on) { cop_idle = (u8)((cop_idle & 1) | 4 | (off & 2)); goto out; }
 	cop_idle = 0;
 	s.lc = (CRL(0x080 + 2 * (off & 2)) & ~1u) | (off >> 1 & 1);
 	s.line = cop_sd < cop_sn ? cop_s[cop_sd].line : 0; s.at = cop_at_c;
-	if (!co || !co->cw_line(&s, own)) {               /* the frame's top */
+	if (!co || !co->cw_line(&s)) {               /* the frame's top */
 		cop_st = s.lc & ~1u; cop_1 = CRL(0x080); cop_2 = 0;
 		if (cop_sd) { cop_sn = cop_sd = 0; ci_lc = 1; }
 		ci_next = ci_done = 0;
@@ -1146,7 +1144,7 @@ __attribute__((optimize("Os"))) void cop_go(u32 off)
 		if (ci_lc != 1) ci_go();
 	}
 	beam_live();
-	if (co) co->cw_line(0, 0);
+	if (co) co->cw_line(0);
 out:
 	__asm__ volatile("move.w %0,%%sr" :: "d"(sr) : "memory");
 }
