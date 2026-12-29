@@ -110,7 +110,7 @@ s32 image_read(const struct image *m, u32 off, u32 len, u32 to);      /* of an i
 #define VOLS    2
 #define DRIVE   5
 #define NO_UNIT 0xFFFFFFFFu
-extern struct vol { u32 unit, off, blocks; struct image *file; } vols[VOLS];
+extern struct vol { u32 unit, off, blocks; struct image *image; } vols[VOLS];
 extern u32 layer_n, disk_n, disk_bytes;                  /* for the log: blocks in the layer, requests, bytes */
 /* screen.c. fb_w to fb_bpr are set by its open; main.c takes fb_bpr * fb_h bytes for the picture and sets fb_base before start */
 extern u32 fb_base, fb_w, fb_h, fb_bpr;

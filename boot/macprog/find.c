@@ -369,7 +369,7 @@ static void image_add(const char *file, int whole)
 
 /* ---- the choice, kept in ENVARC:MacintoshSystem, a line each: "SYSTEM=" the volume's date in hexadecimal and its name, "PLACE=" its unit or image file,
  * "IMAGE=" an image file named */
-#define KEPT "ENVARC:MacintoshSystem"
+#define CHOICE "ENVARC:MacintoshSystem"
 static char kept[2560]; static u32 kept_made; static const char *kept_name, *kept_place;
 static u32 length(const char *s) { u32 n = 0; while (s[n]) n++; return n; }
 static char *number(char *d, u32 v, u32 base) { char t[12]; int n = 0; do { t[n++] = "0123456789ABCDEF"[v % base]; v /= base; } while (v); while (n) *d++ = t[--n]; *d = 0; return d; }
@@ -384,7 +384,7 @@ static void image_name(const char *s)
 }
 static void kept_read(void)
 {
-	u32 fh = dos(-30, (u32)KEPT, 1005, 0); s32 n, i; const char *p, *v;
+	u32 fh = dos(-30, (u32)CHOICE, 1005, 0); s32 n, i; const char *p, *v;
 	kept_made = images_n = 0; kept_name = kept_place = 0;
 	if (!fh) return;
 	n = dos(-42, fh, (u32)kept, sizeof kept - 1); dos(-36, fh, 0, 0);
@@ -411,7 +411,7 @@ static int put(u32 fh, const char *a, const char *b)       /* 1: written */
 }
 static u32 keep(const struct sys *s)                      /* 0: written, else dos.library's error */
 {
-	static char b[256]; char *p; u32 fh = dos(-30, (u32)KEPT, 1006, 0), i, e = 0; int ok;
+	static char b[256]; char *p; u32 fh = dos(-30, (u32)CHOICE, 1006, 0), i, e = 0; int ok;
 	if (!fh) return dos(-132, 0, 0, 0);
 	p = number(b, s->made, 16); *p++ = ' ';
 	for (i = 0; i < s->name[0]; i++) *p++ = s->name[1 + i];
@@ -449,7 +449,7 @@ static struct sys *kept_one(void)              /* the kept choice, where it was 
 static void take(const struct sys *s)
 {
 	mlog("Mac OS: volume %s, System %s, unit %d, block %d of %s\n", s->name + 1, s->vers + 1, s->unit, s->start, s->file[0] ? s->file : "macscsi.device");
-	vols[0].unit = s->unit; vols[0].file = used = s->img; vols[0].off = s->start * 512; vols[0].blocks = s->blocks;
+	vols[0].unit = s->unit; vols[0].image = used = s->img; vols[0].off = s->start * 512; vols[0].blocks = s->blocks;
 }
 /* the ROM: the machine's own, where this port runs (macscsi.device is its). */
 static void rom_look(void)

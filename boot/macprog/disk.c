@@ -12,7 +12,7 @@ static u8 is_open[VOLS];
 static int rd(u32 v, u32 off, u32 len, u32 to)
 {
 	struct IOStdReq *d = dk[v];
-	if (vols[v].file) return image_read(vols[v].file, off, len, to);
+	if (vols[v].image) return image_read(vols[v].image, off, len, to);
 	d->io_Command = 2; d->io_Offset = off; d->io_Length = len; d->io_Data = (APTR)to;
 	return exec(-456, 0, 0, 0, (u32)d);
 }
@@ -73,7 +73,7 @@ static const char *disk_open(const struct args *a)
 	(void)a;
 	port = (void *)exec(-666, 0, 0, 0, 0);
 	for (v = 0; v < VOLS; v++) {
-		if (vols[v].unit == NO_UNIT || vols[v].file) continue;
+		if (vols[v].unit == NO_UNIT || vols[v].image) continue;
 		dk[v] = (void *)exec(-654, sizeof **dk, 0, (u32)port, 0);
 		if (dk[v] && !lc(SysBase, -444, vols[v].unit, 0, 0, 0, (u32)"macscsi.device", (u32)dk[v], 0, 0)) { is_open[v] = 1; if (!vols[v].blocks) volume(v); }
 	}
