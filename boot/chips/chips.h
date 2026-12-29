@@ -66,7 +66,10 @@ struct rtab {
 
 struct fdhw; struct fdrive;                     /* cart/floppy/fd.h */
 struct cop_ln;                                  /* cart/vecs.c line_cop */
-struct cop_j { unsigned short line; unsigned char n, pad; };    /* a strobe of the copper in the picture: expected there in the next n frames */
+/* a strobe of the copper by the CPU in the picture: the list from there on (bit 0: by COPJMP2), its line and its place on that (EV_AT) */
+struct cop_s { unsigned int lc; unsigned short line, at; };
+struct cop_j { struct cop_s s; unsigned int fr; unsigned short was; unsigned char n, pad; };    /* expected in the next n frames; the last one's frame and line; s.line 0: none */
+#define CJ_N 16
 /* a colour changed within the line being drawn (vecs_render's list; chips.c "colours within a line"): the colour before and after, the move's
  * place (EV_PL), the colour's index. A move takes 4 of a line's 227 colour clocks at least */
 #define LCOL_N 64
@@ -130,7 +133,7 @@ struct ch_cart {
 	int *s_firstp, *s_lastp;                        /* the picture's first and last line in the frame scanned last, -1: none */
 	unsigned char *vbr_virt0;                       /* a takeover: a read of the beam traps and is exact */
 	unsigned short *cop_ln;                         /* the line of the copper's move that set COPER in INTREQ, CW_NOLN: none since */
-	struct cop_j *cop_j; unsigned short *cop_jl;    /* the line expected in this frame, 0: none */
+	struct cop_j *cop_j;                            /* CJ_N of them */
 	unsigned int *aga_pal, *pal_gen;
 	unsigned char *spr_arm, *ci_off;                /* ci_off: the copper's DMA was off as the list was read */
 	struct cslot **cl_s;                            /* the two lists kept, 0: none */
@@ -204,7 +207,9 @@ struct ch_ops {
 	void (*cw_irq)(int b);                          /* the handler of INTREQ bit b is entered now */
 	const struct evl *(*cw_merge)(const struct cev *ev, unsigned int nev, unsigned short *r);      /* the copper's moves with the CPU's among them, r and
 	                                                 * the palette as at the frame's top; 0: the copper's alone, nothing changed */
-	unsigned int (*cw_line)(void);                  /* a strobe of the copper is at work: its line, 0: the frame's top */
+	int (*cw_line)(struct cop_s *s);                /* a strobe of the copper is at work: its line and place into s, which has the list, the line of the one
+	                                                 * expected next (0: none) and the place of the move that raised COPER last; 0: the frame's top; -1: hidden by a redraw.
+	                                                 * No s: the strobe is through (a write that follows at once has its line) */
 	void (*cw_back)(void);                          /* after it, before the lines are drawn: the cells and the palette as they are now */
 
 	/* moves behind a WAIT for the blitter */

@@ -162,7 +162,7 @@ l6_handler:
 	lea	VIA1, %a0
 	move.b	vIFR(%a0), %d0
 	btst	#6, %d0
-	beq.w	.Ldone
+	beq.w	.Lheld
 1:	btst	#6, %d0
 	beq.w	.Lother
 	move.b	vT1CL(%a0), %d1		/* reading T1C-L clears the T1 flag */
@@ -187,14 +187,20 @@ l6_handler:
 	bne.w	.Lsav
 .Lsav_back:
 	tst.l	%d0
-	bmi.w	.Ldone
+	bmi.w	.Lheld
 /* dispatch of INTREQ bit d0 into the Amiga level (disp_sr, disp_vec, disp_prog set): on istack, the
  * saved d0-d1/a0-a1 on top of the interrupted sp, the interrupt frame alone on the interrupted
  * stack; also entered from scc_irq */
 	.globl	l6_disp
 l6_disp:
 	move.w	%d0, disp_bit
-	movem.l	(%sp)+, %d0-%d1/%a0-%a1
+	move.l	16(%sp), %a0
+	btst	#5, (%a0)			/* supervisor code: in STOP (vecs.c stop_wake)? */
+	beq.s	1f
+	move.l	%a0, -(%sp)
+	jsr	stop_wake
+	addq.l	#4, %sp
+1:	movem.l	(%sp)+, %d0-%d1/%a0-%a1
 	move.l	(%sp), %sp
 .Ldisp:
 	cmp.w	#EXC_ROOM, %sp			/* no room for the handler: vecs.c exc_report, the restart */
@@ -298,6 +304,20 @@ l6_disp:
 	and.w	#0x1c, %d1			/* vector offset $64 or $78: 4 x level */
 	lea	irq_unexp, %a1
 	addq.l	#1, (%a1, %d1.w)
+.Lheld:					/* the end of an interrupt of the Mac's that gave none to the program: in STOP */
+	move.l	16(%sp), %a0			/* it goes on standing there (vecs.c stop_hold) */
+	btst	#5, (%a0)
+	beq.s	.Ldone
+	move.l	2(%a0), %a1
+	move.w	%a1, %d0
+	and.w	#0x0FFC, %d0
+	beq.s	1f				/* the word before it lies in another page */
+	cmp.w	#0x4E72, -4(%a1)
+	bne.s	.Ldone
+1:
+	move.l	%a0, -(%sp)
+	jsr	stop_hold
+	addq.l	#4, %sp
 .Ldone:
 	movem.l	(%sp)+, %d0-%d1/%a0-%a1
 	move.l	(%sp), %sp
@@ -436,7 +456,9 @@ vbr_common:
 	move.l	%a0, -(%sp)		/* these three first, as they are: bench/hwprobe/snap.c reads the */
 	move.l	4(%sp), %a0		/* Amiga table's address from the add */
 	add.l	vbr_amiga, %a0
-	cmp.w	#EXC_ROOM - 8, %sp	/* no room for the handler (the slot offset and a0 are on the stack): vecs.c */
+	tst.b	stop_n
+	bne.w	6f			/* T1 in the frame of a TRAP behind a STOP (vecs.c stop_wake) */
+7:	cmp.w	#EXC_ROOM - 8, %sp	/* no room for the handler (the slot offset and a0 are on the stack): vecs.c */
 	blo.s	5f			/* exc_report, the restart */
 	tst.l	vbr_amiga
 	bne.s	2f
@@ -478,6 +500,14 @@ acc_low:
 5:	move.l	(%sp)+, %a0
 	addq.l	#4, %sp
 	bra.w	exc_hook
+6:	tst.b	8(%sp)
+	bpl.w	7b
+	movem.l	%d0-%d1/%a0-%a1, -(%sp)
+	pea	24(%sp)
+	jsr	stop_trace
+	addq.l	#4, %sp
+	movem.l	(%sp)+, %d0-%d1/%a0-%a1
+	bra.w	7b
 
 /* Privileged helpers for code exec runs in user mode (resident init runs in the exec task, user mode):
  * exec Supervisor() (LVO -30) runs a5 in supervisor mode, d0-d7/a0-a4 pass through, ends with RTE. */
@@ -962,6 +992,7 @@ aline_hook:
 	and.b	#0x0F, %d3
 	and.w	#0xFFF0, (%a0)
 	bmi.w	.Lal_tr				/* T1: the program traces it */
+.Lal_ccr:
 	or.b	%d3, 1(%a0)
 	move.l	%a1, %d3
 	sub.l	#0x00DFF000, %d3
@@ -985,10 +1016,10 @@ aline_hook:
 	move.w	%d3, %d4
 	lsr.w	#5, %d4
 	cmp.w	#8, %d4
-	bhs.s	.Lal_slow
+	bhs.w	.Lal_slow
 	move.l	(%a3, %d4.w*4), %d5
 	btst	%d3, %d5
-	beq.s	.Lal_slow
+	beq.w	.Lal_slow
 	move.l	%d2, -0x1000(%a1)
 .Lal_plain:					/* the instruction behind an INTENA write (vecs.c vecs_enable)? */
 	tst.b	irq_new
@@ -1024,7 +1055,16 @@ aline_hook:
 	move.l	(%sp), %sp
 	rte
 .Lal_tr:					/* traced: aline_wb takes any address; the instruction's own is kept for the trace */
-	or.b	%d3, 1(%a0)
+	tst.b	stop_n				/* or T1 is there for the instruction behind a STOP (vecs.c stop_wake) */
+	beq.s	1f
+	movem.l	%d0-%d1/%a0-%a1, -(%sp)
+	move.l	%a0, -(%sp)
+	jsr	stop_trace
+	addq.l	#4, %sp
+	tst.l	%d0
+	movem.l	(%sp)+, %d0-%d1/%a0-%a1		/* MOVEM leaves the condition codes */
+	bne.w	.Lal_ccr
+1:	or.b	%d3, 1(%a0)
 	move.l	%d0, %a4
 .Lal_slow:
 	moveq	#0, %d3
@@ -1440,9 +1480,7 @@ scc_irq:
 	addq.l	#4, %sp
 	tst.l	%d0
 	bpl.w	l6_disp
-	movem.l	(%sp)+, %d0-%d1/%a0-%a1
-	move.l	(%sp), %sp
-	rte
+	bra.w	.Lheld
 
 /* Mac device interrupts at levels 2-5 (GLUE A/UX mapping; vecs.c macirq_report): VIA2's (2) is the Amiga interrupt that waited behind a handler
  * (vecs.c wait_take), dispatched as scc_irq's; the sound chip's (5) acknowledged, the others counted, silenced */
@@ -1467,7 +1505,7 @@ macirq_hook:
 	lea	12(%sp), %sp
 	tst.l	%d0
 	bpl.w	l6_disp
-	bra.w	.Ldone
+	bra.w	.Lheld
 
 /* Joystick layer (adb.c joy_hook): exec AddLibrary wrapper and lowlevel.library ReadJoyPort.
  * addlib_hook: AddLibrary(a1 = library), a6 = SysBase; runs exec's original, then joy_newlib(lib),

@@ -31,6 +31,7 @@ Differences from stock qemu, as programs of the guest see them:
 | PACK, UNPK | executed | taken for OR | qemu-m68k-pack-unpk.patch |
 | Words $00C0-$00CF, $00D8-$00E7, $00FC-$00FF | vector 4 | qemu ends when it translates one | qemu-m68k-illegal-00c0.patch |
 | Interrupt | trace bits cleared, mask set to the level of the interrupt | handler traced, level ORed to the mask | qemu-m68k-interrupt-sr.patch |
+| STOP | ends at an interrupt above the mask | ends at any request, one below the mask too | qemu-m68k-stop.patch |
 
 ADB transceiver (qemu-adb-end-of-read.patch): polls for the next key or mouse reply only after the guest has ended the last read. A key pressed while
 the processor is held up in a read is not lost.
