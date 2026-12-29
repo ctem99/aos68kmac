@@ -99,12 +99,14 @@ static void share_start(void)
 static u32 rdargs, wbmsg; static struct { char *files[33]; char names[32][256]; } *wb;
 static void parse(struct args *a, const char *arg)
 {
-	u32 *const n[] = { &a->unit, &a->secs, &a->unit2, &a->keep }, i, x; static u32 res[1]; struct WBStartup *w = (void *)wbmsg;
+	u32 *const n[] = { &a->unit, &a->secs, &a->unit2, &a->keep }, i, x, l; static u32 res[1]; struct WBStartup *w = (void *)wbmsg;
 	a->unit = 1; a->secs = a->unit2 = a->keep = a->test = 0; a->files = 0;
 	if (w) {
 		if (w->sm_NumArgs < 2 || !(wb = (void *)AllocMem(sizeof *wb, 0x10001))) return;
 		for (i = 1, x = 0; i < w->sm_NumArgs && x < 32; i++) {       /* 0 is this program */
 			if (!dos(-402, w->sm_ArgList[i].wa_Lock, (u32)wb->names[x], 256) || !dos(-882, (u32)wb->names[x], (u32)w->sm_ArgList[i].wa_Name, 256)) continue;     /* NameFromLock, AddPart */
+			/* the file's own name: an icon can have a shortened one (macfs/icons.c) */
+			if ((l = dos(-84, (u32)wb->names[x], -2, 0))) { dos(-402, l, (u32)wb->names[x], 256); dos(-90, l, 0, 0); }      /* Lock, NameFromLock, UnLock */
 			wb->files[x] = wb->names[x]; x++;
 		}
 		if (x) a->files = wb->files;
