@@ -9,6 +9,7 @@ int systems_image(const char *file);                         /* an image file mo
 struct List *systems_list(void);                             /* a node's name: a line of systems_columns's columns, for a font of one width */
 extern const char *const systems_columns;
 u32 systems_n(void);
+int systems_ready(void);                                     /* the ROM is one that programs start with */
 s32 systems_chosen(const struct settings *s);                /* the line that s has chosen, -1: none or not there */
 int systems_startable(s32 n);
 const char *systems_place(s32 n);                            /* where it lies, in words */

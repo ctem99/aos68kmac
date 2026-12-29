@@ -10,7 +10,7 @@ OBJ    = $(PARTS:%=$(O)/%.o) $(O)/embed.o
 # the opener: a Mac application, its resource fork inside the program; linked at two addresses, which shows that it runs at any
 OPCF   = -mcpu=68040 -fno-delete-null-pointer-checks -Wno-array-bounds -mpcrel -msoft-float -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-auto-inc-dec -fomit-frame-pointer -nostdlib -Wall \
          -Wno-multichar -Wno-pointer-sign
-all: $(O)/MacProgramCheck $(O)/OpenMacProgram $(O)/MacProgramNames
+all: $(O)/MacProgramCheck $(O)/OpenMacProgram $(O)/MacProgramNames $(O)/MacintoshCompatibility
 # hook.c alone: names of Mac programs in the Shell
 $(O)/MacProgramNames: $(O)/hook.o $(B)/bench/hwprobe/hwprobe.ld $(B)/p96/elf2hunk.py
 	m68k-elf-ld -q -T $(B)/bench/hwprobe/hwprobe.ld -o $(O)/hook.elf $(O)/hook.o
@@ -65,3 +65,15 @@ $(O)/MacProgramCheck: $(CKOBJ) $(B)/bench/hwprobe/hwprobe.ld $(B)/p96/elf2hunk.p
 	m68k-elf-ld -q -T $(B)/bench/hwprobe/hwprobe.ld -o $(O)/check.elf $(CKOBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	python3 -I $(B)/net/chkautoinc.py $(O)/check.elf
 	python3 -I $(B)/p96/elf2hunk.py $(O)/check.elf $@
+# the preferences program (../amiga/macprefs.c), with the search of find.c and what is known of the kept files. make SHOWALL=1: every setting on its pages, for the layout
+PO     = $(O)/macprefs.o $(O)/pf_find.o $(O)/settings.o $(O)/kept.o $(O)/charset.o $(if $(wildcard extlist.c),$(O)/extlist.o)
+$(O)/macprefs.o: $(B)/amiga/macprefs.c macprog.h settings.h find.h macbin.h $(wildcard extlist.h) Makefile
+	@mkdir -p $(O)
+	$(CC) $(CF) $(if $(SHOWALL),-DSHOWALL) -c $< -o $@
+$(O)/pf_find.o: find.c macprog.h settings.h find.h Makefile
+	@mkdir -p $(O)
+	$(CC) $(CF) -DPREFS -c $< -o $@
+$(O)/MacintoshCompatibility: $(PO) $(B)/bench/hwprobe/hwprobe.ld $(B)/p96/elf2hunk.py
+	m68k-elf-ld -q -T $(B)/bench/hwprobe/hwprobe.ld -o $(O)/macprefs.elf $(PO) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	python3 -I $(B)/net/chkautoinc.py $(O)/macprefs.elf
+	python3 -I $(B)/p96/elf2hunk.py $(O)/macprefs.elf $@

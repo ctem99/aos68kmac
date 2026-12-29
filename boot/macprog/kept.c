@@ -20,8 +20,7 @@ u32 layers_list(struct layer *l, u32 max)
 		for (i = 0; i < sizeof l->name - 1 && f[i]; i++) l->name[i] = f[i];
 		l->name[i] = 0; l->old = i > 4 && l->name[i - 4] == '.';
 		for (l->id = 0, i = 8; i < 16; i++) l->id = l->id << 4 | ((f[i] > '9' ? f[i] - 'A' + 10 : f[i] - '0') & 15);
-		for (i = 0; (j.name[i] = (KEPT "/")[i]); i++) ;
-		{ u32 k = 0; while ((j.name[i++] = l->name[k++])) ; }
+		{ const char *p = KEPT "/"; u32 k = 0; for (i = 0; p[i]; i++) j.name[i] = p[i]; while ((j.name[i++] = l->name[k++])) ; }
 		l->busy = jr_open(&j); l->kb = l->user = 0;
 		if (!l->busy) { jr_scan(&j, b); l->user = j.user; l->kb = (j.at + 1) / 2; dos(-36, j.fh, 0, 0); }
 		l++; n++;
@@ -33,15 +32,18 @@ u32 layers_list(struct layer *l, u32 max)
 s32 layer_drop(const struct layer *l)                    /* 0 or dos.library's error */
 {
 	char n[60]; u32 i, k;
-	for (i = 0; (n[i] = (KEPT "/")[i]); i++) ;
-	for (k = 0; (n[i++] = l->name[k++]); ) ;
+	const char *p = KEPT "/";
+	for (i = 0; p[i]; i++) n[i] = p[i];
+	k = 0;
+	while ((n[i++] = l->name[k++])) ;
 	return dos(-72, (u32)n, 0, 0) ? 0 : dos(-132, 0, 0, 0);
 }
 /* ---- Documents: the mount entry of DOC0: names the image (its line Device), for this program as for AmigaOS (macfs/filedev.c) */
 #define ENTRY "DEVS:DOSDrivers/DOC0"
 #define MAX   2048
+static char b[MAX + 1];                                   /* the entry */
 /* the quoted text of the line Device: where it begins in b, *n its length; 0: there is none */
-static u32 device_in(const char *b, u32 *n)
+static u32 device_in(u32 *n)
 {
 	static const char word[] = "DEVICE"; u32 i, k;
 	for (i = 0; b[i]; i++) {
@@ -57,19 +59,19 @@ static u32 device_in(const char *b, u32 *n)
 	}
 	return 0;
 }
-static s32 entry_read(char *b) { u32 fh = dos(-30, (u32)ENTRY, 1005, 0); s32 n; if (!fh) return -1; n = dos(-42, fh, (u32)b, MAX); dos(-36, fh, 0, 0); if (n < 0 || n == MAX) return -1; b[n] = 0; return n; }
+static s32 entry_read(void) { u32 fh = dos(-30, (u32)ENTRY, 1005, 0); s32 n; if (!fh) return -1; n = dos(-42, fh, (u32)b, MAX); dos(-36, fh, 0, 0); if (n < 0 || n == MAX) return -1; b[n] = 0; return n; }
 void docs_where(char *to)                                /* DOCS_NAME bytes */
 {
-	char b[MAX + 1]; u32 at, n = 0, i; const char *p = KEPT "/Documents";
-	if (entry_read(b) > 0 && (at = device_in(b, &n)) && n && n < DOCS_NAME) p = b + at; else for (n = 0; p[n]; n++) ;
+	u32 at, n = 0, i; const char *p = KEPT "/Documents";
+	if (entry_read() > 0 && (at = device_in(&n)) && n && n < DOCS_NAME) p = b + at; else for (n = 0; p[n]; n++) ;
 	for (i = 0; i < n; i++) to[i] = p[i];
 	to[i] = 0;
 }
 /* the entry names path from now on; AmigaOS has the drive there from the next start, where it is mounted already. 0: written, or there is no entry */
 s32 docs_moved(const char *path)
 {
-	char b[MAX + 1]; u32 at, n = 0, k, fh; s32 len = entry_read(b), e = 0;
-	if (len <= 0 || !(at = device_in(b, &n))) return 0;
+	u32 at, n = 0, k, fh; s32 len = entry_read(), e = 0;
+	if (len <= 0 || !(at = device_in(&n))) return 0;
 	for (k = 0; path[k]; k++) ;
 	if (!(fh = dos(-30, (u32)ENTRY, 1006, 0))) return dos(-132, 0, 0, 0);
 	if (dos(-48, fh, (u32)b, at) != at || dos(-48, fh, (u32)path, k) != k || dos(-48, fh, (u32)b + at + n, len - at - n) != len - at - n) e = dos(-132, 0, 0, 0);
