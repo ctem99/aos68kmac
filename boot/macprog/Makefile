@@ -5,12 +5,12 @@ OS31SRC ?= /Volumes/osport/resources/os/src/amigaos/amiga-os-src-3.1
 CC     = m68k-elf-gcc
 CF     = -mcpu=68040 -O2 -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-delete-null-pointer-checks -nostdlib -Wall \
          -Wno-array-bounds -fno-auto-inc-dec -fomit-frame-pointer $(CDEF) -I$(OS31SRC)/v40/include -Wno-int-conversion -Wno-pointer-sign
-PARTS  = low drivers main settings setpart find disk drives requester documents kept saves screen video changes clock input adb scsi shell image gate rom map trap copy remove charset
+PARTS  = low drivers main settings setpart find disk drives requester documents kept saves screen windows menus video changes clock input adb scsi shell image gate rom map trap copy remove charset
 OBJ    = $(PARTS:%=$(O)/%.o) $(O)/embed.o
 # the opener: a Mac application, its resource fork inside the program; linked at two addresses, which shows that it runs at any
 OPCF   = -mcpu=68040 -fno-delete-null-pointer-checks -Wno-array-bounds -mpcrel -msoft-float -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-auto-inc-dec -fomit-frame-pointer -nostdlib -Wall \
          -Wno-multichar -Wno-pointer-sign
-all: $(O)/MacProgramCheck $(O)/OpenMacProgram $(O)/MacProgramNames $(O)/NoMacProgram $(O)/MacintoshCompatibility $(O)/MacintoshCompatibility.info
+all: $(O)/MacProgramCheck $(O)/OpenMacProgram $(O)/MacProgramNames $(O)/MacintoshCompatibility $(O)/MacintoshCompatibility.info $(O)/NoMacProgram
 # hook.c alone: names of Mac programs in the Shell
 $(O)/MacProgramNames: $(O)/hook.o $(B)/bench/hwprobe/hwprobe.ld $(B)/p96/elf2hunk.py
 	m68k-elf-ld -q -T $(B)/bench/hwprobe/hwprobe.ld -o $(O)/hook.elf $(O)/hook.o
