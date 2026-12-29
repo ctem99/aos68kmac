@@ -8,13 +8,13 @@ static const char head[] = "Macintosh Compatibility ";
 static const char am[] = "AMIGA MACINTOSH", on[] = "ON OFF";
 const struct set_def set_defs[SETTINGS] = {
 	[SET_MEMORY]     = { "MEMORY", "AUTOMATIC 4 8 16", 0, T | S },
-	[SET_EXTENSIONS] = { "EXTENSIONS", on, 0, S },
+	[SET_EXTENSIONS] = { "EXTENSIONS", on, 0, T | S },
 	[SET_WINDOWS]    = { "WINDOWS", am, 0, T | SF_START },
 	[SET_SIZE]       = { "SCREENSIZE", 0, 0, T | S },
 	[SET_DEPTH]      = { "SCREENDEPTH", "AUTOMATIC 1 2 4 8", 0, T | S },
 	[SET_FRAMES]     = { "FRAMES", am, 0, T | P },
 	[SET_MENUS]      = { "MENUS", "BAR BUTTON", 0, T | P },
-	[SET_REQUESTER]  = { "FILEREQUESTER", am, 0, P },
+	[SET_REQUESTER]  = { "FILEREQUESTER", am, 0, T | P },
 	[SET_ALERTS]     = { "ALERTS", am, 0, P },
 	[SET_CONTROLS]   = { "CONTROLS", am, 0, P },
 	[SET_GROUND]     = { "DIALOGGROUND", "MACINTOSH AMIGA", 0, P },
@@ -25,7 +25,7 @@ const struct set_def set_defs[SETTINGS] = {
 	[SET_FORMATS]    = { "FORMATS", am, 0, S },
 	[SET_CLIPBOARD]  = { "CLIPBOARD", "SHARED SEPARATE", 0, 0 },
 	[SET_INPUT]      = { "INPUT", am, 0, T | S },
-	[SET_DRIVES]     = { "AMIGADRIVES", on, 0, S },
+	[SET_DRIVES]     = { "AMIGADRIVES", on, 0, T | S },
 	[SET_DOCSIZE]    = { "DOCUMENTSSIZE", "AUTOMATIC 1 2 4 8 16 32 64", 0, T | S },
 };
 #undef T

@@ -12,7 +12,8 @@
  *
  * Exec side: units 0-6 = SCSI IDs, unit 7 = first CD-ROM drive, units 8-15 = Mac HFS and HFS+ volumes
  * (partition views, see make_pm; writes only inside the volume), units 16-19 = disk image files (a file
- * of a volume on a drive, block for block through its block list: scsi_file_unit, rw_file); CMD_READ/CMD_WRITE and TD_READ64/
+ * of a volume on a drive, block for block through its block list: scsi_file_unit, rw_file), units from 100
+ * on = partition units (../partunit.h, part_unit: part of a drive as a disk of its own); CMD_READ/CMD_WRITE and TD_READ64/
  * TD_WRITE64 (high part of the byte offset in io_Actual, up to 2 TB) in units of the drive's logical
  * block size, TD_GETGEOMETRY, HD_SCSICMD,
  * TD_CHANGENUM/TD_CHANGESTATE/TD_PROTSTATUS/TD_EJECT, TD_ADDCHANGEINT/
@@ -33,6 +34,7 @@
 #include "vecs.h"
 #include "../caps.h"
 #include "../espclk.h"
+#include "../partunit.h"
 
 typedef signed char s8;
 
@@ -322,7 +324,11 @@ struct unit {
 	};
 	u8 macpart, polled, wprot, file;   /* polled: a blind transfer failed on this drive (rw_unit); file: a file unit */
 	char vendor[29];
+	u8 part;                   /* a partition unit: start and blocks in 512-byte blocks; the rest is its drive's (id) */
 };
+/* the partition units, in the order in which they were made; none is ever taken away */
+struct partu { struct unit u; struct partu *next; u32 num; };
+static struct partu *parts;
 
 /* A read window of rw512: logical blocks [lba, lba + n) of u as read at change count chg (n 0: nothing
  * held), filled with fill blocks, last used at tick */
@@ -356,7 +362,7 @@ static struct dev *devb;
 static struct unit *fu;        /* the NFILE file units, 0 until one is made (not in struct dev: its size stays) */
 static int nfu;                /* file units made */
 static const char devname[] = "macscsi.device";
-static const char devid[] = "macscsi.device 40.4 (4.12.2026) Quadra 53C96\r\n";
+static const char devid[] = "macscsi.device 40.5 (29.12.2026) Quadra 53C96\r\n";
 
 static void set_media(struct unit *u, int m)
 {
@@ -498,22 +504,54 @@ static COLD __attribute__((noinline)) int rw_file(struct unit *u, int write, u32
 		u32 n = r[2] - lba;
 		int e;
 		if (n > count) n = count;
-		if ((e = rw_unit(&devb->u[u->id], write, r[1] + (lba - r[0]), n, buf, act)) != 0) return e;
+		if ((e = rw_unit(&devb->u[u->id], write, u->start + r[1] + (lba - r[0]), n, buf, act)) != 0) return e;
 		lba += n; count -= n; buf += n << 9;
 	}
 	return 0;
 }
 
-/* Unit 16 + k for a file on drive id (512-byte blocks): runs as in struct unit, kept by the caller for as
+static struct partu *part_of(u32 num)
+{
+	struct partu *p = parts;
+	while (p && p->num != num) p = p->next;
+	return p;
+}
+
+/* The unit of blocks [start, start + count) of drive id (512-byte blocks): one that is there, or a new one; its
+ * number, or -1. Called by scsi_init and then by the device task alone (PU_MAKE). */
+static COLD int part_unit(int id, u32 start, u32 count)
+{
+	struct partu *p, **at = &parts;
+	u32 num = PU_FIRST + (u32)id, mask, all;
+	const struct unit *d = &devb->u[id];
+	if (!d->present || !d->bsize || !count) return -1;
+	mask = (1u << (d->bshift - 9)) - 1;                        /* whole blocks of the drive, all on it */
+	all = d->blocks << (d->bshift - 9);
+	if ((start | count) & mask || (all && (count > all || start > all - count))) return -1;
+	for (; (p = *at); at = &p->next) if (p->u.id == id) {
+		if (p->u.start == start && p->u.blocks == count) return (int)p->num;
+		num = p->num + PU_FIRST;
+	}
+	if (!(p = (struct partu *)AllocMem(sizeof *p, MEMF_PUBLIC | MEMF_CLEAR))) return -1;
+	p->u.id = (s8)id; p->u.start = start; p->u.blocks = count; p->u.bsize = 512; p->u.bshift = 9; p->u.media = 1;
+	p->u.part = 1; p->u.present = 1; p->num = num;
+	*at = p;
+	return (int)num;
+}
+
+/* Unit 16 + k for a file on drive id, or on partition unit id (512-byte blocks): runs as in struct unit, kept by the caller for as
  * long as the system runs; the unit number, or -1 (no free unit, no such drive, no memory). The file
  * units' memory is taken at the first call (a system without image files keeps it free). */
 COLD int scsi_file_unit(int id, const u32 *runs, u32 nruns, u32 blocks, int wprot)
 {
 	struct unit *p;
+	struct partu *on = part_of((u32)id);
+	if (on) id = on->u.id;
 	if ((unsigned)id > 6 || !devb->u[id].present || devb->u[id].bsize != 512 || nfu == NFILE) return -1;
 	if (!fu && !(fu = (struct unit *)AllocMem(NFILE * sizeof(struct unit), MEMF_PUBLIC | MEMF_CLEAR))) return -1;
 	p = &fu[nfu];
 	p->id = (s8)id; p->bsize = 512; p->bshift = 9; p->media = 1; p->blocks = blocks; p->wprot = (u8)wprot;
+	p->start = on ? on->u.start : 0;
 	p->runs = runs; p->nruns = nruns; p->file = 1; p->present = 1;
 	return NUNITS + nfu++;
 }
@@ -690,7 +728,7 @@ static struct unit *unit_for(u32 unit)
 	if (unit == 7) return &devb->u[(int)devb->cdunit];
 	if (unit < 8 + NMACPART) return unit - 8 < devb->nmac ? &devb->u[unit] : &devb->u[7];
 	if (unit < NUNITS + (u32)nfu) return &fu[unit - NUNITS];
-	return 0;
+	{ struct partu *p = part_of(unit); return p ? &p->u : 0; }
 }
 /* unit k of the device's units and the file units made (0 past them), for walks over all units */
 static struct unit *unit_k(int k)
@@ -853,22 +891,27 @@ static int blind_cdb(struct unit *u, const u8 *c, u32 clen, u32 len)
 
 static void perform(u32 io)
 {
-	struct unit *u = (struct unit *)IO_UNIT(io);
+	struct unit *u = (struct unit *)IO_UNIT(io), *p = 0;
 	int err = 0;
 	u32 act = 0;
 	u16 cmd = IO_COMMAND(io);
+	if (u->part) { p = u; u = &devb->u[p->id]; }      /* a partition unit: its place on the drive p, everything else the drive's */
 	switch (cmd) {
 	case 2: case 3:                                   /* CMD_READ, CMD_WRITE */
 	case 24: case 25: {                               /* TD_READ64, TD_WRITE64 (high word in io_Actual) */
 		u32 m = u->bsize - 1, hi = cmd >= 24 ? IO_ACTUAL(io) : 0, b512 = (IO_OFFSET(io) >> 9) | (hi << 23), wr = cmd == 3 || cmd == 25;
 		if ((hi >> 9) || ((IO_OFFSET(io) | IO_LENGTH(io)) & 511)) { err = 26 /* TDERR_SeekError */; break; }
+		if (p) {                                  /* nothing outside the partition */
+			if ((IO_LENGTH(io) >> 9) > p->blocks || b512 > p->blocks - (IO_LENGTH(io) >> 9)) { err = 26; break; }
+			b512 += p->start;
+		}
 		/* a Mac partition unit takes writes inside its volume only, and never to block 1, which it shows
 		 * as a partition map (make_pm) */
 		if (wr && (u->type == 5 || u->wprot || (u->macpart && (b512 < 2 || b512 < u->hstart || (IO_LENGTH(io) >> 9) > u->hcount ||
 		    b512 - u->hstart > u->hcount - (IO_LENGTH(io) >> 9))))) { err = 28 /* TDERR_WriteProt */; break; }
 		if (u->removable && !u->media) check_media(u);
 		if (u->removable && !u->media) { err = 29 /* TDERR_DiskChanged */; break; }
-		if ((IO_OFFSET(io) | IO_LENGTH(io)) & m) {
+		if (((b512 << 9) | IO_LENGTH(io)) & m) {
 			/* 512-byte blocks on a drive with larger blocks: an AmigaDOS partition there */
 			err = rw512(u, (int)wr, b512, IO_LENGTH(io) >> 9, (u8 *)IO_DATA(io), &act);
 			break;
@@ -891,16 +934,16 @@ static void perform(u32 io)
 			/* whole logical blocks: a read of a drive with larger blocks takes what the window of rw512
 			 * holds from there; a write drops the window (in rw512) */
 			if (have) err = rw512(u, (int)wr, lba << (u->bshift - 9), have << (u->bshift - 9), (u8 *)IO_DATA(io), &act);
-			if (!err && !wr && !hi) patch_map(u, IO_OFFSET(io), IO_LENGTH(io), (u8 *)IO_DATA(io));
+			if (!err && !wr && !hi && !p) patch_map(u, IO_OFFSET(io), IO_LENGTH(io), (u8 *)IO_DATA(io));
 		}
 		break;
 	}
 	case 22: {                                        /* TD_GETGEOMETRY (devices/trackdisk.h DriveGeometry) */
 		u32 g = IO_DATA(io), bpt = 32, n;
 		if (u->removable) check_media(u);
-		n = (u->removable && !u->media) ? 0 : u->blocks;
+		n = (u->removable && !u->media) ? 0 : p ? p->blocks : u->blocks;
 		while (bpt > 1 && n % bpt) bpt >>= 1;
-		L32(g + 0) = u->bsize; L32(g + 4) = n; L32(g + 8) = n / bpt; L32(g + 12) = bpt;
+		L32(g + 0) = p ? 512 : u->bsize; L32(g + 4) = n; L32(g + 8) = n / bpt; L32(g + 12) = bpt;
 		L32(g + 16) = 1; L32(g + 20) = bpt; L32(g + 24) = MEMF_PUBLIC;
 		B8(g + 28) = u->type; B8(g + 29) = u->removable ? 1 : 0;   /* DGF_REMOVABLE */
 		W16(g + 30) = 0;
@@ -920,7 +963,7 @@ static void perform(u32 io)
 		u8 st = 0xff, fl, sense[18], *sb = 0;
 		int r;
 		if (!sc || IO_LENGTH(io) < 30 || (clen = W16(sc + 16)) == 0 || clen > 16) { err = -4 /* IOERR_BADLENGTH */; break; }
-		if (u->macpart || u->file) { err = -3 /* IOERR_NOCMD */; break; }   /* the view of one volume or file of a disk: no raw commands */
+		if (u->macpart || u->file || p) { err = -3 /* IOERR_NOCMD */; break; }   /* the view of one volume, file or partition of a disk: no raw commands */
 		win_drop(u);                                             /* the command may write or change the medium */
 		fl = B8(sc + 20);
 		slen = W16(sc + 26);
@@ -987,6 +1030,16 @@ static void perform(u32 io)
 			check_media(u);
 		}
 		break;
+	case PU_MAKE: {
+		int k = p || u->macpart || u->file ? -1 : part_unit(u->id, IO_OFFSET(io), IO_LENGTH(io));
+		if (k < 0) err = -4 /* IOERR_BADLENGTH */; else act = (u32)k;
+		break;
+	}
+	case PU_PLACE:
+		if (!p) { err = -3; break; }
+		IO_LENGTH(io) = p->blocks;
+		act = p->start;
+		break;
 	case 0: case 4: case 5: case 9: case 10: case 11: case 12: break;
 	default: err = -3;                                /* IOERR_NOCMD */
 	}
@@ -1001,7 +1054,8 @@ extern u8 diag_area[];
 
 u8 blk[512];                          /* scsi_init's alone; after it floppy/adffile.c's (cartridge room) */
 
-/* Mount blocks [start, start+count) of unit id as DHn. Geometry: cylinders of a power of two blocks that
+/* Mount blocks [start, start+count) of drive id as DHn: on the drive's own unit when they end within its first 4 GB,
+ * else on their partition unit, from cylinder 0 on. Geometry: cylinders of a power of two blocks that
  * divides both start and count (tracks of up to 32 blocks), so LowCyl/HighCyl land exactly on the
  * partition. */
 /* Boot priority: the partitions on the SCSI disk the Mac booted from (loader handoff HWINFO[16] at
@@ -1062,7 +1116,12 @@ static int mount_part1(int id, u32 start, u32 count, u32 dostype, int n)
 {
 	static u32 pkt[4 + 20];
 	static char dosname[8];
-	u32 exp, dn, cd, cyl = 2048, bpt, blocks = count, i;
+	u32 exp, dn, cd, cyl = 2048, bpt, blocks = count, i, first = start;
+	int unit = id;
+	if (PU_PAST(start, count) && start) {
+		if ((unit = part_unit(id, start, count)) < 0) { logf_("[scsi] id \001 start \010: no unit for the partition, not mounted\n", id, start); return 0; }
+		start = 0;
+	}
 	exp = call(SYSBASE, -552, 0, 0, 0, (u32)"expansion.library", 0);
 	if (!exp) return 0;
 	/* blocks per cylinder: the largest power of two up to 2048 that divides start and count; FFS of
@@ -1070,9 +1129,13 @@ static int mount_part1(int id, u32 start, u32 count, u32 dostype, int n)
 	 * * secspercyl), so a partition has at most 65535 cylinders (64 GB at 2048 blocks a cylinder) */
 	while (cyl > 1 && ((blocks % cyl) || (start % cyl))) cyl >>= 1;
 	bpt = cyl > 32 ? 32 : cyl;
-	dosname[0] = 'D'; dosname[1] = 'H'; dosname[2] = (char)('0' + n); dosname[3] = 0;
+	i = 0;
+	dosname[i++] = 'D'; dosname[i++] = 'H';
+	if (n >= 100) dosname[i++] = (char)('0' + n / 100);
+	if (n >= 10) dosname[i++] = (char)('0' + n / 10 % 10);
+	dosname[i++] = (char)('0' + n % 10); dosname[i] = 0;
 	for (i = 0; i < 24; i++) pkt[i] = 0;
-	pkt[0] = (u32)dosname; pkt[1] = (u32)devname; pkt[2] = (u32)id; pkt[3] = 0;
+	pkt[0] = (u32)dosname; pkt[1] = (u32)devname; pkt[2] = (u32)unit; pkt[3] = 0;
 	pkt[4 + 0] = 16;              /* de_TableSize: through de_DosType (BootPoint boot, not BootBlocks) */
 	pkt[4 + 1] = 128;             /* de_SizeBlock (longs) */
 	pkt[4 + 3] = cyl / bpt;       /* de_Surfaces */
@@ -1093,7 +1156,7 @@ static int mount_part1(int id, u32 start, u32 count, u32 dostype, int n)
 		B8(cd + 16) = 0x10;                                   /* cd_Rom.er_Type = ERTF_DIAGVALID */
 		L32(cd + 28) = (u32)diag_area;                        /* cd_Rom.er_Reserved0c: DiagArea */
 		call(exp, -36, (u32)boot_pri_for(id), 1, dn, cd, 0);  /* AddBootNode(pri, ADNF_STARTPROC, dn, cd) */
-		logf_("[scsi] \016: unit \001 start \010 \010 blocks, dostype \010, boot pri \002\n", dosname, id, start, blocks, dostype, boot_pri_for(id));
+		logf_("[scsi] \016: unit \017 start \010 \010 blocks, dostype \010, boot pri \002\n", dosname, unit, first, blocks, dostype, boot_pri_for(id));
 	}
 	call(SYSBASE, -414, 0, 0, 0, exp, 0);                         /* CloseLibrary */
 	return dn && cd;
@@ -1160,7 +1223,7 @@ COLD void scsi_init(void)
 	B8(base + 8) = 3;                                     /* NT_DEVICE */
 	L32(base + 10) = (u32)devname;
 	B8(base + 14) = 6;                                    /* LIBF_SUMUSED | LIBF_CHANGED */
-	W16(base + 20) = 40; W16(base + 22) = 4;
+	W16(base + 20) = 40; W16(base + 22) = 5;
 	L32(base + 24) = (u32)devid;
 	call(SYSBASE, -558, 0, 0, (u32)devb->sem, 0, 0);      /* InitSemaphore */
 	esp_init();

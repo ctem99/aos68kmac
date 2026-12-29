@@ -159,6 +159,7 @@ static void eject_locked(int u)
 	int kept, ext = fd[u].ext;
 	u8 *b;
 	if (!fd[u].inserted) return;
+	fd_flush(u);                                         /* a track written by DMA and not yet in the image: it counts as a change, too */
 	fdf_writeback(u);                                    /* a disk from a Floppies drawer: back into its file */
 	b = fd_eject(u, &kept);
 	free_image(b, ext, kept);

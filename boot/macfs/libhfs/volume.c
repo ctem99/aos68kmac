@@ -61,6 +61,8 @@ void v_init(hfsvol *vol, int flags)
   vol->vbm        = 0;
   vol->vbmsz      = 0;
   vol->vbmchg     = 0;
+  vol->gone       = 0;  /* hfs_format() goes on without v_readvbm() */
+  vol->ngone      = 0;
   vol->cycle      = 0;
 
   f_init(&ext->f, vol, HFS_CNID_EXT, "extents overflow");
