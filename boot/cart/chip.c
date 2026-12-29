@@ -60,7 +60,7 @@ struct ak_ops *ak;
 struct sg_ops *sg, *sg_p;
 int (*ak_acc)(u32 *, u32);
 volatile u32 *pte_ak;
-extern u32 *const ak_hook[5];                     /* cart.S acc_fault */
+extern u32 *const ak_hook[6];                     /* cart.S acc_fault */
 u32 ciafaults_c;
 u16 intena = 0x4004, intreq, adkcon;              /* INTEN + SOFTINT: what exec enabled before us */
 u16 dmacon = 0x0200;                              /* DMAEN: exec sets it before us (KS 40.063 and 40.068 A1200 $F80722, A4000 $F80702 move.w #$8200,$96(a0)) */
@@ -996,13 +996,13 @@ static u8 low_free;
 u8 low_back;                         /* write protected again at the next tick (vbr.c virt_off) */
 static volatile u32 *pte_low;
 static int low_page(u32 a) { return pte_low && a < 0x1000; }
-/* a page below 16 MB with nothing behind it (on the zero page) */
-static int void_page(u32 a)
+/* a page below 16 MB whose writes are dropped: with nothing behind it (on the zero page), or protected (prot_set) */
+static __attribute__((noinline)) int void_page(u32 a)
 {
 	volatile u32 *d;
 	if (!zero_phys || a >= MM_LOW16) return 0;
 	d = mm_slot(&mt, a, 0);
-	return d && (*d & 3) && (*d & ~0xFFFu) == zero_phys;
+	return d && (*d & 3) && ((*d & ~0xFFFu) == zero_phys || *d & MM_UR);
 }
 u32 voidfaults_c;
 
@@ -1021,7 +1021,8 @@ u32 voidfaults_c;
 #define PTE_CUS_INV MM_NEVER                      /* PDT 00, a page nothing maps (memmap.h MM_NEVER: erratum 12) */
 static int rd_tr, cus_tr;
 static u8 bz_tr;                    /* tracing a read before which BLIT's interrupt was due (blit_rd) */
-static u8 low_tr;                   /* tracing a write to page 0 */
+static u8 low_tr;                   /* tracing a write to page 0; 2: low_judge looks at what it left */
+static u8 low_bad, low_use;         /* a write there was dropped since the program's start; the others counted since */
 u16 trace_ipl;
 int tracing;
 /* The CIA pages are invalid too, for every program: a read counts the timers and TODs up to now (HRM appendix F: a read of a
@@ -1077,7 +1078,7 @@ static void cia_restore(int b) { pte_put(b ? pte_ciab : pte_ciaa, MM_NEVER, b ? 
 COLD void low_close(void)
 {
 	if (low_tr) return;
-	low_back = 0;
+	low_back = low_bad = low_use = 0;
 	if (!low_free) return;
 	low_free = 0;
 	vbr_low_enter();
@@ -1115,7 +1116,7 @@ static u32 acc_n(u32 s) { return s == 0 ? 4 : s == 1 ? 1 : s == 2 ? 2 : 16; }
 static void do_wb1(u32 a, u32 d, u32 size, int slot1, int custom_only, int skip_custom)
 {
 	int custom = (a & 0xFFFFF000) == 0x00DFF000, cia = cia_page(a);
-	if (void_page(a)) return;                    /* nothing behind it: the write is dropped */
+	if (void_page(a)) return;                    /* nothing behind it, or protected: the write is dropped */
 	if (slot1) d = wb1_align(a, d, size);
 	if (low_page(a) && !low_free) {
 		u32 al = 0x00DFA000 + a;
@@ -1394,14 +1395,133 @@ static __attribute__((noinline)) void movem_range(const u16 *pc)
 	if ((op & 0x38) != 0x20) tr_hi = ex_lo + n;
 	else tr_lo = ex_hi > n ? ex_hi - n : 0;
 }
+/* Writes that have gone astray. Kickstart, the cartridge's code and their view (memmap.h MMX_VIEW) are write protected from the end of
+ * vecs_init on (prot_set): nothing writes there rightly until a ColdReboot, which runs on the boot tables. Page 0 has two kinds of
+ * longs. $0-$2F and $60-$BF, NIL, ExecBase and the vectors, are looked at after each write (low_judge) while the system runs: the
+ * master bit of INTENA set, the writer below IPL 7, no takeover. A vector is written rightly as a word or long that leaves an
+ * even address in RAM or ROM there, and 0 at address 0 is what the system has there itself; any other change is taken back. The rest of the
+ * page is nobody's: a 68040's chip memory list begins at $1000 (exec/coldstart.asm, LOWEST_USABLE_040), so a write there is a program's that
+ * uses the page as its own memory, unless one was taken back before: then the page stays closed for LOW_USE of them, as a
+ * loop that clears memory from address 0 on comes there too. With interrupts off, at IPL 7 and in a takeover the page is the
+ * program's (games, WHDLoad, exec's Alert, which clears INTENA's master bit first). Each place is recorded once (crash.c crash_prot). */
+#define LOW_USE  64
+#define LOW_KEPT(i) ((i) < 12 || (i) - 24 < 24)            /* by longs */
+#define LOW_WAS  ((volatile u32 *)(MM_SCRATCH_PAGE + 0x800))
+#define LOW_NOW  ((volatile u32 *)0x00DFA000)
+static u32 lj_pc, lj_sr, lj_a, lj_n, urp_own;
+/* n longs, each through a register (net/chkautoinc.py) */
+static COLD __attribute__((noinline)) void longs(volatile u32 *d, const volatile u32 *s, u32 n)
+{
+	while (n--) { u32 v = *s++; __asm__ volatile("" : "+d"(v)); *d++ = v; }
+}
+/* the cells hold the program's view (vbr_low_fix(0)) */
+static COLD __attribute__((noinline)) void low_judge(void)
+{
+	u32 i, v, set = 0, bad = 0, prog = (u32)vecs_prog_ram(lj_pc);
+	for (i = 0; i < 48; i++) {
+		if (!LOW_KEPT(i) || (v = LOW_NOW[i]) == LOW_WAS[i]) continue;
+		set = 1;
+		if (i ? i == 1 || lj_n == 1 || v & 1 || v < 0x400 || (!vecs_exec_ram(v) && v - MM_ROMX >= MM_LOW16 - MM_ROMX) : v) bad = 1;
+	}
+	if (bad) {
+		longs(LOW_NOW, LOW_WAS, 12); longs(LOW_NOW + 24, LOW_WAS + 24, 24);
+		low_bad = 1;
+	} else if (!set) set = !LOW_KEPT(lj_a >> 2) && (!low_bad || ++low_use >= LOW_USE);
+	vbr_low_fix(1);
+	if (bad) crash_prot(lj_pc, lj_sr, lj_a, lj_n);
+	else if (set && (prog || lj_a >= 0x400)) {
+		low_open();
+		puts_("[vecs] page 0 written by a program: its own memory now\n");
+		(void)vbr_search(lj_pc);                      /* its MOVEC near this code rerouted (vbr.c) */
+	}
+}
+/* a write fault in a protected page: 1 dropped. 0: user mode runs on tables of a program's own (macprog/map.c), whose fault it is */
+static COLD __attribute__((noinline)) int prot_seen(u32 frame)
+{
+	u32 u;
+	__asm__ volatile("movec %%urp, %0" : "=d"(u));
+	if (!(F16(0) & 0x2000) && u != urp_own) return 0;
+	crash_prot(F32(2), tracing ? F16(0) & 0x2000 : F16(0), F32(0x14), acc_n((F16(0x0C) >> 5) & 3));
+	return 1;
+}
+volatile u32 *void_tr2;            /* the second page of a MOVEM beside void_tr's */
+u32 void_old2;
+static u32 nt_none;
+u32 prot_pte;                       /* cart.S prot_go: the scratch page's descriptor for them, 0: nothing to do */
+/* a write to a page with nothing behind it, or a protected one: dropped (do_wb), or the instruction let through
+ * once onto the scratch page, traced (qemu, MOVEM); trace_c puts the page back. The scratch page is zeroed, or holds what the
+ * protected page holds, which the instruction may read, or run from (so the push). A page of the cartridge's own code may hold the
+ * handlers that end this: cart.S prot_go, in its data, puts the scratch page there as the last thing before RTE (trap_irq, by irq_new),
+ * and vectors 2 and 9 lead to prot_v2 and prot_v9 meanwhile, which put the page back first */
+static __attribute__((noinline)) int void_fault(u32 frame, u32 pg)
+{
+	volatile u32 *d = mm_slot(&mt, pg, 0), *s = (volatile u32 *)MM_SCRATCH_PAGE;
+	u32 i, prot = *d & MM_UR;
+	if (prot && !prot_seen(frame)) return 0;
+	voidfaults_c++;
+	if (wbs_done(frame, F16(0x0C))) return 1;
+	if (void_tr && void_tr != &nt_none) {
+		if (d != void_tr) { void_tr2 = d; void_old2 = *d; }
+	} else {
+		if (prot) {
+			longs(s, (volatile u32 *)pg, 1024);
+			__asm__ volatile("nop\n\tcpusha %%dc\n\tnop" ::: "memory");
+		} else for (i = 0; i < 1024; i++) s[i] = 0;
+		void_tr = d; void_old = *d;
+	}
+	if (void_old & MM_UR || prot) { prot_pte = scratch_phys | MM_CB; irq_new = -1; }
+	else {
+		*d = scratch_phys | MM_CB;
+		/* PFLUSHA: the descriptor may be in the page table that every empty 256 KB span shares (memmap.h mm_void),
+		 * so other logical pages use it too */
+		__asm__ volatile("nop\n\tpflusha" ::: "memory");
+	}
+	trace_one(frame);
+	return 1;
+}
+/* The write protection of Kickstart (an extension ROM too) and of the whole pages of the cartridge's code and constants; the page that
+ * its data begin in stays writable. The caches are pushed before: "a page should be flushed from the cache before any
+ * of the page attributes are changed" (UM 4.5: a dirty line "implies that the page is not write protected") */
+COLD u32 prot_set(u32 unused)
+{
+	extern u8 cart_data[];
+	const struct mm_rec *r = MREC;
+	u32 i, k, a, n = 0;
+	volatile u32 *d;
+	__asm__ volatile("nop\n\tcpusha %%bc\n\tnop" ::: "memory");
+	for (k = 0; k < r->n; k++) {
+		const struct mm_ext *x = &r->x[k];
+		if (x->kind != MMX_BLOCK && x->kind != MMX_VIEW && x->kind != MMX_ROMX) continue;
+		for (i = 0; i < x->len; i += 0x1000) {
+			a = x->log + i;
+			if (x->kind == MMX_BLOCK && a < MM_KS && a + 0x1000 > (u32)cart_data) continue;
+			if ((d = mm_slot(&mt, a, 0)) && *d & 1 && (*d & ~0xFFFu) != zero_phys) { *d |= MM_PROT; n++; }
+		}
+	}
+	__asm__ volatile("nop\n\tpflusha" ::: "memory");
+	logf_("[mmu] \017 pages write protected: Kickstart, the code and their view\n", n);
+	return unused;
+}
+/* a long of the cartridge's code, by the cartridge itself (supervisor) */
+COLD void prot_w(volatile u32 *p, u32 v)
+{
+	volatile u32 *d = mm_slot(&mt, (u32)p, 0);
+	u32 o = *d;
+	pte_put(d, o & ~4u, (u32)p);
+	*p = v;
+	__asm__ volatile("nop\n\tcpusha %%bc\n\tnop" ::: "memory");
+	pte_put(d, o, (u32)p);
+}
+
 /* a write fault in page 0; apart from acc_take, whose registers every trapped read and write shares */
 static __attribute__((noinline)) int low_fault(u32 frame)
 {
 	u16 ssw = F16(0x0C);
+	u32 sys = !vbr_virt0 && intena & 0x4000 && ((tracing ? trace_ipl : F16(0)) & 0x0700) != 0x0700;
 	/* a write into page 0: completed write-backs (real 68040, do_wb), or the instruction let
 	 * through once, traced (qemu, MOVEM); vbr_low_fix keeps the guarded slots */
 	lowfaults_c++;
-	if (!(ssw & 0x0800) && ((F32(0x14) & 0xFFF) >= 0x400 || vecs_prog_ram(F32(2)))) {
+	if (!sys && !(ssw & 0x0800) && ((F32(0x14) & 0xFFF) >= 0x400 || vecs_prog_ram(F32(2)))) {
 		/* a program's first write: the page is its memory from here on (low_free), the write done */
 		low_open();
 		puts_("[vecs] page 0 written by a program: its own memory now\n");
@@ -1409,11 +1529,19 @@ static __attribute__((noinline)) int low_fault(u32 frame)
 		if (!(ssw & 0x1000)) complete_wbs(frame, 0);
 		return 1;
 	}
-	if (wbs_done(frame, ssw)) return 1;
+	if (sys) {                                    /* low_judge looks at it when it is done */
+		lj_pc = F32(2); lj_sr = F16(0); lj_a = ssw & 0x0800 ? 0 : F32(0x14) & 0xFFF; lj_n = acc_n((ssw >> 5) & 3);
+		vbr_low_fix(0);
+		longs(LOW_WAS, LOW_NOW, 48);
+	}
+	if (wbs_done(frame, ssw)) {
+		if (sys) { vbr_low_fix(0); low_judge(); }
+		return 1;
+	}
 	/* the instruction writes page 0 itself: a guarded cell (the trace vector among them) may hold the program's value
 	 * until trace_c */
 	vbr_low_fix(0);
-	low_tr = 1;
+	low_tr = sys ? 2 : 1;
 	pte_put(pte_low, *pte_low & ~4u, 0);
 	trace_one(frame);
 	return 1;
@@ -1540,21 +1668,7 @@ static inline __attribute__((always_inline)) int acc_take(u32 frame)
 		trace_one(frame);
 		return 1;
 	}
-	if (void_page(pg)) {
-		/* a write to a page with nothing behind it: dropped (do_wb), or the instruction let through
-		 * once onto the zeroed scratch page, traced (qemu, MOVEM); trace_c puts the zero page back */
-		voidfaults_c++;
-		if (wbs_done(frame, ssw)) return 1;
-		for (i = 0; i < 1024; i++) ((volatile u32 *)MM_SCRATCH_PAGE)[i] = 0;
-		void_tr = mm_slot(&mt, pg, 0);
-		void_old = *void_tr;
-		*void_tr = scratch_phys | MM_CB;
-		/* PFLUSHA: the descriptor may be in the page table that every empty 256 KB span shares (memmap.h mm_void),
-		 * so other logical pages use it too */
-		__asm__ volatile("nop\n\tpflusha" ::: "memory");
-		trace_one(frame);
-		return 1;
-	}
+	if (void_page(pg)) return void_fault(frame, pg);
 	if (pg != 0x00DFF000) return 0;
 	wfaults_c++;
 	acc_range(fa, ssw, pg, &lo, &hi, &ehi);
@@ -1837,8 +1951,9 @@ void trace_c(u32 frame)
 	 * on VBR 0 and a write into page 0 or a CIA page) */
 	if (low_tr) {
 		pte_put(pte_low, *pte_low | 4u, 0);
+		if (low_tr > 1) low_judge();
+		else vbr_low_fix(1);
 		low_tr = 0;
-		vbr_low_fix(1);
 	}
 	if (vbr_tr) {
 		vbr_tr = 0;
@@ -1846,6 +1961,8 @@ void trace_c(u32 frame)
 	}
 	if (void_tr) {
 		*void_tr = void_old;
+		if (void_tr2) { *void_tr2 = void_old2; void_tr2 = 0; }
+		if (vbr_w[9] != (u32)trace_hook) { vbr_w[2] = (u32)acc_fault; vbr_w[9] = (u32)trace_hook; }      /* another exception ended it: cart.S prot_v9 did not run */
 		if (nt_on) nt_end();
 		if (ak_acc) ak->traced(tr_drop);
 		void_tr = 0;
@@ -2107,6 +2224,7 @@ SMALL int mmu_enable(void)
 		if (mmu_a24 && !(urp = mmu_user_tables())) puts_("[mmu] no room for the 24-bit user tables\n");
 		if (urp) puts_("[mmu] 24-bit addressing in user mode: every 16 MB maps the low 16 MB\n");
 		mmu_on(mt.p, urp ? urp : mt.p, urp ? MM_TT0_SUPER : MM_TT0, urp ? MM_TT1_SUPER : MM_TT1);
+		urp_own = urp ? urp : mt.p;
 		if (!urp) mmu_a24 = 0;
 		flush_all = (flush_all & 1) | (urp ? 2 : 0);    /* the aliases' ATC entries: PFLUSHA (atc_flush) */
 	}

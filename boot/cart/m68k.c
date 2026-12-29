@@ -215,7 +215,7 @@ SMALL void m68k_patch_handler(u32 h)
 	for (p = h; p < h + 256; p += 2) {
 		u32 t, c = p + 6, s;
 		u16 n;
-		if (W16(p) != 0x487A || W16(p + 4) != 0x40E7) continue;
+		if (W16(p) != 0x487A || W16(p + 4) != 0x40E7 || !vecs_prog_ram(p)) continue;
 		n = W16(c);
 		if (!((n == 0x2F38 && W16(c + 4) == 0x4E75) || (n == 0x2F39 && W16(c + 6) == 0x4E75) ||
 		      n == 0x4EF9 || n == 0x4EF8 || n == 0x4EFA || (n & 0xFFF8) == 0x4ED0)) continue;

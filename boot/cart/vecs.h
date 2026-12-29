@@ -228,11 +228,15 @@ void vbr_low_fix(int after);                    /* around a write into page 0 */
 void vbr_low_enter(void);
 extern volatile u32 *vbr_low_w;
 int  vecs_prog_ram(u32 a);                       /* vecs.c: a lies in RAM a program can own */
+int  vecs_exec_ram(u32 a);                       /* the same, or the port's own in it (own) */
+extern u32 own[]; extern u8 own_n;               /* sav.c */
 extern u8 low_back;                              /* chip.c: page 0 write protected again at the next tick: */
 void low_close(void);                            /* by this */
 extern volatile u32 *cm_d; extern u32 cm_v;      /* chip.c: a program's own MMU tables are on: its descriptor of page $1000, as last seen */
 void mmu_modes(void);                            /* chip.c: chip RAM takes the cache modes of a program's MMU tables, in a takeover */
 extern u32 mmu_v[16];                            /* vbr.c: what programs wrote to the MMU's registers */
+u32 prot_set(u32 unused);                        /* chip.c: Kickstart and code write protected */
+void crash_prot(u32 pc, u32 sr, u32 a, u32 n);       /* crash.c: a write dropped there, recorded once for each place */
 void low_open(void);                             /* chip.c: page 0 writable (the program's own memory) */
 u32 chip_mod_pages(u32 lo, u32 hi, u32 *bm);     /* chip.c: pages of [lo, hi) written since the last call (M bits) */
 /* chip.c: the M-bit collector: users (bits of a byte per page) over regions, in exec

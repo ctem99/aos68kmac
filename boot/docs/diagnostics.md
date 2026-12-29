@@ -464,6 +464,7 @@ Level 2, crash capture.
 | Exception with a program's own trap handler | not recorded, as the handler may resume |
 | Exception of one of the cartridge's own handlers | always (cartridge.md "Interrupt stack") |
 | Alert() through its vector | when it is a dead end, unless it follows a recorded exception of the same vector within 2 s |
+| Write into protected memory, dropped (memory.md "Protected pages") | once for each place, an instruction; 32 places a start; no crash: the program goes on |
 
 | Section of an entry | Contents |
 |---|---|
@@ -478,6 +479,10 @@ Level 2, crash capture.
 
 Records: `HEAD`, `FRAM`, `TASK`, `REGS`, `CODE` (PC ± 256), `STAK` (4 KB), `BLOG`. An entry goes into the next of 8 slots; entry numbers count up, the
 oldest slot is reused.
+
+Dropped writes share one entry for each start. Sections: Event, Writes. For each place: seconds since the start, first address, size, PC, SR, segment, task and
+command. On a 68040 the PC can be that of an instruction behind the write. Record: `HEAD` (event 4: address, PC, SR and task of the first). The entry is written 2 s after the last new place, not during
+a takeover, and again with each later one; a crash takes its place in RAM.
 
 | State of macscsi.device's semaphore | Writing of the entry |
 |---|---|

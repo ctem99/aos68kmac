@@ -100,10 +100,10 @@ static int ram_addr(u32 a)
 	return 0;
 }
 __attribute__((noinline)) int vecs_ram_addr(u32 a) { return ram_addr(a); }   /* crash.c, diagrun.c */
-/* a lies in RAM a program can own (memmap.h extents MMX_CHIP, MMX_FAST, MMX_EXT, MMX_LENT, as far as the full
+/* a lies in RAM that exec gives out (memmap.h extents MMX_CHIP, MMX_FAST, MMX_EXT, MMX_LENT, as far as the full
  * tables map them): not the block, its read-only view at its own physical address (MMX_VIEW), the
  * chip RAM mirror or the zero page behind unused addresses (vbr.c vbr_search) */
-int vecs_prog_ram(u32 a)
+int vecs_exec_ram(u32 a)
 {
 	u32 i, k;
 	for (i = 0; i < MREC->n; i++) {
@@ -111,6 +111,15 @@ int vecs_prog_ram(u32 a)
 		if ((k == MMX_CHIP || k == MMX_FAST || k == MMX_EXT || k == MMX_LENT) && a - MREC->x[i].log < mmu_mapped[i]) return 1;
 	}
 	return 0;
+}
+/* the same without the port's own memory (sav.c own): RAM a program can own. What looks through a program's code and changes it
+ * asks this for each place it would change: the modules lie among the programs. Whole pages go by vecs_exec_ram,
+ * since a module and a program can share one */
+int vecs_prog_ram(u32 a)
+{
+	u32 i;
+	for (i = 0; i < own_n; i++) if (a - own[2 * i] < own[2 * i + 1] - own[2 * i]) return 0;
+	return vecs_exec_ram(a);
 }
 static u32 renders;
 u32 chip_mask = 0x001FFFFEu;
@@ -3728,6 +3737,7 @@ COLD void vecs_init(void)
 		if (na == ~0u) puts_("--"); else hex(na, 2);
 		puts_("\n");
 	}
+	super_fn(prot_set, 0);                   /* the last writes into the Kickstart and the code are done */
 	VIA1[vIER] = 0x7f;
 	VIA1[vIFR] = 0x7f;
 	VIA1[vACR] = (u8)((VIA1[vACR] & 0x1f) | 0x40);   /* T1 free-running; T2 one-shot (keeps counting) */
@@ -4760,12 +4770,12 @@ COLD void c2p_seek(u32 pc)
 	s0 = (u32)c->sig[0] << 24 | (u32)c->sig[1] << 16 | (u32)c->sig[2] << 8 | c->sig[3];
 	for (k = 0; k < 5; k++) {
 		b = (pc & ~(CS_BLK - 1)) + (u32)(near[k] * (s32)CS_BLK);
-		if (!vecs_prog_ram(b) || !vecs_prog_ram(b + CS_BLK - 1)) continue;
+		if (!vecs_exec_ram(b) || !vecs_exec_ram(b + CS_BLK - 1)) continue;
 		for (i = 0; i < CS_N && (cs_blk[i] != b || frames_c - cs_when[i] > 100); i++) ;
 		if (i < CS_N) continue;
 		cs_blk[cs_i] = b; cs_when[cs_i] = frames_c; cs_i = (u8)((cs_i + 1) % CS_N);
-		for (a = b, e = b + CS_BLK - (vecs_prog_ram(b + CS_BLK + 3) ? 0 : 4); a < e; a += 2) {
-			if (*(const volatile u32 *)a != s0 || !vecs_prog_ram(a + n - 1)) continue;
+		for (a = b, e = b + CS_BLK - (vecs_exec_ram(b + CS_BLK + 3) ? 0 : 4); a < e; a += 2) {
+			if (*(const volatile u32 *)a != s0 || !vecs_prog_ram(a) || !vecs_prog_ram(a + n - 1)) continue;
 			for (i = 4; i < n && *(const volatile u8 *)(a + i) == c->sig[i]; i++) ;
 			if (i == n) { c2p_place(a); return; }
 		}

@@ -742,7 +742,7 @@ table", at address 0 as on a 68000.
 - The cartridge's slots in page 0 (access fault, trace, the Mac interrupt levels) hold its handlers too, so that the Mac's interrupts
   reach it on a VBR 0 set by a MOVEC that was not found. A long a program writes into such a slot becomes the Amiga table's value of
   the slot; writing the cartridge's own value back changes nothing (WHDLoad swaps low chip memory between the operating system and
-  the installed program and writes back what it read). Other cells of page 0 take writes as they come.
+  the installed program and writes back what it read). Other cells of page 0 take writes as they come (but for memory.md "Protected pages").
 - A vector changed in place: a program may add to a vector instead of writing it (Naughty Ones' replayer adds 48 to its
   level 6 vector and takes them off again), and what it reads there, in page 0 or in vbr_tab, can be the cartridge's
   handler. A value in the cartridge's range is therefore the handler the program had in the slot and the same
@@ -774,13 +774,17 @@ table", at address 0 as on a 68000.
   most 8 addresses. The addresses: where a program goes on in supervisor mode through exec's Supervisor or SuperState (its code is
   unpacked and in place by then; a short routine that ends with RTE and writes none of these registers is not searched around); its first
   write into page 0 (boot blocks that enter supervisor mode by a vector); the code that a tick interrupts when it finds VBR moved.
-  Searched are pages of a program's RAM only (chip, fast and extension RAM, vecs.c vecs_prog_ram): the block's read-only view
+  Left out is the port's own exec memory, whatever lies in it (sav.c own: every module of the boot disk from before its code is copied until it is
+  freed, the renderer's tables, what a module takes for itself; vecs.c vecs_prog_ram), as for a Line-A site and the search for a c2p routine. A page that a
+  module shares with a program is searched for the program's part. Drivers on the disk have "MMUK" before such a MOVEC (net/macether.c).
+  Searched are pages of a program's RAM only (chip, fast and extension RAM, vecs.c vecs_exec_ram): the block's read-only view
   (memmap.h MMX_VIEW) holds the cartridge's own MOVEC to VBR, and WHDLoad loaded at the top of the fast RAM lies within 96 KB of it
   (Alien Breed 3D: a write fault there).
 - Data must not change: a pair of words that looks like such a MOVEC counts only with a privileged instruction or an RTS or RTE near it
   (128 bytes for VBR, 32 for the MMU's), and the MMU's only when a write to one of them is in the range. Random data gives a hit in
   about one search of 10,000 (computed; 7 in 10,000 for the word pair alone).
-- Page 0 is a program's memory: its first write there, a vector or not, makes the page writable (chip.c low_open), and so does an
+- Page 0 is a program's memory: its first write there, a vector or not, makes the page writable (chip.c low_open; a write over ExecBase or a vector
+  that is none is dropped while the system runs: memory.md "Protected pages"), and so does an
   instruction in the searched range that loads SP with an address in it; a supervisor stack can then lie in it (a boot block's at $400; on a
   write protected page the exception frame is a second fault while the first is taken, and the 68040 halts: UM 7.6.3). The guarded cells
   hold the cartridge's handlers until the program writes them. The start of the next program (dos RunCommand, exec AddTask) protects the page
