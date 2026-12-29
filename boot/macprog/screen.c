@@ -45,6 +45,7 @@ static const char *screen_open(const struct args *a)
 	char v[32]; const char *s = v; struct Screen *wb; u32 own, w = 0, h = 0, bits = 0, wid = NOID, card = 0, wbh = 0, var[11] = { 0, (u32)"MacPrograms/Screen", (u32)v, 31 };
 	(void)a;
 	if (!IntuitionBase || !GfxBase) return "";
+	if (windows_open()) return 0;
 	if ((s32)lcr(DOSBase, -906, var) > 0) { w = num(&s); h = num(&s); bits = num(&s); }                              /* GetVar */
 	own = w && h;
 	if ((wb = (void *)intui(-510, 0, 0, (u32)"Workbench", 0))) {                    /* LockPubScreen */
@@ -136,6 +137,12 @@ static void planar8(const u32 *s, u32 *const *to, u32 n)
 		TURN(v0, v2, 1, 0x55555555) TURN(v1, v3, 1, 0x55555555) TURN(v4, v6, 1, 0x55555555) TURN(v5, v7, 1, 0x55555555)
 		to[0][i] = v7; to[1][i] = v5; to[2][i] = v3; to[3][i] = v1; to[4][i] = v6; to[5][i] = v4; to[6][i] = v2; to[7][i] = v0;
 	}
+}
+void chunky_planar(const u32 *s, struct BitMap *b, u32 y, u32 n, u32 depth)
+{
+	static u32 none_[80]; u32 i, *to[8];
+	for (i = 0; i < 8; i++) to[i] = i < depth ? (u32 *)(b->Planes[i] + y * b->BytesPerRow) : none_;
+	planar8(s, to, n / 32);
 }
 static void planar(u32 x, u32 y, u32 w, u32 h)
 {
@@ -240,6 +247,7 @@ void screen_now(void) { host_call(draw, 0); }
 #undef draw
 static const char *screen_start(void)
 {
+	if (win_on) return windows_start();
 	/* a requester on this screen has the Mac's colours, of which the first is white and the last black: detail, block, text, shine, shadow, fill, its text, background, highlight, the bar's three */
 	u16 k = (1 << planes) - 1, pens[] = { 0, k, k, 0, k, k, 0, 0, k, k, 0, k, 0xFFFF };
 	struct TagItem t[] = { { SA_Pens, (u32)pens }, { SA_Width, P96 ? 0 : fb_w }, { SA_Height, fb_h }, { SA_Depth, planes }, { SA_DisplayID, id }, { SA_Quiet, 1 }, { SA_Behind, 1 }, { SA_ShowTitle, 0 },
@@ -270,6 +278,7 @@ static const char *screen_start(void)
 }
 static void screen_tick(u32 n)
 {
+	if (win_on) { windows_tick(n); return; }
 	if (!drawn) draw(0);
 	drawn = 0;
 #ifdef DRAWTIME
@@ -281,6 +290,7 @@ static void screen_tick(u32 n)
 }
 static void screen_close(void)
 {
+	if (win_on) { windows_close(); return; }
 	if (mac_window) intui(-72, 0, 0, (u32)mac_window, 0);
 	mac_window = 0;
 	if (scr) intui(-66, 0, 0, (u32)scr, 0);
