@@ -24,6 +24,15 @@ static void start_gate(struct gate *g)
 	case 2: ML(0x1EF8) = ram_size; ML(0x1EF4) = ram_size - (ram_base + ram_size - ML(0x10C)); break;
 	case 3: mp_srh = 0x20; mp_go = 1; break;
 	case 4: host_idle(); break;        /* trap.c: a program that only asks for events */
+	case 5: {                          /* SysError, d0 the number (Inside Macintosh: Operating System Utilities, "System Error Handler") */
+		s32 n = (s16)r[0]; u32 i;
+		if (n == 42) mac_end(E_OFF, 0);                         /* "you may now switch off": ROM $EE6C */
+		if (n >= 0 && n != 40 && n != 30 && n != 31) mac_end(E_ERROR, n);     /* not the welcome, not a disk asked for */
+		for (i = 0; i < 16; i++) ML(0xC30 + i * 4) = r[i];      /* the instruction that stood there: MOVEM.L D0-SP,$C30 */
+		break;
+	}
+	case 6: mac_end(E_RESTART, 0);
+	case 7: mac_end(E_OFF, 0);
 	default: mac_stop("a gate word without a meaning");
 	}
 }
