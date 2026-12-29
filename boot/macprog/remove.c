@@ -16,7 +16,8 @@ static void *sysb, *dosb;
 static s32 rc;
 
 static void bad(const char *name, u32 err) { DOS(-474, err, name, 0); rc = 10; }      /* PrintFault */
-static int there(const char *name) { u32 l = DOS(-84, name, -2, 0); if (l) DOS(-90, l, 0, 0); return l != 0; }
+/* a file in use gives no lock and is there all the same (DOC0: has the image of Documents open): only "object not found" and "directory not found" are none */
+static int there(const char *name) { u32 l = DOS(-84, name, -2, 0), e; if (l) { DOS(-90, l, 0, 0); return 1; } e = DOS(-132, 0, 0, 0); return e != 205 && e != 204; }
 /* deleted, a protected one too; one that is not there is none */
 static void del(const char *name)
 {
