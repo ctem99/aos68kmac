@@ -1,5 +1,5 @@
 /* Which Mac OS: the ROM, by its words, and the System Folder. Every Mac volume there is is looked at, read only: the units of macscsi.device and the
- * image files named so far. The one that starts is taken; of several the user chooses one, and the choice stays in ENVARC:.
+ * image files named so far. The one that starts is taken; of several the user chooses one, and the choice stays in the settings (settings.h).
  *
  * What is read of a volume (IM = Inside Macintosh):
  *  - partition map: IM Devices, "Partition Map Entry": pmMapBlkCnt 4, pmPyPartStart 8, pmPartBlkCnt 12, pmParType 48
@@ -11,9 +11,11 @@
 #include <exec/types.h>
 #include <exec/io.h>
 #include "macprog.h"
+#include "find.h"
 #include <exec/execbase.h>
 #include <dos/dosextens.h>
 #include <dos/filehandler.h>
+#include <dos/dostags.h>
 #include <intuition/intuition.h>
 #include <intuition/screens.h>
 #include <intuition/gadgetclass.h>
@@ -35,7 +37,7 @@ static const char *const text[] = {
 	[T_ROM] = "ROM: version $%w, checksum $%x", [T_ROM_NOT] = "ROM: version $%w, checksum $%x, not supported", [T_ROM_NONE] = "ROM: none of a Macintosh found",
 	[T_UNIT] = "macscsi.device, unit %d", [T_CD] = "CD-ROM drive",
 	[T_USE] = "_Use", [T_IMAGE] = "_Image File...", [T_AGAIN] = "_Rescan", [T_CANCEL] = "_Cancel", [T_ASL] = "Image File",
-	[T_NO_WINDOW] = "Not opened: the window for the choice of a Mac OS (no memory, or no gadtools.library 37)", [T_NOT_KEPT] = "Not written: ENVARC:MacintoshSystem (%s)",
+	[T_NO_WINDOW] = "Not opened: the window for the choice of a Mac OS (no memory, or no gadtools.library 37)", [T_NOT_KEPT] = "Not written: ENVARC:" SET_FILE " (%s)",
 };
 
 /* ---- reading a volume */
@@ -368,13 +370,10 @@ static void image_add(const char *file, int whole)
 	all[sys_n] = m; all[sys_n].why = m.img ? NO_VOLUME : NO_FILE; all[sys_n++].img = 0;
 }
 
-/* ---- the choice, kept in ENVARC:MacintoshSystem, a line each: "SYSTEM=" the volume's date in hexadecimal and its name, "PLACE=" its unit or image file,
- * "IMAGE=" an image file named */
-#define CHOICE "ENVARC:MacintoshSystem"
-static char kept[2560]; static u32 kept_made; static const char *kept_name, *kept_place;
+/* ---- the choice, kept in the settings: SYSTEM= the volume's date in hexadecimal and its name, PLACE= its unit or image file, IMAGE= an image file named */
+static u32 kept_made; static const char *kept_name, *kept_place;
 static u32 length(const char *s) { u32 n = 0; while (s[n]) n++; return n; }
 static char *number(char *d, u32 v, u32 base) { char t[12]; int n = 0; do { t[n++] = "0123456789ABCDEF"[v % base]; v /= base; } while (v); while (n) *d++ = t[--n]; *d = 0; return d; }
-static const char *after(const char *s, const char *word) { while (*word) if (*s++ != *word++) return 0; return s; }
 static int alike(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
 static void image_name(const char *s)
 {
@@ -383,20 +382,18 @@ static void image_name(const char *s)
 	if (images_n == 8) { for (i = 0; i < 7; i++) copy_text(images[i], images[i + 1], 256); images_n--; }        /* the oldest goes */
 	copy_text(images[images_n++], s, 256);
 }
-static void kept_read(void)
+static void kept_read(const struct settings *s)
 {
-	u32 fh = dos(-30, (u32)CHOICE, 1005, 0); s32 n, i; const char *p, *v;
+	static char name[64], where_[256]; const char *v; u32 i;
 	kept_made = images_n = 0; kept_name = kept_place = 0;
-	if (!fh) return;
-	n = dos(-42, fh, (u32)kept, sizeof kept - 1); dos(-36, fh, 0, 0);
-	if (n < 0) n = 0;
-	kept[n] = 0;
-	for (i = 0; i < n; i++) if (kept[i] == '\n') kept[i] = 0;
-	for (p = kept; p < kept + n; p += length(p) + 1) {
-		if ((v = after(p, "SYSTEM="))) { for (; *v && *v != ' '; v++) kept_made = kept_made << 4 | ((*v > '9' ? *v - 'A' + 10 : *v - '0') & 15); if (*v) v++; kept_name = v; }
-		if ((v = after(p, "PLACE="))) kept_place = v;
-		if ((v = after(p, "IMAGE="))) image_name(v);
+	if (!s) return;
+	if ((v = settings_line(s, LINE_SYSTEM, 0))) {
+		for (; *v && *v != ' '; v++) kept_made = kept_made << 4 | ((*v > '9' ? *v - 'A' + 10 : *v - '0') & 15);
+		if (*v) v++;
+		copy_text(name, v, sizeof name); kept_name = name;
 	}
+	if ((v = settings_line(s, LINE_PLACE, 0))) { copy_text(where_, v, sizeof where_); kept_place = where_; }
+	for (i = 0; (v = settings_line(s, LINE_IMAGE, i)); i++) image_name(v);
 }
 static void place_of(const struct sys *s, char *d) { if (s->file[0]) copy_text(d, s->file, 256); else number(d, s->unit, 10); }
 static int is_kept(const struct sys *s)
@@ -406,23 +403,17 @@ static int is_kept(const struct sys *s)
 	for (i = 0; i < s->name[0]; i++) if (kept_name[i] != (char)s->name[1 + i]) return 0;
 	return !kept_name[i];
 }
-static int put(u32 fh, const char *a, const char *b)       /* 1: written */
+static int room;
+static void write_down(struct settings *to, void *u)      /* the volume u is the chosen one (0: none) and the image files listed are named; room: all of it fitted */
 {
-	return dos(-48, fh, (u32)a, length(a)) == length(a) && dos(-48, fh, (u32)b, length(b)) == length(b) && dos(-48, fh, (u32)"\n", 1) == 1;
-}
-static u32 keep(const struct sys *s)                      /* 0: written, else dos.library's error */
-{
-	static char b[256]; char *p; u32 fh = dos(-30, (u32)CHOICE, 1006, 0), i, e = 0; int ok;
-	if (!fh) return dos(-132, 0, 0, 0);
-	p = number(b, s->made, 16); *p++ = ' ';
-	for (i = 0; i < s->name[0]; i++) *p++ = s->name[1 + i];
-	*p = 0; ok = put(fh, "SYSTEM=", b);
-	place_of(s, b); ok = ok && put(fh, "PLACE=", b);
-	for (i = 0; ok && i < sys_n; i++)
-		if (all[i].file[0] && all[i].why != NO_VOLUME && all[i].why != NO_FILE && !(i && alike(all[i].file, all[i - 1].file))) ok = put(fh, "IMAGE=", all[i].file);
-	if (!ok) e = dos(-132, 0, 0, 0);
-	if (!dos(-36, fh, 0, 0) && !e) e = dos(-132, 0, 0, 0);
-	return e;
+	static char b[256]; const struct sys *s = u; char *p; u32 i;
+	if (s) {
+		p = number(b, s->made, 16); *p++ = ' ';
+		for (i = 0; i < s->name[0]; i++) *p++ = s->name[1 + i];
+		*p = 0; room &= settings_put(to, LINE_SYSTEM, b);
+		place_of(s, b); room &= settings_put(to, LINE_PLACE, b);
+	}
+	for (i = 0; i < sys_n; i++) if (all[i].file[0]) room &= settings_list(to, LINE_IMAGE, all[i].file, all[i].why != NO_VOLUME && all[i].why != NO_FILE);
 }
 
 /* ---- the search */
@@ -465,15 +456,9 @@ static void rom_look(void)
 	rom_version = rom_from && L(rom_from + 8) == 0x067C4EFA && L(rom_from + 0x3718 + 0x10) == 0xDC000505 ? W(rom_from + 8) : 0;
 }
 
-/* ---- the window: the volumes with what was read of them; one is chosen */
-#define GT(o, d, a0, a1, a2, a3)  lc(GadToolsBase, o, d, 0, 0, 0, (u32)(a0), (u32)(a1), (u32)(a2), (u32)(a3))
-#define IN(o, d, a0, a1, a2, a3)  lc(IntuitionBase, o, d, 0, 0, 0, (u32)(a0), (u32)(a1), (u32)(a2), (u32)(a3))
+/* ---- the list: the volumes with what was read of them */
 #define COLS 75
-#define ROWS 8
-enum { G_LIST = 1, G_USE, G_IMAGE, G_AGAIN, G_CANCEL };
-static void *GadToolsBase;
-static struct Window *win; static struct Gadget *g_list, *g_use, *g_place, *g_head;
-static struct List list; static s32 cur; static char where[COLS + 1];
+static struct List list;
 static char *pad(char *d, const char *s, u32 n) { while (n && *s) *d++ = *s++, n--; while (n--) *d++ = ' '; *d = 0; return d; }
 static char *latin(char *d, const u8 *s, u32 n) { u32 i; for (i = 0; i < n; i++) *d++ = i >= s[0] ? ' ' : s[1 + i] & 0x80 ? mac_to_latin[s[1 + i] & 0x7F] : s[1 + i] < 32 ? '_' : s[1 + i]; *d = 0; return d; }
 static void lines(void)
@@ -492,11 +477,6 @@ static void lines(void)
 		exec(-246, 0, 0, (u32)&list, (u32)&s->node);                               /* AddTail */
 	}
 }
-static void set(struct Gadget *g, u32 tag, u32 v, u32 tag2, u32 v2)
-{
-	struct TagItem t[3] = { { tag, v }, { tag2, v2 }, { TAG_END, 0 } };
-	GT(-42, 0, g, win, 0, t);
-}
 static void format(char *d, const char *f, u32 a, u32 b)     /* %x: 8 hexadecimal digits, %w: 4; %d */
 {
 	u32 v[2] = { a, b }, n = 0; s32 k;
@@ -508,6 +488,61 @@ static void format(char *d, const char *f, u32 a, u32 b)     /* %x: 8 hexadecima
 	}
 	*d = 0;
 }
+static void place_text(const struct sys *s, char *t, u32 max)
+{
+	if (s->file[0]) copy_text(t, s->file, max); else if (s->unit == 7) copy_text(t, text[T_CD], max); else format(t, text[T_UNIT], s->unit, 0);
+}
+static const char *rom_text(void)
+{
+	static char rom[COLS + 1];
+	if (rom_from) format(rom, text[rom_version ? T_ROM : T_ROM_NOT], W(rom_from + 8), L(rom_from)); else copy_text(rom, text[T_ROM_NONE], sizeof rom);
+	return rom;
+}
+#ifdef PREFS
+const char *const systems_columns = "Volume                          Size  System   State";
+int systems_open(void)
+{
+	rom_look();
+	port = (void *)exec(-666, 0, 0, 0, 0); all = (void *)AllocMem(MANY * sizeof *all, 0x10001);
+	return port && all;
+}
+void systems_scan(const struct settings *s) { kept_read(s); scan(1, 0); lines(); }
+int systems_image(const char *file) { u32 was = sys_n; if (was == MANY) return -1; image_name(file); image_add(file, 1); lines(); return sys_n > was ? (int)was : -1; }
+struct List *systems_list(void) { return &list; }
+u32 systems_n(void) { return sys_n; }
+s32 systems_chosen(const struct settings *s)
+{
+	u32 i; s32 at = -1; static char p[256];
+	kept_read(s);
+	for (i = 0; i < sys_n; i++) if (is_kept(all + i)) { place_of(all + i, p); if (at < 0 || (kept_place && alike(p, kept_place))) at = i; }
+	return at;
+}
+int systems_startable(s32 n) { return n >= 0 && n < (s32)sys_n && all[n].why == STARTABLE && rom_version; }
+const char *systems_place(s32 n) { static char t[256]; t[0] = 0; if (n >= 0 && n < (s32)sys_n) place_text(all + n, t, sizeof t); return t; }
+const char *systems_rom(void) { return rom_text(); }
+int systems_choose(struct settings *s, s32 n) { room = 1; write_down(s, n < 0 ? 0 : all + n); return room; }
+void systems_close(void)
+{
+	media_close();
+	if (all) FreeMem(all, MANY * sizeof *all);
+	if (port) exec(-672, 0, 0, (u32)port, 0);
+	all = 0; port = 0;
+}
+#endif
+#ifndef PREFS
+/* ---- the window: one is chosen */
+#define GT(o, d, a0, a1, a2, a3)  lc(GadToolsBase, o, d, 0, 0, 0, (u32)(a0), (u32)(a1), (u32)(a2), (u32)(a3))
+#define IN(o, d, a0, a1, a2, a3)  lc(IntuitionBase, o, d, 0, 0, 0, (u32)(a0), (u32)(a1), (u32)(a2), (u32)(a3))
+#define ROWS 8
+enum { G_LIST = 1, G_USE, G_IMAGE, G_AGAIN, G_CANCEL };
+static void *GadToolsBase;
+static struct Window *win; static struct Gadget *g_list, *g_use, *g_place, *g_head;
+static s32 cur; static char where[COLS + 1];
+static void set(struct Gadget *g, u32 tag, u32 v, u32 tag2, u32 v2)
+{
+	struct TagItem t[3] = { { tag, v }, { tag2, v2 }, { TAG_END, 0 } };
+	GT(-42, 0, g, win, 0, t);
+}
 static int startable(void) { u32 i; int n = 0; for (i = 0; i < sys_n; i++) n += all[i].why == STARTABLE; return n; }
 static void point(s32 n)                       /* the line n is the chosen one */
 {
@@ -515,8 +550,7 @@ static void point(s32 n)                       /* the line n is the chosen one *
 	cur = sys_n ? n < 0 ? 0 : n >= (s32)sys_n ? (s32)sys_n - 1 : n : -1;
 	t[0] = 0;
 	if (cur >= 0) {
-		s = all + cur;
-		if (s->file[0]) copy_text(t, s->file, sizeof t); else if (s->unit == 7) copy_text(t, text[T_CD], sizeof t); else format(t, text[T_UNIT], s->unit, 0);
+		s = all + cur; place_text(s, t, sizeof t);
 		set(g_list, GTLV_Selected, cur, ((struct Library *)GadToolsBase)->lib_Version >= 39 ? GTLV_MakeVisible : GTLV_Top, cur);
 	}
 	pad(where, t, COLS); set(g_place, GTTX_Text, (u32)where, TAG_IGNORE, 0);
@@ -563,7 +597,7 @@ static void ask_image(void)
 static const char *choose(int gone, struct sys **to)     /* *to: the chosen one, 0: none */
 {
 	static struct TextAttr topaz8 = { (STRPTR)"topaz.font", 8, 0, 0 };
-	static char rom[COLS + 1]; struct Screen *scr; struct Gadget *first = 0, *g; struct NewGadget ng; void *vi = 0; u32 i, x, y, h; int done = 0;
+	const char *rom = rom_text(); struct Screen *scr; struct Gadget *first = 0, *g; struct NewGadget ng; void *vi = 0; u32 i, x, y, h; int done = 0;
 	const char *bad = text[T_NO_WINDOW];
 	*to = 0; win = 0;
 	if (!(GadToolsBase = (void *)exec(-552, 37, 0, 0, (u32)"gadtools.library"))) return bad;
@@ -575,7 +609,6 @@ static const char *choose(int gone, struct sys **to)     /* *to: the chosen one,
 	{
 		struct TagItem t0[] = { { GTTX_Text, (u32)"" }, { TAG_END, 0 } }, t1[] = { { GTTX_Text, (u32)rom }, { TAG_END, 0 } }, t2[] = { { GTTX_Text, (u32)text[T_NEEDED] }, { TAG_END, 0 } },
 			t3[] = { { GTTX_Text, (u32)text[T_COLUMNS] }, { TAG_END, 0 } }, tl[] = { { GTLV_ShowSelected, 0 }, { LAYOUTA_SPACING, 1 }, { TAG_END, 0 } }, tb[] = { { GT_Underscore, '_' }, { TAG_END, 0 } };
-		if (rom_from) format(rom, text[rom_version ? T_ROM : T_ROM_NOT], W(rom_from + 8), L(rom_from)); else copy_text(rom, text[T_ROM_NONE], sizeof rom);
 #define MK(k, t) g = (void *)GT(-30, k, g, &ng, t, 0)
 		ng.ng_TopEdge = y; MK(TEXT_KIND, t0); g_head = g; y += 12;
 		ng.ng_TopEdge = y; MK(TEXT_KIND, t2); y += 10;
@@ -635,10 +668,26 @@ static void fault(u32 code, char *to, u32 len)             /* dos.library's Faul
 	register u32 d1 __asm__("d1") = code, d2 __asm__("d2") = 0, d3 __asm__("d3") = (u32)to, d4 __asm__("d4") = len; register void *a6 __asm__("a6") = DOSBase;
 	__asm__ volatile ("jsr -468(%%a6)" : "+d"(d1) : "d"(d2), "d"(d3), "d"(d4), "a"(a6) : "d0", "a0", "a1", "cc", "memory");
 }
+/* started without a file: the preferences program, whose first page has the same list; 0: it is not there */
+static int preferences(void)
+{
+	static const char name[] = "SYS:Prefs/Macintosh Compatibility"; u32 l = dos(-84, (u32)name, -2, 0), in, out;       /* Lock, UnLock */
+	if (!l) return 0;
+	dos(-90, l, 0, 0);
+	in = dos(-30, (u32)"NIL:", 1005, 0); out = dos(-30, (u32)"NIL:", 1006, 0);
+	if (in && out) {
+		struct TagItem t[] = { { SYS_Input, in }, { SYS_Output, out }, { SYS_Asynch, 1 }, { TAG_END, 0 } };         /* it closes both */
+		if (dos(-606, (u32)"\"SYS:Prefs/Macintosh Compatibility\"", (u32)t, 0) != ~0u) return 1;
+	}
+	if (in) dos(-36, in, 0, 0);
+	if (out) dos(-36, out, 0, 0);
+	return 0;
+}
 static const char *found(const struct args *a)
 {
 	struct sys *s; const char *bad; u32 e; int gone;
-	kept_read();
+	if (!a->files && preferences()) return "";
+	kept_read(settings_now());
 	if (a->files && (s = kept_one())) { take(s); return 0; }
 	scan(1, 0);
 	for (e = 0; e < sys_n; e++) mlog("volume %s, unit %d%s, block %d, System %s: %s\n", all[e].name + 1, all[e].unit, all[e].file, all[e].start, all[e].vers + 1, text[all[e].why]);
@@ -646,7 +695,9 @@ static const char *found(const struct args *a)
 	if (a->files && rom_version && startable() == 1) { for (s = all; s->why != STARTABLE; s++) ; take(s); return 0; }
 	if ((bad = choose(gone, &s))) return bad;
 	if (!s) return "";
-	if ((e = keep(s))) {
+	room = 1; e = settings_keep(write_down, s);
+	if (!e && !room) e = 103;                      /* the file is full */
+	if (e) {
 		static struct EasyStruct es = { sizeof es, 0, 0, 0, (UBYTE *)"OK" }; static char why[82]; u32 v = (u32)why;
 		es.es_Title = (u8 *)text[T_TITLE]; es.es_TextFormat = (u8 *)text[T_NOT_KEPT];
 		fault(e, why, sizeof why);
@@ -680,3 +731,4 @@ static void find_close(void)
 	all = 0; port = 0; used = 0;
 }
 const struct part find_part = { find_open, 0, 0, find_close };
+#endif
