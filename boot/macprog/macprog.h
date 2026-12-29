@@ -188,9 +188,10 @@ int windows_open(void); const char *windows_start(void); void windows_tick(u32 n
 void windows_show(void);                                 /* host process: a program was opened, its window becomes the active one */
 void windows_idle(void);                                 /* a program waits for an event */
 void windows_def(u32 i, u32 h), windows_alive(u32 a, u32 n, u32 at), windows_gate(struct gate *g), menus_gate(struct gate *g);
-void chunky_planar(const u32 *s, struct BitMap *b, u32 y, u32 n, u32 planes);         /* screen.c: n pixels, a byte each, into row y */
+void chunky_planar(const u32 *s, struct BitMap *b, u32 y, u32 n, u32 planes, u32 four);       /* screen.c: n pixels, a byte each or (four) two a byte, into row y */
 void tool_answer(struct gate *g, u32 par, u32 res, u32 v), tool_patch(const u16 *traps, u32 n, const u16 *stubs, u32 *olds);
 struct Window *windows_of(u32 zone, u32 i);              /* the Amiga windows of a process that have menus, from 0 on */
+int windows_modal(struct Window *a);                     /* a dialog without a title bar */
 void windows_click(s32 x, s32 y);                        /* a mouse-down and -up for the program, at a place of the Mac's */
 int menus_open(struct Screen *scr), menus_message(struct IntuiMessage *q), menus_tick(u32 n);        /* message: 1: it was the menus' */
 void menus_active(struct Window *a, u32 zone, int menus), menus_window(struct Window *a, u32 zone, int on), menus_look(u32 zone, u32 list, const u8 *name), menus_idle(void), menus_close(void);

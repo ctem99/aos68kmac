@@ -384,7 +384,10 @@ int menus_tick(u32 n)
 			marks = act_s->marks;
 			if (sum(act_s->list, &marks) == act_s->sum) { strip_flags(act_s, 1); st = M_OPEN; reply(held, 0); held = 0; }
 			else { st = M_REDO; timer = 60; reply(held, 1); held = 0; fresh_strip(act_s); primed = 1; again(); mlog("menus: made anew\n"); }
-		} else if (!--timer) { mlog("menus: the program does not answer\n"); st = M_OPEN; reply(held, 0); held = 0; }           /* as it was; a choice is given when it does */
+		} else if (windows_modal(act) ? --timer < 40 : !--timer) {      /* a dialog that hears nothing of the menus: none. A program that is busy: as they were, a choice is given when it answers */
+			int no = windows_modal(act);
+			mlog("menus: the program does not answer\n"); st = no ? M_IDLE : M_OPEN; reply(held, no); held = 0;
+		}
 	} else if (st == M_REDO) { if (!--timer) { primed = 0; give(0); } }
 	else if (st == M_PICKED) {
 		if (waits) { m = act_s ? menu_by(act_s->list, (s16)(pick >> 16)) : 0; give(m && enabled(m, pick & 0xFFFF) ? pick : 0); }

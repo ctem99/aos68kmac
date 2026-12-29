@@ -138,7 +138,7 @@ static void select_window(u32 w) { mac_tool(mt_SelectWindow, "l", &w, 0); }
 static void move_window(u32 w, s32 h, s32 v, int first) { u32 a[4] = { w, h, v, first }; mac_tool(mt_MoveWindow, "lwwb", a, 0); }
 /* the pointer: the program's shape is kept for the Amiga's, the Mac draws an empty one */
 static u8 the_arrow[64], shapes[PROCS + 1][68]; static volatile u8 shape_new;            /* of each process; the one in front shows its own */ static const u8 empty[68];
-static void take_shape(u32 a, u32 hot) { u32 i, k; u8 *s; for (k = 0; k < PROCS && proc[k].zone != ML(0x2AA); k++) ; s = shapes[k]; for (i = 0; i < 64; i++) s[i] = MB(a + i); for (i = 0; i < 4; i++) s[64 + i] = MB(hot + i); shape_new = 1; }
+static void take_shape(u32 a, u32 hot) { u32 i, k; u8 *s; for (k = 0; k < PROCS && proc[k].zone != ML(0x2AA); k++) ; s = shapes[k]; a = ha(a); hot = ha(hot); for (i = 0; i < 68; i++) { u8 v = i < 64 ? B(a + i) : B(hot + i - 64); if (s[i] != v) s[i] = v, shape_new = 1; } }
 void windows_gate(struct gate *g)
 {
 	u32 n = g->op & 15, sp = g->r[15]; struct want *q; struct rect c;
@@ -257,28 +257,30 @@ static void order(void)
 }
 
 /* ---- drawing */
-static u8 pen[256]; static u32 rgb[256], pens_n; static u8 have[256];
-static u32 tab8[512], *row; static struct BitMap *tmp;
+static u8 pen[256]; static u32 rgb[256], have_n; static u16 have[256];         /* have: the pen a colour of the picture holds, 256: none */
+static u32 tab8[256], *row; static u8 tab4[256]; static struct BitMap *tmp;
 #define LINES 16
+static void pens_free(u32 from) { for (; have_n > from; have_n--) if (have[have_n - 1] < 256) gfx(-948, have[have_n - 1], 0, (u32)scr->ViewPort.ColorMap, 0); }        /* ReleasePen */
 static void colours(void)
 {
-	u32 i, k, n = 1 << pic_depth, r[11] = { 0 }; u8 old_[256]; u32 on = pens_n; struct ColorMap *cm = scr->ViewPort.ColorMap;
+	u32 i, k, v, n = 1 << pic_depth, r[11] = { 0 }; static u32 depth;
 	static struct TagItem t[] = { { OBP_Precision, PRECISION_ICON }, { OBP_FailIfBad, 0 }, { TAG_DONE, 0 } };
 	pic_rgb_new = 0;
-	for (i = 0; i < n; i++) rgb[i] = pic_rgb[i][0] << 16 | pic_rgb[i][1] << 8 | pic_rgb[i][2];
-	if (deep) return;
-	for (i = 0; i < on; i++) old_[i] = have[i];
-	for (i = 0, pens_n = 0; i < n; i++) {
+	if (depth != pic_depth && !deep) pens_free(0);
+	for (i = 0; i < n; i++) {
 		u32 q = i & 1 ? n - 1 - (i >> 1) : i >> 1;      /* the ends first: white and black */
-		for (k = 0; k < i; k++) { u32 z = k & 1 ? n - 1 - (k >> 1) : k >> 1; if (rgb[z] == rgb[q]) { pen[q] = pen[z]; break; } }
-		if (k < i) continue;
-		r[8] = (u32)cm; r[1] = pic_rgb[q][0] * 0x01010101u; r[2] = pic_rgb[q][1] * 0x01010101u; r[3] = pic_rgb[q][2] * 0x01010101u; r[9] = (u32)t;
+		v = pic_rgb[q][0] << 16 | pic_rgb[q][1] << 8 | pic_rgb[q][2];
+		if (depth == pic_depth && v == rgb[q]) continue;
+		rgb[q] = v;
+		if (deep) continue;
+		r[8] = (u32)scr->ViewPort.ColorMap; r[1] = pic_rgb[q][0] * 0x01010101u; r[2] = pic_rgb[q][1] * 0x01010101u; r[3] = pic_rgb[q][2] * 0x01010101u; r[9] = (u32)t;
 		k = lcr(GfxBase, -840, r);              /* ObtainBestPenA */
-		if (k > 255) k = 0; else have[pens_n++] = k;
-		pen[q] = k;
+		for (; have_n <= q; have_n++) have[have_n] = 256;
+		if (have[q] < 256) gfx(-948, have[q], 0, (u32)scr->ViewPort.ColorMap, 0);
+		have[q] = k < 256 ? k : 256; pen[q] = k < 256 ? k : 0;
 	}
-	for (i = 0; i < on; i++) gfx(-948, old_[i], 0, (u32)cm, 0);               /* ReleasePen */
-	if (pic_depth == 4) for (i = 0; i < 256; i++) tab8[i] = pen[i >> 4] << 8 | pen[i & 15];
+	depth = pic_depth;
+	if (pic_depth == 4) for (i = 0; i < 256; i++) tab8[i] = pen[i >> 4] << 8 | pen[i & 15], tab4[i] = pen[i >> 4] << 4 | pen[i & 15];
 	if (pic_depth == 2) for (i = 0; i < 256; i++) tab8[i] = pen[i >> 6] << 24 | pen[i >> 4 & 3] << 16 | pen[i >> 2 & 3] << 8 | pen[i & 3];
 	if (pic_depth == 1) for (i = 0; i < 16; i++) tab8[i] = pen[i >> 3] << 24 | pen[i >> 2 & 1] << 16 | pen[i >> 1 & 1] << 8 | pen[i & 1];
 	fresh = 2;
@@ -295,7 +297,7 @@ static void pens(u32 x, u32 y, u32 n, u32 *t)
 }
 static void blit(struct Window *a, u32 x, u32 y, u32 w, u32 h, s32 dx, s32 dy)
 {
-	u32 x0 = x & ~7u, off = x - x0, wide = (off + w + 31) & ~31u, n, k, i, r[11] = { 0 };
+	u32 x0 = x & ~7u, off = x - x0, wide = (off + w + 31) & ~31u, n, k, i, r[11] = { 0 }, four = !P96 && pic_depth == 4 && planes <= 4;
 	for (; h; h -= n, y += n, dy += n) {
 		n = h > LINES ? LINES : h;
 		if (deep) {
@@ -304,6 +306,9 @@ static void blit(struct Window *a, u32 x, u32 y, u32 w, u32 h, s32 dx, s32 dy)
 				if (pic_depth == 8) for (i = 0; i < w; i++) t[i] = rgb[s[x + i]];
 				else for (i = 0; i < w; i++) t[i] = rgb[s[(x + i) * pic_depth >> 3] >> (8 - pic_depth - ((x + i) * pic_depth & 7)) & ((1 << pic_depth) - 1)];
 			}
+		} else if (four) for (k = 0; k < n; k++) {      /* two pixels a byte, as the picture has them */
+			const u8 *s = pic_seen + (y + k) * pic_bpr + x0 / 2; u32 *t = row + k * wide / 4;
+			for (i = 0; i < wide / 8; i++, s += 4) t[i] = tab4[s[0]] << 24 | tab4[s[1]] << 16 | tab4[s[2]] << 8 | tab4[s[3]];
 		} else for (k = 0; k < n; k++) pens(x0, y + k, off + w, row + k * wide / 4);
 		if (P96) {
 			struct { const void *mem; s16 bpr, pad; u32 format; } ri = { deep ? (u8 *)row : (u8 *)row + off, deep ? wide * 4 : wide, 0, deep ? 6 : 1 };      /* RGBFB_A8R8G8B8, RGBFB_CLUT */
@@ -311,7 +316,7 @@ static void blit(struct Window *a, u32 x, u32 y, u32 w, u32 h, s32 dx, s32 dy)
 			lcr(P96, -102, r);        /* p96WritePixelArray */
 		} else {
 			gfx(-228, 0, 0, 0, 0);     /* WaitBlit: the rows before may still be read */
-			for (k = 0; k < n; k++) chunky_planar(row + k * wide / 4, tmp, k, wide, planes);
+			for (k = 0; k < n; k++) chunky_planar(row + k * wide / 4, tmp, k, wide, planes, four);
 			r[8] = (u32)tmp; r[0] = off; r[1] = 0; r[9] = (u32)a->RPort; r[2] = dx; r[3] = dy; r[4] = w; r[5] = n; r[6] = 0xC0;
 			lcr(GfxBase, -606, r);    /* BltBitMapRastPort */
 		}
@@ -512,6 +517,7 @@ static void messages(void)
 	}
 }
 struct Window *windows_of(u32 zone, u32 i) { u32 k; for (k = 0; k < WINS; k++) if (win[k].a && win[k].zone == zone && !i--) return win[k].a; return 0; }
+int windows_modal(struct Window *a) { struct mw *m = a ? of(a) : 0; return m && m->w && !m->title_bar && W(m->w + 108) == 2; }        /* windowKind: dialogKind */
 void windows_click(s32 x, s32 y) { in_put(3, 0, x, y); in_put(2, 0, 0, 0); in_put(2, 0x80, 0, 0); in_put(3, 0, mx, my); }
 /* a visible place of a window's frame in the Mac's order, for a mouse-down there: x, y when it is one */
 static int in(const struct rect *r, s32 x, s32 y) { return y >= r->t && y < r->b && x >= r->l && x < r->r; }
@@ -586,7 +592,21 @@ static void restack(void)
 	wait_order = 15;
 	intui(-480, 0, 0, (u32)ord[i]->a, (u32)have_[k]->a);                              /* MoveWindowInFrontOf */
 }
+#ifdef DRAWTIME                           /* make CDEF=-DDRAWTIME: E clocks for the ticks and for the drawing of all windows, every two seconds */
+static void *TB; static u32 t_tick, t_whole, n_whole, t_col, n_col;
+static u32 now(void) { u32 e[2]; if (!TB) TB = (void *)exec(-276, 0, 0, (u32)SysBase + 350, (u32)"timer.device"); lc(TB, -60, 0, 0, 0, 0, (u32)e, 0, 0, 0); return e[1]; }
+#define TIMED(sum, count, what) { u32 t_ = now(); what; sum += now() - t_; count; }
+static void tick_(u32 n);
 void windows_tick(u32 n)
+{
+	u32 t = now(); tick_(n); t_tick += now() - t;
+	if (n % 120 == 0) { mlog("time: 120 ticks %d; all windows drawn %d times %d; colours %d times %d\n", t_tick, n_whole, t_whole, n_col, t_col); t_tick = t_whole = n_whole = t_col = n_col = 0; }
+}
+static void tick_(u32 n)
+#else
+#define TIMED(sum, count, what) what;
+void windows_tick(u32 n)
+#endif
 {
 	u32 i; struct mw *f = 0;
 	messages();
@@ -607,10 +627,10 @@ void windows_tick(u32 n)
 	if (f && f != front && focus) intui(-450, 0, 0, (u32)f->a, 0);                      /* ActivateWindow */
 	if (f) front = f;
 	pointer();
-	if (pic_rgb_new) colours();
+	if (pic_rgb_new) TIMED(t_col, n_col++, colours())
 	changes(show);
 	pop_tick();
-	if (!popup && fresh & 3) { for (i = 0; i < n_ord; i++) whole(i); fresh--; }
+	if (!popup && fresh & 3) { TIMED(t_whole, n_whole++, for (i = 0; i < n_ord; i++) whole(i)) fresh--; }
 }
 void windows_show(void) { focus = 1; front = 0; }
 
@@ -657,7 +677,7 @@ void windows_close(void)
 	for (i = 0; i < WINS; i++) close_window(&win[i]);
 	popup = 0; pop_tick();
 	menus_close();
-	if (scr) { for (i = 0; i < pens_n; i++) gfx(-948, have[i], 0, (u32)scr->ViewPort.ColorMap, 0); pens_n = 0; }
+	if (scr) pens_free(0);
 	if (pobj) intui(-642, 0, 0, pobj, 0);
 	pobj = 0;
 	if (tmp) gfx(-924, 0, 0, (u32)tmp, 0);

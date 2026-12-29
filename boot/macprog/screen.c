@@ -138,11 +138,11 @@ static void planar8(const u32 *s, u32 *const *to, u32 n)
 		to[0][i] = v7; to[1][i] = v5; to[2][i] = v3; to[3][i] = v1; to[4][i] = v6; to[5][i] = v4; to[6][i] = v2; to[7][i] = v0;
 	}
 }
-void chunky_planar(const u32 *s, struct BitMap *b, u32 y, u32 n, u32 depth)
+void chunky_planar(const u32 *s, struct BitMap *b, u32 y, u32 n, u32 depth, u32 four)
 {
 	static u32 none_[80]; u32 i, *to[8];
 	for (i = 0; i < 8; i++) to[i] = i < depth ? (u32 *)(b->Planes[i] + y * b->BytesPerRow) : none_;
-	planar8(s, to, n / 32);
+	if (four) planar4(s, to, n / 32); else planar8(s, to, n / 32);
 }
 static void planar(u32 x, u32 y, u32 w, u32 h)
 {
