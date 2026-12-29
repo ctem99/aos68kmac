@@ -774,13 +774,16 @@ static void dw_end(void)
  * and DIWHIGH count from the colour clock behind their move's on the line (vAmigaTS Denise/DIW/DIWH minmax3, photographs of an A500 and an A1200:
  * starts of 8 and 9 are met on the line that takes them back at colour clock 4, one of 10 is not). dw_scan follows it
  * through the frame's lines and notes each other window; two times when the frame ends otherwise than it began, as the frame after
- * a first one does. A line has one closed part, the widest. */
+ * a first one does. A line with more than one closed part is drawn by rg_draw (registers within a line); g0, g1: the widest. */
 #define DW_RUNS 640
 #define DW_FREE 10                              /* the first line behind them, */
 #define DW_LAST ((2 + 10 * 454) & 511)          /* and the counter's value before it */
 static struct dw_run dw_t[DW_RUNS + 1];
 static int dw_n1, dw_on;                        /* the runs noted; the flip-flop; the line under way: */
 static struct dw_run dw_l;
+#define DW_G 12                                 /* closed parts of a line that has more than one, */
+static short dw_g[512][2];                      /* of all lines */
+static int dw_gn;
 static void dw_part(int from, int to, int s, int e)     /* its pixels [from, to), the start at s and the stop at e */
 {
 	int k;
@@ -791,18 +794,23 @@ static void dw_part(int from, int to, int s, int e)     /* its pixels [from, to)
 			if (dw_on) continue;
 			dw_on = 1;
 			if (dw_l.hs < 0) dw_l.hs = (short)p;
-			else if (p - dw_l.he > dw_l.g1 - dw_l.g0) { dw_l.g0 = dw_l.he; dw_l.g1 = (short)p; }
+			else {
+				if (dw_l.n < DW_G && dw_gn + dw_l.n < 512) { short *const g = dw_g[dw_gn + dw_l.n++]; g[0] = dw_l.he; g[1] = (short)p; }
+				if (p - dw_l.he > dw_l.g1 - dw_l.g0) { dw_l.g0 = dw_l.he; dw_l.g1 = (short)p; }
+			}
 		} else if (dw_on) { dw_on = 0; dw_l.he = (short)p; }
 	}
 }
-static void dw_begin(void) { dw_l.hs = dw_on ? 2 : -1; dw_l.he = dw_l.g0 = dw_l.g1 = 0; }
+static void dw_begin(void) { dw_l.hs = dw_on ? 2 : -1; dw_l.he = dw_l.g0 = dw_l.g1 = dw_l.n = 0; dw_l.g = (short)dw_gn; }
 static void dw_note(int y)
 {
 	struct dw_run *const q = dw_t + dw_n1;
 	if (dw_on) dw_l.he = 456;
 	if (dw_l.hs < 0) dw_l.hs = dw_l.he = 0;
-	if (dw_n1 && q[-1].hs == dw_l.hs && q[-1].he == dw_l.he && q[-1].g0 == dw_l.g0 && q[-1].g1 == dw_l.g1) return;
+	if (dw_l.n < 2) dw_l.n = 0;
+	if (dw_n1 && !dw_l.n && !q[-1].n && q[-1].hs == dw_l.hs && q[-1].he == dw_l.he && q[-1].g0 == dw_l.g0 && q[-1].g1 == dw_l.g1) return;
 	if (dw_n1 == DW_RUNS) return;
+	dw_gn += dw_l.n;
 	dw_l.line = (short)y; *q = dw_l; dw_n1++;
 }
 static void dw_scan(const struct cev *ev, u32 a, u32 b, const u16 *r, u32 dm)
@@ -814,7 +822,7 @@ static void dw_scan(const struct cev *ev, u32 a, u32 b, const u16 *r, u32 dm)
 		const struct cev *q = ev + a;
 		u32 ds = r[0x08E >> 1], de = r[0x090 >> 1], dh = r[0x1E4 >> 1];
 		int y = 0, s, e, at, x;
-		was = dw_on; dw_n1 = 0;
+		was = dw_on; dw_n1 = dw_gn = 0;
 		ev_from(ev, r, dm);
 #define DW_SE() (s = (int)((ds & 0xFF) | (dh & 0x8000 ? dh << 3 & 0x100 : 0)), e = (int)((de & 0xFF) | (dh & 0x8000 ? dh >> 5 & 0x100 : 0x100)))
 		DW_SE();
@@ -895,6 +903,8 @@ static void lc_tab(u32 n, u32 c)
 		t[i] = lc_px(cc->ecs_shres24(c, 0)); t[i + 16] = lc_px(cc->ecs_shres24(c, 1));
 	}
 }
+static struct rg_out rg_o;                      /* registers within a line (below) */
+static int rg_at(u32 e, u32 at);
 static int lc_set(int n, u32 y, u32 e, u32 dm, int w, int hs, int res, int kind)
 {
 	struct rtab *const T = *cc->rtab;
@@ -904,9 +914,9 @@ static int lc_set(int n, u32 y, u32 e, u32 dm, int w, int hs, int res, int kind)
 	const int add = ((*cc->chip_aga << res) >> 1) - hs, two = cc->cop_at(l, 127) == 254;      /* no cycle taken: cycle s is colour clock 2 s */
 	u16 c2 = r[0x104 >> 1], c3 = r[0x106 >> 1];
 	int i, m = 0, k;
-#define LC_AT(at) (((two ? 4 * (int)(at) - 4 : 2 * cc->cop_at(l, (int)(at) - 1)) << res) + add)
+#define LC_AT(e, at) (((rg_o.cut ? 2 * rg_at(e, at) : two ? 4 * (int)(at) - 4 : 2 * cc->cop_at(l, (int)(at) - 1)) << res) + add)
 	for (i = 0; i < n; i++) {
-		k = LC_AT(lc_c[i].at);
+		k = LC_AT(lc_c[i].e, lc_c[i].at);
 		if (k <= 0) continue;                       /* before the first pixel */
 		if (m != i) lc_c[m] = lc_c[i];
 		lc_c[m++].at = (u32)(k < w ? k : w);
@@ -916,7 +926,7 @@ static int lc_set(int n, u32 y, u32 e, u32 dm, int w, int hs, int res, int kind)
 		if (EV_REG(*q) == 0x104) c2 = q->val;
 		if (EV_REG(*q) == 0x106) c3 = q->val;
 		if (!LC_REG(*q)) continue;
-		k = LC_AT(EV_PL(*q));
+		k = LC_AT((u32)(q - cw_ev), EV_PL(*q));
 		if (k >= w || m >= 2 * LCOL_N) break;
 		n = (int)lc_ix(EV_REG(*q), c3);
 		lc_c[m].rgb = T->fpal[n]; lc_c[m].n = (u32)n; lc_c[m].at = (u32)(k > 0 ? k : 0);
@@ -1009,6 +1019,565 @@ static u32 lc_top(const struct cev *ev, u32 k, const u16 *r, u32 hs, u16 *c)
 	return j + 1;
 }
 
+/* ---- registers within a line ----
+ * "A register acts from its write on" (AA pp. 16-22): a line within which the copper moves BPLCON0 to 4, FMODE, a modulo, DDFSTRT, DDFSTOP,
+ * CLXCON, BPLxDAT or a sprite pair's attach bit to another value is made here as the chips make it, beside vecs_render's way, which has one
+ * value of each for a line. vecs_render notes such moves with the value before (rg_note).
+ * rg_line goes through the line's fetch: Agnus reads a plane's word in its slot when BPLCON0, four colour clocks behind its move, has the plane on;
+ * a pointer moves on by what is read, and by the modulo of the time of its last word (cart/vecs.c cop_lines has the slots' order; vAmigaTS
+ * Agnus/Copper/oldJump jumpbpu1 to 3, photographs: the words of each plane on the switched line). A read of plane 1, or a move to BPL1DAT, hands
+ * the words of all planes on, those not read as they were left. What the line is laid out from is put into the registers for it (r): the fetch's start and stop as the beam
+ * met them, the finest pixels and the most planes; rg_end puts them back.
+ * rg_draw: Denise loads the words at the next place of the line that BPLCON1's scroll value names then, for the odd and the even planes each, and
+ * shifts them out with the pixels of BPLCON0's resolution; the planes are those it has on at the load, the resolution counts for a word under
+ * way as well (vAmigaTS Agnus/Registers/DMACON bpumod1 to 4, resmod1 to 4, photographs). One loaded before cuts the last one off, none leaves colour 0 behind it. The
+ * line is then cut at each move and each edge of the window's closed parts, and every piece gets its sprites, its collisions and its colours from
+ * the registers as they stand there. Colours moved on the same line are lc_set's.
+ * A move at colour clock c counts for the pixels from lores pixel 2 c + 2 of Denise's counter on, for the loads and the shifting one behind that,
+ * for BPLAM from 2 c + 1 1/2, for the sprites' banks from 2 c - 1/2, for the attach bit from 2 c + 1 (WinUAE drawing.cpp expand_drga,
+ * expand_drga_early, lts_unaligned_aga). Places here are in 35 ns from the counter's 0.
+ * Not made here, drawn with the last value of each: a line in ECS super-hires, with scan doubling, on a beam of the program's own. */
+#define RG_V 20
+#define RG_AG 4                                 /* colour clocks from a move to its fetch */
+enum { V_C0, V_C1, V_C2, V_C3, V_C4, V_FM, V_DS, V_DE, V_M1, V_M2, V_CX, V_CX2, V_DAT, V_AM = RG_V, V_ATT, V_WIN };
+static const u16 rg_reg[12] = { 0x100, 0x102, 0x104, 0x106, 0x10C, 0x1FC, 0x092, 0x094, 0x108, 0x10A, 0x098, 0x10E };
+static struct rg_note rg_note[RG_N];
+/* the registers that the copper's cycles go by, from behind the move e on (the first: from the line's start), its line and DMACON */
+static struct rg_cy { u32 e; u16 v[4]; } rg_y[RG_N + 1];
+static int rg_yn;
+static u32 rg_ln; static u16 rg_dm;
+static struct rg_mv { s16 c; u8 i; u16 v; } rg_m[RG_N + RG_N];   /* the line's moves by their colour clock */
+static u16 rg_v0[RG_V], rg_sv[5];               /* the values at the line's start; r's own (rg_end) */
+static u16 rg_rr[256];                          /* the registers the copper's cycles go by */
+static int rg_n, rg_res;
+#define RG_R 80                                 /* runs: blocks fetched alike, */
+static struct rg_run { s16 a, n, step; u8 np, bw; u16 at; u32 base[8]; } rg_r[RG_R];        /* the first one's place, their distance; at: their pixels in rg_c */
+static int rg_rn;
+static u32 rg_w[RG_N + RG_N + 8][2];            /* words that were moved, not read */
+static u32 rg_c32[(MAXW + 512) / 4];            /* the fetched pixels, as they stand in memory */
+#define rg_c ((u8 *)rg_c32)
+static s16 rg_cl[DW_G + 2][2]; static int rg_cn;        /* the window's closed parts */
+static int rg_ix(u32 reg)
+{
+	int i;
+	if (reg - 0x110 < 0x10) return V_DAT + (int)((reg - 0x110) >> 1);
+	for (i = 0; i < 12; i++) if (rg_reg[i] == reg) return i;
+	return -1;
+}
+static int rg_np(u16 c0, u16 fm, int *res, int *bw)      /* cart/vecs.c nplanes */
+{
+	static const u8 bws[4] = { 0, 1, 1, 2 };
+	const int aga = *cc->chip_aga;
+	int n = c0 >> 12 & 7, s = *cc->chip_ecs && (c0 & 0x40) ? 2 : c0 >> 15, b = aga ? bws[fm & 3] : 0;
+	*res = s; *bw = b;
+	if (!aga) { if (n == 7) n = 6; }
+	else if (c0 & 0x10) n = n ? 0 : 8;
+	return s > b && n > (8 >> (s - b)) ? 0 : n;
+}
+#define RG_DMA(c0, n) ((n) == 6 && ((c0) & 0x1000) ? 4 : (n))      /* cart/vecs.c PL_DMA */
+static u32 rg_word(int k, u16 v) { rg_w[k][0] = rg_w[k][1] = (u32)v << 16 | v; return (u32)rg_w[k]; }
+/* n blocks alike from place a on, plane p's words at base[p] */
+static void rg_run(int a, int n, int step, int np, int bw, const u32 *base)
+{
+	struct rg_run *q = &rg_r[rg_rn];
+	int i, at = rg_rn ? q[-1].at + (q[-1].n << (4 + q[-1].bw)) : 0;
+	if (rg_rn == RG_R || at + (n << (4 + bw)) > MAXW) return;
+	q->a = (s16)a; q->n = (s16)n; q->step = (s16)step; q->np = (u8)np; q->bw = (u8)bw; q->at = (u16)at;
+	for (i = 0; i < np; i++) q->base[i] = base[i];
+	rg_rn++;
+}
+/* the fetch from colour clock s on: the runs, and the pointers behind the line */
+static void rg_fetch(int s, const u16 *r, const u32 *pt)
+{
+	static const u8 seq[3][8] = { { 1, 0 }, { 3, 1, 2, 0 }, { 7, 3, 5, 1, 6, 2, 4, 0 } };       /* the planes by the slots of 2, 4 and 8 */
+	const u32 mask = *cc->chip_mask;
+	const struct rg_mv *q = rg_m, *const qe = rg_m + rg_n;
+	u16 v[RG_V];
+	u32 dp[8], b[8], *const pn = rg_o.pt;
+	int lf[8], i, p, k, t, te = 0, np = 0, nf = 0, res, bw = 0, blk = 8, ns = 8, d[2], nw = 8, new = 1, tn;
+	const u8 *sq = seq[2];
+	for (i = 0; i < RG_V; i++) v[i] = rg_v0[i];
+	for (p = 0; p < 8; p++) { dp[p] = rg_word(p, v[V_DAT + p]); pn[p] = pt[p]; lf[p] = -1; }
+	rg_rn = 0;
+	for (t = s; ; ) {
+		for (tn = 1 << 14; q < qe; q++) {               /* the moves that count by now; tn: the next one that changes the fetch */
+			const int dat = q->i >= V_DAT;
+			k = dat ? q->c + 1 : q->c + RG_AG;
+			if (q->i != V_C0 && q->i != V_FM && !dat) continue;
+			if (k > t) { tn = k; break; }
+			v[q->i] = q->v;
+			if (!dat) { new = 1; continue; }
+			dp[q->i - V_DAT] = rg_word(nw++, q->v);
+			if (q->i == V_DAT) rg_run(8 * q->c + 12, 1, 0, *cc->chip_aga ? 8 : 6, bw, dp);
+		}
+		if (new && (!te || t < te)) {
+			np = rg_np(v[V_C0], v[V_FM], &res, &bw); nf = RG_DMA(v[V_C0], np);
+			blk = (16 << bw) >> (res + 1); ns = blk < 8 ? blk : 8; sq = seq[ns >> 2];
+			te = s + (cc->ddf_n(d, r[0x092 >> 1], r[0x094 >> 1], v[V_C0], res, bw) >> bw) * blk;
+			new = 0;
+		}
+		if (t >= te) { if (tn > 0xFF) break; t = tn; continue; }
+		k = (t - s) & (blk - 1);
+		if (!k && (i = ((tn < te ? tn - ns : te) - t) / blk) > 0) {    /* whole blocks alike; the last before a change by its slots */
+			if (np) {
+				if (np > nf) i = 1;                     /* planes shown and not read: the same word for each block */
+				for (p = 0; p < nf; p++) {
+					b[p] = pn[p] & mask;
+					pn[p] = b[p] + (u32)(i * (2 << bw));
+					dp[p] = pn[p] - (2u << bw);
+				}
+				for (k = 0; k < ns; k++) if (sq[k] < nf) lf[sq[k]] = t + (i - 1) * blk + k;
+				for (; p < np; p++) b[p] = dp[p];
+				rg_run(8 * (t + ns) + 4, i, blk * 8, np, bw, b);
+			}
+			t += i * blk;
+			continue;
+		}
+		if (k < ns && (p = sq[k]) < nf) {
+			dp[p] = pn[p] & mask; pn[p] = dp[p] + (2u << bw); lf[p] = t;
+			if (!p) rg_run(8 * t + 12, 1, 0, *cc->chip_aga ? 8 : 6, bw, dp);
+		}
+		t++;
+	}
+	/* the modulo with each plane's word of the last block */
+	for (p = 0; p < 8; p++) if (lf[p] >= te - blk) {
+		u16 m = rg_v0[V_M1 + (p & 1)];
+		for (q = rg_m; q < qe; q++) if (q->i == V_M1 + (p & 1) && q->c < lf[p]) m = q->v;
+		pn[p] += (u32)(s32)(s16)(m & ~1);
+	}
+}
+static int rg_at(u32 e, u32 at)
+{
+	const struct rg_cy *q = &rg_y[rg_yn - 1];
+	while (q > rg_y && q->e >= e) q--;
+	rg_rr[0x100 >> 1] = q->v[0]; rg_rr[0x1FC >> 1] = q->v[1]; rg_rr[0x092 >> 1] = q->v[2]; rg_rr[0x094 >> 1] = q->v[3];
+	return cc->cop_at(cc->line_cop(rg_rr, rg_dm, rg_ln), (int)at - 1);
+}
+/* The place of DDFSTRT (i V_DS), or of DDFSTOP behind s: where the beam meets the value it has then, else 0 */
+static int rg_meet(int i, int s)
+{
+	int k, t = 0, v = rg_v0[i], to;
+	const int m = *cc->chip_ecs ? 0xFE : 0xFC;
+	for (k = 0; k <= rg_n; k++) {
+		if (k < rg_n && rg_m[k].i != i) continue;
+		to = k < rg_n ? rg_m[k].c + RG_AG + 1 : 0x7FFF;
+		if ((v & m) >= t && (v & m) < to && (v & m) > s) return v & m;
+		if (k < rg_n) { t = to; v = rg_m[k].v; }
+	}
+	return 0;
+}
+/* line y with n moves noted (rg_note), e: the first move behind it, r: the registers at its end, dm: DMACON; hs, he: its window, dq: the one of dw_scan.
+ * force: a sprite pair's attach bit is moved. 1: to be drawn by rg_draw, r laid out for it, rg_o set. */
+static void rg_end(u16 *r);
+static int rg_line(int n, u32 y, u32 e, u16 *r, u32 dm, const u32 *pt, int hs, int he, const struct dw_run *dq, int force)
+{
+	const struct cev *q, *const qe = cw_ev + cw_en;
+	int i, k, m = 0, c, was = 0, s, d, np, res, bw, x, hit = force;
+	u16 v[RG_V];
+	rg_o.cut = 0; *cc->spr_atn = 0;
+	if (*cc->beam_var || (dm & 0x300) != 0x300 || (r[0x1FC >> 1] & 0xC000)) return 0;
+	for (i = 0; i < RG_V; i++) rg_v0[i] = r[(i < V_DAT ? rg_reg[i] : 0x110 + 2 * (i - V_DAT)) >> 1];
+	for (k = n; k--; ) rg_v0[rg_ix(EV_REG(cw_ev[rg_note[k].e]))] = rg_note[k].old;
+	for (i = 0; i < RG_V; i++) v[i] = rg_v0[i];
+	rg_yn = 1; rg_ln = y; rg_dm = (u16)dm;
+	rg_y[0].v[0] = v[V_C0]; rg_y[0].v[1] = v[V_FM]; rg_y[0].v[2] = v[V_DS]; rg_y[0].v[3] = v[V_DE];
+	rg_rr[0x08E >> 1] = r[0x08E >> 1]; rg_rr[0x090 >> 1] = r[0x090 >> 1]; rg_rr[0x1E4 >> 1] = r[0x1E4 >> 1];
+	for (k = 0, q = cw_ev + e; ; k++) {              /* the noted ones, then those that count for the next line and are made on this one */
+		const struct cev *w;
+		if (k < n) w = cw_ev + rg_note[k].e;
+		else { if (q >= qe || !EV_LATE(*q) || q->line != (u16)(y + 1)) break; w = q++; }
+		i = rg_ix(EV_REG(*w));
+		if (i < 0 || (v[i] == w->val && i < V_DAT) || m == RG_N + RG_N) continue;
+		c = rg_at((u32)(w - cw_ev), EV_PL(*w));
+		if (c < was) c = was;
+		was = c;
+		rg_m[m].c = (s16)c; rg_m[m].i = (u8)i; rg_m[m++].v = v[i] = w->val;
+		if ((i == V_C0 || (i >= V_FM && i <= V_DE)) && rg_yn <= RG_N) {
+			struct rg_cy *const t = &rg_y[rg_yn++];
+			t->e = (u32)(w - cw_ev); t->v[0] = v[V_C0]; t->v[1] = v[V_FM]; t->v[2] = v[V_DS]; t->v[3] = v[V_DE];
+		}
+	}
+	rg_n = m;
+	/* the fetch: where it starts and ends */
+	s = rg_v0[V_DS]; d = rg_v0[V_DE];
+	for (k = 0; k < m; k++) if (rg_m[k].i == V_DS || rg_m[k].i == V_DE) break;
+	if (k < m) {
+		if (!(s = rg_meet(V_DS, 0))) s = 0xE0;
+		if (!(d = rg_meet(V_DE, s))) d = 0xD8;
+	}
+	/* the most planes and the finest pixels while it runs */
+	for (i = 0; i < RG_V; i++) v[i] = rg_v0[i];
+	np = 0; rg_res = 0; bw = 0;
+	for (k = 0; ; k++) {
+		int a, b;
+		if (k == m || rg_m[k].i == V_C0 || rg_m[k].i == V_FM) {
+			a = rg_np(v[V_C0], v[V_FM], &res, &b);
+			if (a) { if (a > np) np = a; if (res > rg_res) rg_res = res; if (b > bw) bw = b; }
+		}
+		if (k == m) break;
+		if (rg_m[k].i == V_C0 && rg_m[k].c + RG_AG <= s) np = rg_res = bw = 0;      /* before the fetch: only what stands as it begins */
+		v[rg_m[k].i] = rg_m[k].v;
+	}
+	if (!np || (rg_res == 2 && !*cc->chip_aga)) return 0;
+	for (k = 0; k < 4; k++) { static const u16 g[4] = { 0x100, 0x092, 0x094, 0x102 }; rg_sv[k] = r[g[k] >> 1]; }
+	rg_sv[4] = r[0x1FC >> 1];
+	r[0x092 >> 1] = (u16)s; r[0x094 >> 1] = (u16)d; r[0x102 >> 1] = rg_v0[V_C1];
+	r[0x100 >> 1] = (u16)((r[0x100 >> 1] & ~0xFC50) | (rg_res == 2 ? 0x40 : rg_res << 15) | (np & 7) << 12 | (np & 8) << 1);
+	r[0x1FC >> 1] = (u16)((r[0x1FC >> 1] & ~3) | (bw == 2 ? 3 : bw));
+	{ int g[2]; if (cc->ddf_n(g, (u16)s, (u16)d, r[0x100 >> 1], rg_res, bw) <= 0) { rg_o.cut = 1; goto back; } s = g[0]; }
+	if (!*cc->chip_ecs && s < 0x18) { rg_o.cut = 1; goto back; }
+	/* the window: its parts before the first word left out, the closed ones between the others kept */
+	rg_cn = 0;
+	k = 16 << bw >> rg_res; x = 2 * s + (k >= 16 ? 16 : k) + 1;
+	if (dq) {
+		hs = dq->hs; he = dq->he;
+		if (dq->n) for (i = 0; i < dq->n; i++) { rg_cl[i][0] = dw_g[dq->g + i][0]; rg_cl[i][1] = dw_g[dq->g + i][1]; }
+		else if ((i = dq->g1 > dq->g0)) { rg_cl[0][0] = dq->g0; rg_cl[0][1] = dq->g1; }
+		for (k = 0; k < i; k++) {
+			if (rg_cl[k][0] <= x) { hs = rg_cl[k][1]; continue; }
+			rg_cl[rg_cn][0] = rg_cl[k][0]; rg_cl[rg_cn++][1] = rg_cl[k][1];
+		}
+		if (dq->n) hit = 1;
+	}
+	/* does a move show? */
+	if (hs > x) x = hs;
+	for (k = 0; k < m && !hit; k++) {
+		const int j = rg_m[k].i;
+		c = rg_m[k].c;
+		if (j == V_M1 || j == V_M2) hit = c >= d && c < d + 8;      /* beside the last words */
+		else if (j == V_DS || j == V_DE) hit = (rg_v0[V_DS] != rg_sv[1] || rg_v0[V_DE] != rg_sv[2]);
+		else if (((j == V_C0 || j == V_FM) && c + RG_AG > s && c < d + 8) || j >= V_DAT) hit = 1;
+		else hit = 2 * c + 2 > x && 2 * c + 2 < he;
+	}
+	if (!hit) { rg_o.cut = 1; goto back; }
+	rg_fetch(s, r, pt);
+	for (rg_o.fine = k = 0; k < m; k++) if (rg_m[k].i == V_C4) rg_o.fine = 1;
+	rg_o.hs = hs; rg_o.he = he; rg_o.planes = np; rg_o.cut = 1;
+	return 1;
+back:
+	rg_end(r);
+	return 0;
+}
+static void rg_end(u16 *r)
+{
+	static const u16 g[5] = { 0x100, 0x092, 0x094, 0x102, 0x1FC };
+	int k;
+	if (rg_o.cut) for (k = 0; k < 5; k++) r[g[k] >> 1] = rg_sv[k];
+	rg_o.cut = 0;
+}
+/* what the loads and the shifters go by from place t on */
+static struct rg_seg { s16 t, m; s16 d[2]; u8 ps, np; } rg_s[RG_N + RG_N + 2];
+static int rg_sn;
+static void rg_segs(void)
+{
+	u16 v[3] = { rg_v0[V_C0], rg_v0[V_C1], rg_v0[V_FM] };
+	int k, res, bw, t = -0x4000;
+	rg_sn = 0;
+	for (k = 0; ; k++) {
+		struct rg_seg *const g = &rg_s[rg_sn];
+		const u32 c1 = v[1];
+		g->np = (u8)rg_np(v[0], v[2], &res, &bw);
+		g->t = (s16)t; g->m = (s16)(((64 << bw) >> res) - 1); g->ps = (u8)(4 >> res);
+		g->d[0] = (s16)(c1 << 2 & 0x3C); g->d[1] = (s16)(c1 >> 2 & 0x3C);
+		if (*cc->chip_aga) { g->d[0] = (s16)(g->d[0] | (c1 >> 8 & 3) | (c1 >> 4 & 0xC0)); g->d[1] = (s16)(g->d[1] | (c1 >> 12 & 3) | (c1 >> 8 & 0xC0)); }
+		g->d[0] = (s16)(g->d[0] & g->m & -g->ps); g->d[1] = (s16)(g->d[1] & g->m & -g->ps);
+		if (!rg_sn || g->t > g[-1].t) rg_sn++; else { g->t = g[-1].t; g[-1] = *g; }
+		for (; k < rg_n && rg_m[k].i != V_C0 && rg_m[k].i != V_C1 && rg_m[k].i != V_FM; k++) ;
+		if (k >= rg_n) break;
+		v[rg_m[k].i == V_FM ? 2 : rg_m[k].i] = rg_m[k].v;
+		t = 8 * rg_m[k].c + 12;
+	}
+	rg_s[rg_sn].t = 0x7FFF;
+}
+/* loops over n pixels, four in a round */
+#define RG_4(one, n, ...) do { int n_ = (n); for (; n_ >= 4; n_ -= 4) __asm__ volatile(one one one one : __VA_ARGS__); for (; n_ > 0; n_--) __asm__ volatile(one : __VA_ARGS__); } while (0)
+/* the longs t[s[]] to d; the bytes to s itself */
+static void rg_l(u32 *d, const u8 *s, int n, const u32 *t)
+{
+	u32 v = 0;
+	RG_4("move.b (%1)+,%2; move.l (%3,%2.l*4),(%0)+; ", n, "+a"(d), "+a"(s), "+d"(v) : "a"(t) : "cc", "memory");
+}
+static void rg_b(u8 *s, int n, const u32 *t)
+{
+	u32 v = 0;
+	RG_4("move.b (%0),%1; move.b (3,%2,%1.l*4),(%0)+; ", n, "+a"(s), "+d"(v) : "a"(t) : "cc", "memory");
+}
+/* n pixels from s to d, each 1 << f of the line's, the planes m of them; or: beside those that stand there */
+static void rg_put(u8 *d, const u8 *s, int n, int f, u32 m, int or)
+{
+	if (n <= 0) return;
+	if (m == ~0u) {
+		if (f == 1) RG_4("move.b (%1),(%0)+; move.b (%1)+,(%0)+; ", n, "+a"(d), "+a"(s) : : "cc", "memory");
+		else if (f) for (; n; n--) { const u32 c = *s++ * 0x01010101u; *(u32 *)(void *)d = c; d += 4; }
+		else {
+			for (; n >= 4; n -= 4) { u32 c = *(const u32 *)(const void *)s; s += 4; __asm__("" : "+d"(c)); *(u32 *)(void *)d = c; d += 4; }
+			for (; n; n--) *d++ = *s++;
+		}
+		return;
+	}
+	for (; n; n--) {
+		const u8 c = *s++ & (u8)m;
+		int k;
+		for (k = 1 << f; k; k--, d++) *d = or ? *d | c : c;
+	}
+}
+static void rg_zero(u8 *d, int n) { for (; n >= 4; n -= 4) { *(u32 *)(void *)d = 0; d += 4; } for (; n > 0; n--) *d++ = 0; }
+/* the shifters' pixels: line L, w pixels of resolution rg_res, the first at place x0 */
+static void rg_shift(u8 *L, int w, int x0)
+{
+	const int sh = 2 - rg_res;
+	int g, gn, r, i, j, k;
+	for (k = 0; k < rg_rn; k++) cc->c2p_line(rg_c32 + (rg_r[k].at >> 2), rg_r[k].base, rg_r[k].np, rg_r[k].n * (2 << rg_r[k].bw), 0);
+	for (k = 0, gn = 1; k < rg_sn; k++) if (rg_s[k].d[0] != rg_s[k].d[1]) gn = 2;
+	for (g = 0; g < gn; g++) {
+		const u32 m = gn == 1 ? ~0u : g ? 0xAA : 0x55;
+		u32 pm = m;                                     /* the load before: the planes it took, */
+		int z0 = 0;                                     /* the line is made up to here, */
+		int px = 0, pn = 0;                             /* its place, */
+		const u8 *ps = 0;                               /* its pixels */
+		for (r = 0, i = 0, j = 0; ; ) {
+			int a, x, n, nx = 0x7FFF, t = 0, u, c;
+			if (r < rg_rn) {
+				const struct rg_run *const q = &rg_r[r];
+				a = q->a + i * q->step;
+				while (rg_s[j + 1].t <= a) j++;
+				for (t = j; ; t++) {
+					const int lo = a > rg_s[t].t ? a : rg_s[t].t;
+					x = lo + ((4 + rg_s[t].d[g] - lo) & rg_s[t].m);
+					if (x < rg_s[t + 1].t) break;
+				}
+				/* the next words are there before: these never show */
+				c = i + 1 < q->n ? a + q->step : r + 1 < rg_rn ? q[1].a : 0x7FFF;
+				if (c <= x) { if (++i >= q->n) { r++; i = 0; } continue; }
+				/* so many blocks that load one behind the other */
+				n = 1;
+				if (q->step == rg_s[t].m + 1 && i + 1 < q->n) {
+					n = (rg_s[t + 1].t - 1 - x) / q->step + 1;
+					if (n > q->n - i) n = q->n - i;
+				}
+				nx = x;
+			} else n = 0;
+			if (ps) {                                   /* the one before, up to this one */
+				for (u = 0; pn > 0 && px < nx; ) {
+					int f, e, z, y;
+					while (rg_s[u + 1].t <= px) u++;
+					z = rg_s[u].ps; e = rg_s[u + 1].t < nx ? rg_s[u + 1].t : nx;
+					k = e >= px + pn * z ? pn : (e - px + z - 1) / z;
+					f = 0; while ((z >> f) > (1 << sh)) f++;
+					y = (px - x0) >> sh; c = k;
+					px += k * z; pn -= k;
+					if (y < 0) { const int o = (-y + (1 << f) - 1) >> f; c -= o; y += o << f; ps += o; k -= o; if (c <= 0) { ps += k; continue; } }
+					if (y + (c << f) > w) c = (w - y) >> f;
+					if (!g && c > 0) { rg_zero(L + z0, y - z0); z0 = y + (c << f); }      /* no load: colour 0 */
+					rg_put(L + y, ps, c, f, pm, g);
+					ps += k;
+				}
+			}
+			if (!n) break;
+			pm = rg_r[r].np > rg_s[t].np ? m & ((1u << rg_s[t].np) - 1) : m;
+			px = nx; pn = n << (4 + rg_r[r].bw); ps = rg_c + rg_r[r].at + (i << (4 + rg_r[r].bw));
+			i += n;
+			if (i >= rg_r[r].n) { r++; i = 0; }
+		}
+		if (!g) rg_zero(L + z0, w - z0);
+	}
+}
+/* the line's colours. Each table with the palette it is made from */
+static u32 rg_src[256], rg_px[256], rg_eh[32], rg_pg[2];     /* rg_pg: rg_in's pg as they were made, of the first 32 colours and the others */
+static u32 rg_hv[256], rg_hm[256], rg_hs[64];    /* HAM's tables (cart/vecs.c ham_tab) and the colours in them; */
+static u8 rg_hk;                                /* 2: of six planes, 3: eight, 0: none yet */
+static u8 rg_dp[4][256];                        /* the last two playfields' colours (dpf_map), by their registers */
+static u32 rg_dk[4], rg_dn;
+static const u8 *rg_dual(u16 c2, u16 c3, u16 c4)
+{
+	const u32 k = 1u << 31 | (u32)(c2 & 0x7F) | (c4 & 0xFF00u) | (u32)(c3 & 0x1C00) << 8;
+	const u8 *t;
+	int i;
+	for (i = 0; i < 4; i++) if (rg_dk[i] == k) return rg_dp[i];
+	i = (int)(rg_dn++ & 3); rg_dk[i] = k; t = cc->dpf_map(c2, c3, c4);
+	{ int j; for (j = 0; j < 256; j++) rg_dp[i][j] = t[j]; }
+	return rg_dp[i];
+}
+static u8 rg_ok[2], rg_24;                         /* they stand for this frame; pixels in 24 bits (cart/vecs.c ham_nat) */
+static u32 rg_pix(u32 c) { return rg_24 ? c : pix24(c); }
+#define RG_HALF(c) (*cc->chip_aga ? (c) >> 1 & 0x7F7F7F : ((c) >> 5 & 0x070707) * 17)      /* half24 */
+static void rg_col(u32 n, u32 c)
+{
+	struct xmt *const x = *cc->xm;
+	const u32 h = RG_HALF(c);
+	rg_src[n] = c;
+	if (LC_MAP) {
+		u16 e = *xm_at(x, c);
+		rg_px[n] = e ? e - 1u : x->m0[n];
+		if (n < 32) { e = *xm_at(x, h); rg_eh[n] = e ? e - 1u : x->m0[n + 32]; }
+	} else {
+		rg_px[n] = rg_pix(c);
+		if (n < 32) rg_eh[n] = rg_pix(h);
+	}
+}
+/* colour n of HAM's table (lc_tab) */
+static void rg_ham1(u32 n, u32 c)
+{
+	const u32 v = fbdepth < 16 && *cc->clut_inv ? hp_key(c) : rg_pix(c);
+	u32 i;
+	rg_hs[n] = c;
+	if (rg_hk == 3) rg_hv[n << 2] = v; else for (i = n; i < 256; i += 64) rg_hv[i] = v;
+}
+static void rg_hamt(int kind)
+{
+	struct rtab *const T = *cc->rtab;
+	const u32 n = kind == 3 ? 64 : 16;
+	u32 i;
+	if (rg_hk != kind) {
+		cc->ham_tab(rg_src, kind == 3, 1); rg_hk = (u8)kind; rg_o.pal = 1;
+		for (i = 0; i < 256; i++) { rg_hv[i] = T->pal[i]; rg_hm[i] = T->t4[i]; }
+		for (i = 0; i < n; i++) rg_hs[i] = rg_src[i];
+	} else for (i = 0; i < n; i++) if (rg_hs[i] != rg_src[i]) rg_ham1(i, rg_src[i]);
+}
+struct rg_pc { s16 b; u8 k, l; u16 s; };         /* a piece: its end, its kind as pal_ehb, its last playfield pixel, the sprites' pixels up to its end */
+#define RG_E (4 * RG_N + 2 * DW_G + SPR_AT + 4)
+static struct rg_pc rg_p[RG_E + 1];
+/* the line: g->w pixels from raw + skip on. 1: longs in rgbl; 0: bytes in place, ready for the screen */
+static int rg_draw(const struct rg_in *g)
+{
+	struct rtab *const T = *cc->rtab;
+	u8 *const L = g->raw + g->skip, *const pc = *cc->spc;
+	const int w = g->w, sh = 2 - g->res, aga = *cc->chip_aga;
+	static struct rg_e { s16 x; u8 i; u16 v; } es[RG_E];
+	struct rg_e *en = es, *e;
+	u16 v[V_WIN + 1];
+	int i, k, a, b, np = 0, nsp = 0, res, fw, ham = 0, high = 0;             /* high: colours from 32 on */
+	rg_res = g->res; rg_o.pal = 0;
+	rg_segs();
+	rg_shift(L, w, g->x0);
+	/* the cuts, by their pixels */
+#define RG_CUT(place, ix, val) do { struct rg_e *z = en++; const s16 x_ = (s16)(((place) - g->x0 + (1 << sh) - 1) >> sh); \
+		for (; z > es && z[-1].x > x_; z--) *z = z[-1]; \
+		z->x = x_; z->i = (u8)(ix); z->v = (u16)(val); } while (0)
+	for (i = 0; i < RG_V; i++) v[i] = rg_v0[i];
+	v[V_AM] = v[V_C4]; v[V_ATT] = *cc->spr_atm; v[V_WIN] = 0;
+	/* the first word opens the display (vecs_render, cut) */
+	RG_CUT(!rg_rn ? 0x3000 : rg_r[0].a > 4 * g->hs ? rg_r[0].a : 4 * g->hs, V_WIN, 1);
+	for (k = 0; k < rg_n; k++) {
+		const int x = 8 * rg_m[k].c;
+		i = rg_m[k].i;
+		if (i == V_C4) { RG_CUT(x - 2, V_C4, rg_m[k].v); RG_CUT(x + 6, V_AM, rg_m[k].v); }
+		else if (i == V_C0 || i == V_C2 || i == V_C3 || ((i == V_CX || i == V_CX2) && g->clx)) RG_CUT(x + 8, i, rg_m[k].v);
+	}
+	for (k = 0; k < *cc->spr_atn; k++) RG_CUT(4 * cc->spr_at[k].p + 4, V_ATT, cc->spr_at[k].m);
+	for (k = 0; k < rg_cn; k++) { RG_CUT(rg_cl[k][0] * 4, V_WIN, 0); RG_CUT(rg_cl[k][1] * 4, V_WIN, 1); }
+	if (g->bs) { RG_CUT(g->x0 + (g->e0 << sh), V_WIN, 1); RG_CUT(g->x0 + (g->e1 << sh), V_WIN, 0); }
+	/* piece by piece: the sprites and collisions, then the colours' numbers */
+	struct rg_pc *p = rg_p;
+	for (a = 0, e = es; ; e++) {
+		b = e < en ? e->x : w;
+		if (b > w) b = w;
+		if (b > a) {
+			const u16 c0 = v[V_C0], c2 = v[V_C2], c3 = v[V_C3];
+			const u8 am = aga && (c0 & 0x0C00) != 0x0400 ? (u8)(v[V_AM] >> 8) : 0;
+			int s0 = nsp, dpf, kind, pw, sres, open = v[V_WIN];
+			np = rg_np(c0, v[V_FM], &res, &fw);
+			dpf = (c0 & 0x0C00) == 0x0400;
+			kind = (c0 & 0x0C00) == 0x0800 && (np == 5 || np == 6 || np == 8) ? 2 + (np == 8) : np == 6 && !(c0 & 0x0C00) && !(c2 & 0x0200);
+			sres = aga ? c3 >> 6 & 3 : 0;
+			pw = sres == 3 ? 1 : sres == 2 || (!sres && res == 2) ? 2 : 4;
+			if (!open) rg_zero(L + a, b - a);
+			if (g->sm && (open || g->bs)) {
+				if (*cc->spr_atn) cc->spr_attach(v[V_ATT]);
+				k = cc->spr_pixels(g->sm, L + a, b - a, 0, 0, g->x0 - 4 + (a << sh), g->res, pw, c2, v[V_C4], dpf, 0, T->spx + nsp, pc + nsp, MAXSP - nsp);
+				for (; k; k--, nsp++) T->spx[nsp] = (u16)(T->spx[nsp] + a);
+			}
+			if (g->clx && open) cc->spr_later(g->sm, b - a, 0, 0, g->x0 - 4 + (a << sh), g->res, pw, (u32)v[V_CX] << 16 | v[V_CX2], (dpf ? CX_DPF : 0) | (g->b0 ? CX_B0 : 0), L + a, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+			if (g->out) {
+				if (!open) kind = 0;                /* colour 0 */
+				else if (dpf) {
+					lc_map(L + a, b - a, rg_dual(c2, c3, v[V_AM]));
+					high = 1;
+				} else if (!aga && kind < 2 && np >= 5 && (c2 >> 3 & 7) >= 5) { for (k = a; k < b; k++) if (L[k] & 0x10) L[k] = 0x10; }
+				else if (am) { for (k = a; k < b; k++) L[k] ^= am; high = 1; }
+				if (np > 5) high = 1;
+				p->l = L[b - 1];
+				if (kind < 2) {
+					for (k = s0; k < nsp; k++) L[T->spx[k]] = pc[k];
+					if (*cc->clut_inv) hp_see(L + a, b - a, g->lp, kind);
+				}
+				ham |= kind & 2;
+				p->b = (s16)b; p->k = (u8)kind; p->s = (u16)nsp; p++;
+			}
+			a = b;
+		}
+		if (e >= en) break;
+		v[e->i] = e->v;
+	}
+	if (*cc->spr_atn) cc->spr_attach(cc->spr_at[*cc->spr_atn - 1].m);
+	if (!g->out) return 0;
+	if (bw.direct == 1) return 0;                 /* the palette is in the CLUT */
+	/* the colours */
+	{
+		const int by = fbdepth == 8 && (!ham || g->hb), n = aga ? 256 : 32;
+		const u8 *const inv = *cc->clut_inv;
+		const struct lcol *q = lc_c, *const qe = lc_c + g->nlc;
+		u32 had[8] = { 0, 0, 0, 0, 0, 0, 0, 0 }, h = 0, c;
+		u32 *const o = *cc->rgbl + g->skip;
+		int hk = 0;
+		if (rg_24 != (fbdepth < 8 || (fbdepth == 8 && !by))) { rg_24 = !rg_24; rg_ok[0] = rg_ok[1] = rg_hk = 0; }
+		for (k = 0; k < (n > 32 && (high | nsp) ? 2 : 1); k++) {
+			if (rg_ok[k] && rg_pg[k] == g->pg) continue;
+			for (i = 32 * k; i < (k ? n : 32); i++) if (g->lp[i] != rg_src[i] || !rg_ok[k]) rg_col((u32)i, g->lp[i]);
+			rg_ok[k] = 1; rg_pg[k] = g->pg;
+		}
+		for (; q < qe; q++) if (!(had[q->n >> 5] >> (q->n & 31) & 1)) { had[q->n >> 5] |= 1u << (q->n & 31); rg_col(q->n, q->rgb); }
+		for (a = 0, q = lc_c, e = 0, i = 0; i < (int)(p - rg_p); ) {
+			const struct rg_pc *const z = rg_p + i;
+			const int kind = z->k;
+			b = z->b;
+			if (q < qe && (int)q->at < b) b = (int)q->at;
+			if (kind > 1 && hk != kind) { rg_hamt(kind); hk = kind; if (!i) h = rg_hv[0]; }
+			if (a < b) {
+				const u8 *s = L + a, *const se = L + b;
+				if (kind > 1) {
+					const u32 *const t = rg_hv, *const keep = rg_hm;
+					u8 *d = L + a; u32 *l = o + a;
+					if (by && inv) { const u32 ph = hp_ph = (hp_ph + 3) & (HP_STEP - 1); for (; s < se; ) { c = *s++; h = (h & keep[c]) | t[c]; *d++ = inv[h]; if (!(((u32)s + ph) & (HP_STEP - 1))) hp_at(h); } }
+					else if (by) for (; s < se; ) { c = *s++; h = (h & keep[c]) | t[c]; *d++ = (u8)h; }
+					else { c = 0; RG_4("move.b (%1)+,%2; and.l (%4,%2.l*4),%3; or.l (%5,%2.l*4),%3; move.l %3,(%0)+; ", b - a, "+a"(l), "+a"(s), "+d"(c), "+d"(h) : "a"(keep), "a"(t) : "cc", "memory"); }
+				} else {
+					if (kind) {                         /* half colours: 32 to 63 */
+						u32 keep[32];
+						for (k = 0; k < 32; k++) { keep[k] = rg_px[32 + k]; rg_px[32 + k] = rg_eh[k]; }
+						if (by) rg_b(L + a, b - a, rg_px); else rg_l(o + a, s, b - a, rg_px);
+						for (k = 0; k < 32; k++) rg_px[32 + k] = keep[k];
+					} else if (by) rg_b(L + a, b - a, rg_px);
+					else rg_l(o + a, s, b - a, rg_px);
+				}
+				a = b;
+			}
+			if (q < qe && (int)q->at <= a && a < z->b) {
+				rg_col(q->n, q->nw);
+				if (inv) hp_at(hp_key(q->nw));
+				if (hk > 1 && q->n < (hk == 3 ? 64u : 16u)) rg_ham1(q->n, q->nw);
+				q++; continue;
+			}
+			if (a >= z->b) {
+				if (kind < 2 && ham) {                      /* HAM goes on from the colour shown last */
+					c = rg_src[kind && z->l - 32u < 32 ? z->l - 32 : z->l];
+					if (kind && z->l - 32u < 32) c = RG_HALF(c);
+					h = by && inv ? hp_key(c) : rg_pix(c);
+				} else if (kind > 1) for (k = i ? z[-1].s : 0; k < z->s; k++) {        /* the sprites on HAM, which holds its colour under them */
+					const u32 x = T->spx[k];
+					c = rg_src[pc[k]];
+					{ const struct lcol *u; for (u = q; u-- > lc_c && u->at > x; ) if (u->n == pc[k]) c = u->rgb; }
+					c = rg_pix(c);
+					if (by) L[x] = (u8)c; else o[x] = c;
+				}
+				i++;
+			}
+		}
+		/* the palette of the line's end: what is moved behind the pixels counts, the late ones are the next line's */
+		for (q = lc_c; q < qe; q++) if (rg_src[q->n] != g->lp[q->n]) rg_col(q->n, g->lp[q->n]);
+		return !by;
+	}
+}
 
 /* ---- CPU writes at their line ----
  * "On those occasions when the Copper's instructions do not suffice, you can interrupt the 680x0 and use its instruction
@@ -1689,6 +2258,7 @@ static u16 *cx_new(void)
 	const u32 f = *cc->ci_frame;
 	u16 *h = 0;
 	int i;
+	rg_ok[0] = rg_ok[1] = rg_hk = 0;
 	if (*cc->clx_rd) {
 		if (f != cx_f && f - cx_rd < CX_KEEP) cx_to(f, 0);
 		if (f - cx_half < CX_KEEP) { cx_lines(1); for (i = 0; i < MAXROWS; i++) cx_old[i] = cx_hit[i]; }
@@ -2239,6 +2809,9 @@ static const struct ch_ops ops = {
 
 	/* colours within a line */
 	.lcol = lc_c, .lc_set = lc_set, .lc_draw = lc_draw, .lc_top = lc_top,
+
+	/* registers within a line */
+	.rg_note = rg_note, .rg_out = &rg_o, .rg_line = rg_line, .rg_draw = rg_draw, .rg_at = rg_at, .rg_end = rg_end,
 
 	/* CPU writes at their line */
 	.cw_write = cw_write, .cw_irq = cw_irq, .cw_merge = cw_merge, .cw_line = cw_line, .cw_back = cw_back, .bf_hold = bf_hold,

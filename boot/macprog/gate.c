@@ -12,6 +12,17 @@ u32 mac_trap(const u16 *t, u32 a0, u32 d0)
 	trap_a0 = j[8];
 	return j[0];
 }
+u32 mac_tool(const u16 *t, const char *f, const u32 *v, u32 res)
+{
+	u32 j[16], i, s = mac_sp & ~1u, at;
+	for (i = 0; i < 16; i++) j[i] = 0;
+	s -= res; at = s;
+	for (i = 0; i < res; i += 2) MW(s + i) = 0;
+	for (i = 0; f[i]; i++) if (f[i] == 'l') { s -= 4; MW(s) = v[i] >> 16; MW(s + 2) = v[i]; } else { s -= 2; MW(s) = f[i] == 'b' ? v[i] << 8 : v[i]; }
+	j[13] = ML(0x904); j[15] = s;
+	mac_jsr(j, (u32)t);
+	return res == 4 ? ML(at) : res ? MW(at) : 0;
+}
 static void start_gate(struct gate *g)
 {
 	u32 *r = g->r;
@@ -23,7 +34,7 @@ static void start_gate(struct gate *g)
 		break;
 	case 2: ML(0x1EF8) = ram_size; ML(0x1EF4) = ram_size - (ram_base + ram_size - ML(0x10C)); break;
 	case 3: mp_srh = 0x20; mp_go = 1; break;
-	case 4: saves_idle(); host_idle(); break;        /* trap.c: a program that only asks for events */
+	case 4: windows_idle(); saves_idle(); host_idle(); break;        /* trap.c: a program that only asks for events */
 	case 5: {                          /* SysError, d0 the number (Inside Macintosh: Operating System Utilities, "System Error Handler") */
 		s32 n = (s16)r[0]; u32 i;
 		if (n == 42) mac_end(E_OFF, 0);                         /* "you may now switch off": ROM $EE6C */
@@ -36,7 +47,7 @@ static void start_gate(struct gate *g)
 	default: mac_stop("a gate word without a meaning");
 	}
 }
-static void (*const groups[16])(struct gate *g) = { [0] = clock_gate, [1] = disk_gate, [2] = video_gate, [4] = start_gate, [5] = scsi_gate, [6] = adb_gate, [8] = shell_gate };
+static void (*const groups[16])(struct gate *g) = { [0] = clock_gate, [1] = disk_gate, [2] = video_gate, [3] = windows_gate, [7] = menus_gate, [4] = start_gate, [5] = scsi_gate, [6] = adb_gate, [8] = shell_gate, [9] = drives_gate, [10] = ext_gate };
 void gate_c(struct gate *g)
 {
 	u32 keep = mac_sp;

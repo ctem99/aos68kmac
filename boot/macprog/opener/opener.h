@@ -6,12 +6,15 @@
 struct request { unsigned short first, drive, count; unsigned char names[1018]; };
 /* gate 2, d0: 0 opened, an error of the Mac's below 0, or one of these; a0: the name; a1: three longs: the memory it wants, needs at least, that is free */
 enum { POWERPC = 1, NO_PROGRAM, NO_CODE, NO_VOLUME, NOT_A_FILE, ENDED, LOST };
-/* gate 0: the opener has come up. 1: a0 the request's place; d0 1: there is one. 3: no program runs; d0 1: the end may come. 4: does the Mac's
- * name a0 stand for name d0 of the request (-1: its volume)? 5: another program is in front and waits for events. 6: the end */
+/* gate 0: the opener has come up; d0 1: it goes, asked to. 1: a0 the request's place; d0 1: there is one. 3: no program runs; d0 1: the end may come. 4: does the Mac's
+ * name a0 stand for name d0 of the request (-1: its volume)? 5: another program is in front and waits for events. 6: the end, d0 1: for a restart. 7: a0 the processes that live, d0 of them, two longs
+ * each: where its memory begins, how much; a1 where that of the one in front begins. 8: a0 a standard window definition, a handle, d0 0 or 1: of documents, of round ones. 9: the user has chosen the opener in the Mac's application menu */
 #ifdef OPENER
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef short s16; typedef int s32;
 s32 gate_ready(s32 d0, const void *a0, const void *a1), gate_next(s32 d0, const void *a0, const void *a1), gate_result(s32 d0, const void *a0, const void *a1), gate_none(s32 d0, const void *a0, const void *a1),
-    gate_same(s32 d0, const void *a0, const void *a1), gate_idle(s32 d0, const void *a0, const void *a1), gate_end(s32 d0, const void *a0, const void *a1);
+    gate_same(s32 d0, const void *a0, const void *a1), gate_idle(s32 d0, const void *a0, const void *a1), gate_end(s32 d0, const void *a0, const void *a1),
+    gate_alive(s32 d0, const void *a0, const void *a1), gate_def(s32 d0, const void *a0, const void *a1), gate_amiga(s32 d0, const void *a0, const void *a1);
+u32 NewWindow(void *at, const void *bounds, const void *title, s32 visible, s32 proc, u32 behind, s32 close, u32 ref); void CloseWindow(void *w);
 s32 WaitNextEvent(s32 mask, void *ev, u32 sleep, u32 rgn), FSpOpenResFile(const void *spec, s32 perm), ResError(void), Count1Resources(u32 type), NewAliasMinimal(const void *spec, u32 *alias);
 void CloseResFile(s32 ref);
 s32 GetCurrentProcess(void *psn), GetNextProcess(void *psn), GetFrontProcess2(void *psn, s32 minus1), GetProcessInformation(const void *psn, void *info), SetFrontProcess(const void *psn);

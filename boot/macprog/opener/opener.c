@@ -16,7 +16,7 @@ static struct request rq;
 static u8 name[256];
 static u32 pb[32];                        /* a parameter block, 108 bytes at most */
 static struct { struct psn p; u8 name[32]; } started[16]; static u32 nstarted;
-static u8 grace;
+static u8 grace, again, quit;                     /* again: the end is for a restart */
 static u8 *who;                           /* the name of what a result is about */
 
 static void zero(void *p, u32 n) { u8 *b = p; while (n--) *b++ = 0; }
@@ -156,7 +156,7 @@ static int program_of(struct fsspec *doc, struct fsspec *app)
 	type = L(pb, 32); sign = L(pb, 36);
 	for (t = sign == 0x3F3F3F3F || !sign; t < 2; t++) {               /* ????: a file of no program */
 		if (t) {                           /* a text or a picture without its program: the Mac OS's own reader, as the Finder offers it */
-			if (type != 'TEXT' && type != 'ttro' && type != 'PICT') return 0;
+			if (type != 'TEXT' && type != 'ttro' && type != 'PICT' && type != 'MooV') return 0;
 			sign = 'ttxt';
 		}
 		if (creator_on(doc->vol, sign, app)) return 1;
@@ -202,7 +202,8 @@ static void requests(void)
 	if (have && !taken) result(start(&app, 0));
 }
 
-/* the Apple events that come to the Finder's place. aevt odoc and FNDR sope: open these; FNDR shut, rest and aevt quit: every program is asked to quit;
+/* the Apple events that come to the Finder's place. aevt odoc and FNDR sope: open these; FNDR shut and rest: every program is asked to quit;
+ * aevt quit: this one alone goes, as the Finder does for an installer that wants to be alone; the Mac OS starts it again when no program is left;
  * aevt obit: a program has ended, with its error */
 int apple_event(void *ev, void *reply)
 {
@@ -221,8 +222,9 @@ int apple_event(void *ev, void *reply)
 		AEDisposeDesc(&list);
 		return 0;
 	}
-	if ((cls == 'FNDR' && (id == 'shut' || id == 'rest')) || (cls == 'aevt' && id == 'quit')) {
-		p.hi = p.lo = 0;
+	if (cls == 'aevt' && id == 'quit') { quit = 1; return 0; }
+	if (cls == 'FNDR' && (id == 'shut' || id == 'rest')) {
+		p.hi = p.lo = 0; again = id == 'rest';
 		while (!GetNextProcess(&p)) if (!same(&p, &self)) {
 			struct desc who, q, r = { 'null', 0 };
 			if (AECreateDesc('psn ', &p, 8, &who)) break;
@@ -242,7 +244,7 @@ static void leave(void)
 		zero(pb, sizeof pb); W(pb, 22) = v[n]; PBFlushVol(pb);
 		if (n) { zero(pb, sizeof pb); W(pb, 22) = v[n]; PBUnmountVol(pb); }
 	}
-	gate_end(0, 0, 0);
+	gate_end(again, 0, 0);
 }
 /* the drives of the queue ($30A its first element; dQDrive at 6) whose volumes the start has not mounted */
 static void mount(void)
@@ -250,20 +252,41 @@ static void mount(void)
 	u32 q;
 	for (q = *(volatile u32 *)0x30A; q; q = L(q, 0)) { zero(pb, sizeof pb); W(pb, 22) = W(q, 6); PBMountVol(pb); }
 }
+/* the processes that live, for the Amiga's windows */
+static u32 run[32][2]; static u32 nrun;
+static int one(void *a) { (void)a; if (nrun < 32) { run[nrun][0] = in.at; run[nrun++][1] = in.size; } return 0; }
+static void alive(void)
+{
+	struct psn f; u32 at = 0;
+	nrun = 0; processes(one, 0, &f);
+	if (!GetFrontProcess2(&f, -1)) { zero(&in, sizeof in); in.length = sizeof in; if (!GetProcessInformation(&f, &in)) at = in.at; }
+	gate_alive(nrun, run, (void *)at);
+}
+/* a window that is never seen has the standard window definition: documentProc 0, rDocProc 16 */
+static void definition(int which)
+{
+	static u8 w[156]; static const s16 r[4] = { 40, 40, 80, 80 }; static const u8 t[2];
+	if (!NewWindow(w, r, t, 0, which * 16, ~0u, 0, 0)) return;
+	gate_def(which, (void *)L(w, 126), 0); CloseWindow(w);
+}
 void opener(void)
 {
 	static struct event ev; struct psn f, any; int n;
 	GetCurrentProcess(&self);
 	AEInstallEventHandler('****', '****', ae_entry, 0, 0);
 	mount();
+	definition(0); definition(1);
 	gate_ready(0, 0, 0);
 	for (;;) {
 		WaitNextEvent(-1, &ev, 15, 0);
 		if (ev.what == 23) AEProcessAppleEvent(&ev);                /* kHighLevelEvent */
+		if (ev.what == 15 && ev.message >> 24 == 1 && ev.message & 1 && processes(is_psn, &last, &f)) gate_amiga(0, 0, 0);      /* resumed while the last program lives */
 		requests();
+		alive();
 		n = processes(0, 0, &any);
 		if (grace) grace--;
 		if (!n && !grace && gate_none(0, 0, 0)) leave();
+		if (n && quit) { gate_ready(1, 0, 0); return; }
 		if (!n || GetFrontProcess2(&f, -1)) continue;
 		if (!same(&f, &self)) { last = f; gate_idle(0, 0, 0); }
 		else if (!grace) SetFrontProcess(processes(is_psn, &last, &f) ? &last : &any);       /* the Finder's place has nothing to show: never in front */

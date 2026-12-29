@@ -4,15 +4,44 @@
  * (trap.c). exec enters tc_TrapCode in supervisor mode with the vector's number as a long on the exception frame
  * (exec autodoc "Trap handlers"). */
 	.section .text.entry,"ax"
+OWNSTACK = 32768
 	.globl	_start
 _start:
 	movem.l	%d2-%d7/%a2-%a6, -(%sp)
-	move.l	%d0, -(%sp)
-	move.l	%a0, -(%sp)
+	/* on a stack of its own: a Shell gives 4 KB, which the making of the volume Documents alone exceeds (documents.c hfs_format) */
+	move.l	%d0, %d2
+	move.l	%a0, %a2
+	move.l	4.w, %a6
+	move.l	#OWNSTACK, %d0
+	moveq	#0, %d1
+	jsr	-198(%a6)                       /* AllocMem */
+	move.l	%d0, %d3
+	beq.s	9f
+	lea	stk_swap, %a0
+	move.l	%d0, (%a0)
+	add.l	#OWNSTACK, %d0
+	move.l	%d0, 4(%a0)
+	move.l	%d0, 8(%a0)
+	jsr	-732(%a6)                       /* StackSwap */
+	move.l	%d2, -(%sp)
+	move.l	%a2, -(%sp)
 	jsr	mp_main
 	addq.l	#8, %sp
-	movem.l	(%sp)+, %d2-%d7/%a2-%a6
+	move.l	%d0, %d2
+	move.l	4.w, %a6
+	lea	stk_swap, %a0
+	jsr	-732(%a6)
+	move.l	%d3, %a1
+	move.l	#OWNSTACK, %d0
+	jsr	-210(%a6)                       /* FreeMem */
+	move.l	%d2, %d0
+	bra.s	8f
+9:	moveq	#20, %d0
+8:	movem.l	(%sp)+, %d2-%d7/%a2-%a6
 	rts
+	.bss
+	.balign	4
+stk_swap:	.space	12
 
 	.text
 /* u32 lc(base, lvo, d0, d1, d2, d3, a0, a1, a2, a3): a library call */
@@ -287,10 +316,17 @@ mp_trap:
 	beq.s	4f
 	cmp.w	#0xA9B4, %d0			/* SystemTask */
 	beq.s	4f
+	cmp.w	#0xA20C, %d0			/* HGetFileInfo, at the start: trap.c, extensions.c */
+	beq.s	7f
+	cmp.w	#0xA9C9, %d0			/* SysError */
+	beq.s	7f
 	cmp.w	#0xA974, %d0			/* Button */
 	beq.s	4f
 	cmp.w	#0xA973, %d0			/* StillDown */
 	bne.s	5f
+7:	tst.b	mp_ext
+	bne.s	2f
+	bra.s	5f
 4:	addq.b	#1, mp_polls
 	cmp.b	#3, mp_polls
 	bhi.s	2f

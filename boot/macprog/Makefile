@@ -5,12 +5,12 @@ OS31SRC ?= /Volumes/osport/resources/os/src/amigaos/amiga-os-src-3.1
 CC     = m68k-elf-gcc
 CF     = -mcpu=68040 -O2 -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-delete-null-pointer-checks -nostdlib -Wall \
          -Wno-array-bounds -fno-auto-inc-dec -fomit-frame-pointer $(CDEF) -I$(OS31SRC)/v40/include -Wno-int-conversion -Wno-pointer-sign
-PARTS  = low drivers main find disk documents saves screen video changes clock input adb scsi shell image gate rom map trap copy remove charset
+PARTS  = low drivers main settings setpart find disk drives requester documents kept saves screen windows menus video changes clock input adb scsi shell extensions extlist image gate rom map trap copy remove charset
 OBJ    = $(PARTS:%=$(O)/%.o) $(O)/embed.o
 # the opener: a Mac application, its resource fork inside the program; linked at two addresses, which shows that it runs at any
 OPCF   = -mcpu=68040 -fno-delete-null-pointer-checks -Wno-array-bounds -mpcrel -msoft-float -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-auto-inc-dec -fomit-frame-pointer -nostdlib -Wall \
          -Wno-multichar -Wno-pointer-sign
-all: $(O)/MacProgramCheck $(O)/OpenMacProgram $(O)/MacProgramNames $(O)/NoMacProgram
+all: $(O)/MacProgramCheck $(O)/OpenMacProgram $(O)/MacProgramNames $(O)/MacintoshCompatibility $(O)/MacintoshCompatibility.info $(O)/NoMacProgram
 # hook.c alone: names of Mac programs in the Shell
 $(O)/MacProgramNames: $(O)/hook.o $(B)/bench/hwprobe/hwprobe.ld $(B)/p96/elf2hunk.py
 	m68k-elf-ld -q -T $(B)/bench/hwprobe/hwprobe.ld -o $(O)/hook.elf $(O)/hook.o
@@ -25,7 +25,7 @@ $(O)/hook.o $(O)/copy.o $(O)/remove.o: macbin.h
 $(O)/charset.o: $(B)/macfs/charset.c Makefile
 	@mkdir -p $(O)
 	$(CC) $(CF) -I$(B)/macfs/libc -I$(B)/macfs -c $< -o $@
-$(O)/%.o: %.c macprog.h journal.h journalw.h Makefile
+$(O)/%.o: %.c macprog.h settings.h journal.h journalw.h extlist.h settings.h Makefile
 	@mkdir -p $(O)
 	$(CC) $(CF) -c $< -o $@
 $(O)/%.o: %.S Makefile
@@ -70,3 +70,18 @@ $(O)/MacProgramCheck: $(CKOBJ) $(B)/bench/hwprobe/hwprobe.ld $(B)/p96/elf2hunk.p
 	m68k-elf-ld -q -T $(B)/bench/hwprobe/hwprobe.ld -o $(O)/check.elf $(CKOBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	python3 -I $(B)/net/chkautoinc.py $(O)/check.elf
 	python3 -I $(B)/p96/elf2hunk.py $(O)/check.elf $@
+# the preferences program (../amiga/macprefs.c), with the search of find.c and what is known of the kept files. make SHOWALL=1: every setting on its pages, for the layout
+PO     = $(O)/macprefs.o $(O)/pf_find.o $(O)/settings.o $(O)/kept.o $(O)/charset.o $(if $(wildcard extlist.c),$(O)/extlist.o)
+$(O)/macprefs.o: $(B)/amiga/macprefs.c macprog.h settings.h find.h macbin.h $(wildcard extlist.h) Makefile
+	@mkdir -p $(O)
+	$(CC) $(CF) $(if $(SHOWALL),-DSHOWALL) -c $< -o $@
+$(O)/pf_find.o: find.c macprog.h settings.h find.h Makefile
+	@mkdir -p $(O)
+	$(CC) $(CF) -DPREFS -c $< -o $@
+$(O)/MacintoshCompatibility: $(PO) $(B)/bench/hwprobe/hwprobe.ld $(B)/p96/elf2hunk.py
+	m68k-elf-ld -q -T $(B)/bench/hwprobe/hwprobe.ld -o $(O)/macprefs.elf $(PO) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	python3 -I $(B)/net/chkautoinc.py $(O)/macprefs.elf
+	python3 -I $(B)/p96/elf2hunk.py $(O)/macprefs.elf $@
+$(O)/MacintoshCompatibility.info: $(B)/amiga/macprefs_icon.py
+	@mkdir -p $(O)
+	python3 -I $< $@

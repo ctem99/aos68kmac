@@ -18,8 +18,8 @@ static struct item items[ITEMS]; static volatile u32 it_in, it_out; static u32 g
 static struct hand { struct Message m; u32 n, late; struct item *it; } hand;
 static struct MsgPort *port, *back;
 static volatile u8 up, at, ready, opened, closing, shown;    /* how often the application has come up; it is at a request; its start is done; a program was launched; the end has begun; the screen is in front */
-static volatile u32 idle;
-static u8 active;
+static volatile u32 idle; static u32 quits;                  /* quits: how often the application was asked to go */
+static u8 active; static volatile u8 amiga;          /* the user has chosen the opener in the Mac's application menu */
 
 /* ---- the files */
 static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
@@ -212,29 +212,36 @@ void shell_gate(struct gate *g)
 	u32 *r = g->r; char b[64];
 	switch (g->op & 15) {
 	case 0:
+		if (r[0]) { quits++; mlog("shell: the opener quits\n"); break; }
 		if (at) result(LOST, 0, 0);               /* started again by the Mac OS, after an error of its own in the middle of a request */
-		if (up++) mlog("shell: the opener is up again\n"); else ready = 1;
-		if (up > 5) mac_stop("The program in the Finder's place ends again and again");
+		if (up++) mlog("shell: the opener is up again\n"); else { ready = 1; ext_up(); }
+		drives_idle(); pack3();
+		if (up > 5 + quits) mac_stop("The program in the Finder's place ends again and again");
 		break;
 	case 1: r[0] = next((struct request *)r[8]); break;
 	case 2: result(r[0], r[8], r[9]); break;
 	case 3: r[0] = it_in == it_out && say_in == say_out && !req; if (r[0]) closing = 1; break;
 	case 4: mac_name_to_latin((const u8 *)r[8] + 1, B(r[8]), b, sizeof b); r[0] = ci_eq(b, (s32)r[0] < 0 ? cur.path : r[0] < cn_n ? cn[r[0]] : ""); break;
 	case 5: idle++; break;
-	case 6: mac_end(E_QUIT, 0);
+	case 6: mac_end(r[0] ? E_RESTART : E_QUIT, 0);
+	case 7: windows_alive(r[8], r[0], r[9]); break;
+	case 9: amiga = 1; break;
+	case 8: windows_def(r[0], r[8]); break;
 	default: mac_stop("a gate word without a meaning");
 	}
 }
 
 /* ---- each tick, in the host process */
-static void show(void)
+void shell_show(void)
 {
 	shown = 1;
+	if (win_on) { windows_show(); return; }
 	if (!mac_window) return;
 	lc(IntuitionBase, -252, 0, 0, 0, 0, (u32)mac_window->WScreen, 0, 0, 0);
 	lc(IntuitionBase, -450, 0, 0, 0, 0, (u32)mac_window, 0, 0, 0);
 }
-static int window(void)                      /* has the running Mac program a window that is seen? WindowList; WindowRecord: visible 110, nextWindow 144 */
+void shell_front(void) { if (active && !shown) shell_show(); }      /* a requester of the program's comes up before it has a window */
+int shell_window(void)                      /* has the running Mac program a window that is seen? WindowList; WindowRecord: visible 110, nextWindow 144 */
 {
 	u32 w = L(mp_low + 0x9D6), i;
 	for (i = 0; i < 32 && !(w & 1) && w - ram_base < ram_size - 156; i++, w = L(w + 144)) if (B(w + 110)) return 1;
@@ -263,11 +270,12 @@ static const char *reason(struct say *s, u32 *a)
 }
 static void shell_tick(u32 n)
 {
+	if (amiga) { amiga = 0; if (mac_window) lc(IntuitionBase, -246, 0, 0, 0, 0, (u32)mac_window->WScreen, 0, 0, 0); }        /* ScreenToBack */
 	static u32 a[3], since; struct hand *h; u32 i;
-	if (!active) { if (n == 1) show(); return; }
+	if (!active) { if (n == 1) shell_show(); return; }
 	if (!ready) {                              /* the Shift key held while the Mac OS starts: no extensions (Operating System Utilities, "Start Manager") */
-		if (n % 5 == 0 && (u8)(in_h - in_t) < 32) { inq[in_h & 63].key = 1; inq[in_h & 63].code = 0x60; in_h++; }
-		if (n == 1800) { mlog("shell: the opener has not come up\n"); show(); }
+		if (ext_shift() && n % 5 == 0 && (u8)(in_h - in_t) < 32) { inq[in_h & 63].key = 1; inq[in_h & 63].code = 0x60; in_h++; }
+		if (n == 1800) { mlog("shell: the opener has not come up\n"); shell_show(); }
 	} else if (ready == 1) { ready = 2; mlog("shell: the opener is up, Ticks %d\n", L(mp_low + 0x16A)); inq[in_h & 63].key = 1; inq[in_h & 63].code = 0xE0; in_h++; }
 	while (port && (h = (void *)exec(-372, 0, 0, (u32)port, 0))) {
 		h->late = closing;
@@ -275,7 +283,7 @@ static void shell_tick(u32 n)
 		exec(-378, 0, 0, 0, (u32)h);
 	}
 	if (!opened) since = n;                    /* a requester of the Workbench's comes first, one that belongs to the Mac's screen after it is shown */
-	else if (!shown && !req && (window() || idle > 6 || n - since > 1200)) { mlog("shell: shown, %s, Ticks %d\n", window() ? "a window" : "no window", L(mp_low + 0x16A)); show(); }
+	else if (!shown && !req && (shell_window() || idle > 6 || n - since > 1200)) { mlog("shell: shown, %s, Ticks %d\n", shell_window() ? "a window" : "no window", L(mp_low + 0x16A)); shell_show(); }
 	if (req) { if ((s32)lc(IntuitionBase, -600, 0, 0, 0, 0, (u32)req, 0, 0, 0) != -2) { lc(IntuitionBase, -372, 0, 0, 0, 0, (u32)req, 0, 0, 0); req = 0; say_out++; } }
 	else if (say_in != say_out && (shown || !opened)) {
 		struct say *s = &says[say_out & 7]; static struct EasyStruct e = { sizeof e, 0, (UBYTE *)TITLE, 0, (UBYTE *)"OK" };

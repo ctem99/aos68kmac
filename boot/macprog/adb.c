@@ -51,10 +51,11 @@ static void input(void)
 	}
 	while (in_t != in_h) {
 		struct inp e = inq[in_t & 63]; in_t++;
-		if (e.key == 2) adb_send(3, e.code, 0x80);
+		if (e.key == 3) { MW(0x828) = MW(0x82C) = MW(0x830) = e.y; MW(0x82A) = MW(0x82E) = MW(0x832) = e.x; MB(0x8CE) = MB(0x8CF); }        /* MTemp, RawMouse, Mouse, CrsrNew */
+		else if (e.key == 2) adb_send(3, e.code, 0x80);
 		else if (ami2adb[e.code & 127] != 0xFF) adb_send(2, ami2adb[e.code & 127] | (e.code & 128), 0xFF);
 	}
 	mac_trap(t_DoVBLTask, 0, 0);               /* the vertical blank tasks of the display's slot, 0: the pointer is drawn in one (a display card's interrupt calls them) */
-	if (moved) screen_now();
+	if (moved && !win_on) screen_now();
 }
 void adb_gate(struct gate *g) { if (g->op & 15) { via_ack(2); input(); } else adb_op(g->r); }
