@@ -97,6 +97,10 @@
 #define MM_WT   0x01u            /* write-through: cells that must be in RAM at every moment */
 #define MM_NCS  0x41u            /* noncachable serialized: the tables (the table walk reads memory) */
 #define MM_WP   0x04u
+/* a protected page (chip.c prot_set): write protected, and marked in UR, bit 11, which the CPU leaves alone (M68040 UM 3.2.2.3:
+ * "These single bit fields are reserved for use by the user") */
+#define MM_UR   0x800u
+#define MM_PROT (MM_UR | MM_WP)
 /* The address field of every invalid descriptor (PDT/UDT 00): a physical page that nothing maps. MC68040 erratum 12
  * (NXP MC68040DE_D item 12: "MOVE16 write accesses to a memory page marked invalid may improperly invalidate a dirty
  * cache line"; workaround: "set the physical address field in all invalid MMU descriptors to a physical page which

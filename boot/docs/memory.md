@@ -25,7 +25,7 @@ ColdReboot and on the -kernel bench.
 | $DFE000, $DFD000, $DFC000 | writable aliases of the cells |
 | $DFA000 | page 0 |
 | $DFB000 | the cartridge's vector table |
-| $300000-$3FFFFF | the block at its own physical address (memmap.h MMX_VIEW; low placement, block below $A00000), with the attributes it has at $F00000; read only in the full tables |
+| $300000-$3FFFFF | the block at its own physical address (memmap.h MMX_VIEW; low placement, block below $A00000), with the attributes it has at $F00000; read only in the full tables, writes dropped and recorded ("Protected pages") |
 | $BFF000-$BFFFFF | a page of RAM in the block (cart/link.ld cia_none_page) |
 | every other page below 16 MB | the zero page: reads as 0, read only in the full tables; writes to it dropped by the cartridge (cart/chip.c) |
 
@@ -38,6 +38,36 @@ ColdReboot and on the -kernel bench.
 - Zero page: Kickstart's probes of the Gayle, clock and autoconfig addresses read zeros.
 - $BFF000-$BFFFFF is decoded by neither CIA (CIA-A is selected while A12 is low, CIA-B while A13 is low). A supervisor stack that reaches the page
   (Turrican 3 under WHDLoad 18.2, SSP $BFF008) takes exception frames there.
+
+### Protected pages
+
+Write protected in the full tables. A write by a program that has gone astray is dropped, in user and supervisor mode alike, and the program goes on.
+
+| Pages | Protected | Written rightly |
+|---|---|---|
+| Kickstart, $F80000-$FFFFFF; an extension ROM, $E00000-$E7FFFF | from the end of the resident init (vecs.c vecs_init, chip.c prot_set) to the next ColdReboot | before that by the port's changes of the copy, the Line-A sites the last of them; at a ColdReboot, which runs on the boot tables (cart.S goaway); by a Kickstart file, whose module lifts the protection first (kickfile/kickfile.c KfSwap) |
+| Cartridge, whole pages of code and constants, $F00000 up to the page in which its data begin (link.ld cart_data) | the same | the branch to Akiko in the access fault handler (chip.c prot_w) |
+| View of the block, $300000-$3FFFFF | always | by nothing |
+| Page 0, $0-$2F and $60-$BF: address 0, ExecBase, vectors | while the system runs | a vector: a word or long that leaves an even address in RAM or ROM there; 0 at address 0 |
+
+Not protected:
+
+| Memory | Reason |
+|---|---|
+| Cartridge data, from the page of cart_data on (that page's last code and constants too) | variables written at every tick |
+| Full tables, handoff page | descriptors changed at every trap; values of Mac.card and the drivers |
+| Rest of page 0 | nobody's: with a 68040 exec's chip memory list begins at $1000 (exec/coldstart.asm, LOWEST_USABLE_040), so no chip RAM in use shares the page. A program that writes there uses the page as its memory |
+| Page 0 of a program that has the machine | games, WHDLoad: a takeover (cartridge.md "Vector table and interrupts of programs"), INTENA's master bit clear, or IPL 7 |
+
+- "The system runs": INTENA's master bit set, the writer below IPL 7, no takeover (chip.c low_fault). exec's Alert clears the master bit before it writes 'HELP' to address 0.
+- Page 0 opens at a vector written rightly, at the first write into its rest, or, after a write dropped there, at the 64th; it is protected again at the next program's
+  start. While it is open nothing is dropped there.
+- Mark in the descriptor: W, and UR (bit 11), which "are reserved for use by the user" (M68040 User's Manual 3.2.2.3; memmap.h MM_PROT).
+- A MOVEM, MOVE16, TAS or CAS (on qemu every write) runs once, traced, with the scratch page in place of the protected one, a copy of it (chip.c void_fault). The handlers
+  lie in such pages themselves: the descriptor is changed as the last step before the instruction and put back before the handler's first (cart.S prot_go,
+  prot_v2, prot_v9).
+- User mode on tables of a program's own (Macintosh Software Support): its faults are its own (chip.c prot_seen).
+- Record: one entry of the crash report for a start, a line for each place (diagnostics.md "Machine reports"); console `[prot] write dropped: address ADDRESS, pc PC`.
 
 ### Addresses with nothing behind them
 
