@@ -14,6 +14,7 @@
 #include <intuition/intuitionbase.h>
 #include <intuition/screens.h>
 #include <intuition/imageclass.h>
+#include <intuition/pointerclass.h>
 #include <graphics/gfxbase.h>
 #include <graphics/layers.h>
 #include <graphics/view.h>
@@ -29,7 +30,7 @@ struct rect { s16 t, l, b, r; };
 struct mw {                               /* a window of the Mac's: as read (w: its record, 0: free) and as shown */
 	u32 w, zone;
 	struct rect s, c;                 /* structure and content region, global */
-	u8 framed, grow, close, zoom, hil, seen, z, dirty;
+	u8 framed, title_bar, grow, close, zoom, hil, seen, z, dirty;
 	struct Window *a;
 	s16 box[4];                       /* the Amiga window's left, top, width, height as last asked for */
 	s16 pend, ask;                    /* ticks: until our own change must be there; until the program must have answered the user's */
@@ -37,13 +38,13 @@ struct mw {                               /* a window of the Mac's: as read (w: 
 	char title[64], shown[64];
 };
 static struct mw win[WINS]; static struct mw *ord[WINS]; static u32 n_ord;          /* ord: from the front to the back, the Mac's order */
-static struct proc { u32 zone, stamp, n, w[WINS]; } proc[PROCS]; static u32 stamp;   /* a process's windows, from the front */
+static struct proc { u32 zone, stamp, n, dead, w[WINS]; } proc[PROCS]; static u32 stamp;   /* a process's windows, from the front */
 static struct Screen *scr; static struct MsgPort *port;
 static void *P96; static u32 planes, deep;
-static s32 ox, bl, bt, br, bb, bg;        /* the Amiga's x of the Mac's 0; the frame: left, top, right, bottom, bottom with a sizing gadget */
+static s32 ox, bl, bt, by, br, bb, bg;    /* the Amiga's x of the Mac's 0; the frame: left, top with and without a title, right, bottom, bottom with a sizing gadget */
 static u8 focus, fresh, down; static struct mw *front;
 static struct { u32 w; u8 var; } kind[WINS]; static u32 n_kind;                     /* the variant of each window of the standard definition */
-static u32 defs[2], def_old[2], n_msg;                       /* the two definitions that windows with a title bar have, handles: 'WDEF' 0 and 1; where they go on */
+static u32 defs[2], def_old[2], n_msg;                       /* the two definitions that windows with a title bar have, handles: 'WDEF' 0 and 1; where they go on, behind their first word: the Mac OS moves them */
 /* ---- what the user did, for the program */
 enum { W_ACT = 1, W_MOVE, W_SIZE, W_CLOSE, W_ZOOM };
 static struct want { u32 kind, w; s16 v, h, x, y; } wants[8]; static volatile u32 wa_in, wa_out; static volatile u8 wa_done; static u32 wa_t;
@@ -83,30 +84,31 @@ static void def_look(u32 i)               /* again when the Mac OS has read it a
 	u32 p = defs[i] ? ML(defs[i]) : 0, d, to = (u32)(mp_wins + (i ? 9 : 0));
 	if (!p || MW(p) == 0x4EF9) return;
 	if (MB(p) != 0x60 || (d = MB(p + 1)) < 4 || d & 0x80) { mlog("windows: definition %d at %x begins with %x\n", i, p, MW(p)); defs[i] = 0; return; }
-	def_old[i] = p + 2 + d;
+	def_old[i] = 2 + d;
 	MW(p) = 0x4EF9; MW(p + 2) = to >> 16; MW(p + 4) = to;
 	super(push_, 0);
-	mlog("windows: definition %d at %x goes on at %x\n", i, p, def_old[i]);
+	mlog("windows: definition %d at %x goes on at %x\n", i, p, p + def_old[i]);
 }
-void windows_def(u32 i, u32 h) { if (win_on && i < 2) { defs[i] = h; def_look(i); } }
+void windows_def(u32 i, u32 h) { static const u16 t_HNoPurge[] = { 0xA04A, 0x4E75 }; if (win_on && i < 2) { defs[i] = h; mac_trap(t_HNoPurge, h, 0); def_look(i); } }
 #define ROUND 16                          /* 'WDEF' 1, rDocProc: a title bar and round corners, whose size is the variant */
 static int titled(u32 var) { return !(var & ~12u) || var == 5 || var >= ROUND; }         /* documentProc 0, noGrow 4, zoom 8, both 12; movableDBoxProc 5 */
+static int framed(u32 var) { return titled(var) || var == 1 || var == 3; }           /* dBoxProc, altDBoxProc: the Amiga's border without a title */
 static void read_rect(u32 rgn, struct rect *r) { u32 p = ML(rgn); r->t = MW(p + 2); r->l = MW(p + 4); r->b = MW(p + 6); r->r = MW(p + 8); }
 static struct want *asked(u32 w) { struct want *q = &wants[wa_out & 7]; return wa_t && wa_in != wa_out && q->w == w ? q : 0; }
 static void wdef(struct gate *g, u32 which)
 {
-	u32 sp = g->r[15], param = ML(sp + 4), msg = MW(sp + 8), w = ML(sp + 10), var = MW(sp + 14) + which * ROUND, i, v = 0, wdef_old = def_old[which]; struct rect c; static struct rect s; struct want *q;
+	u32 sp = g->r[15], param = ML(sp + 4), msg = MW(sp + 8), w = ML(sp + 10), var = MW(sp + 14) + which * ROUND, i, v = 0, wdef_old = ML(defs[which]) + def_old[which]; struct rect c; static struct rect s; struct want *q;
 	for (i = 0; i < n_kind && kind[i].w != w; i++) ;
 	if (i < WINS) { kind[i].w = w; kind[i].var = var; if (i == n_kind) n_kind++; }
 	if (msg == 4 && i < n_kind) kind[i] = kind[--n_kind];                    /* wDispose */
 	g->pc = wdef_old;
-	if (!titled(var) || msg > 2) return;
+	if (!framed(var) || msg > 2) return;
 	if (msg == 1) {                           /* wHit */
 		s16 y = param >> 16, x = param;
 		read_rect(ML(w + 118), &c); read_rect(ML(w + 114), &s);
 		if (y >= c.t && y < c.b && x >= c.l && x < c.r) v = MB(w + 111) && !(var & ~8u) && y >= c.b - 15 && x >= c.r - 15 ? 3 : 1;
 		else if (y >= s.t && y < s.b && x >= s.l && x < s.r) {
-			v = 2;                    /* all of the frame is its title bar, but for what the Amiga's gadgets have said */
+			v = titled(var) ? 2 : 0;  /* all of the frame is its title bar, but for what the Amiga's gadgets have said */
 			if ((q = asked(w))) {
 				if (q->kind == W_CLOSE) v = 4;
 				if (q->kind == W_SIZE) v = 3;
@@ -123,7 +125,7 @@ static void wdef(struct gate *g, u32 which)
 		ML(t + 12) = 0; j[15] = t; mac_jsr(j, wdef_old);
 		read_rect(ML(w + 118), &c); s = c;
 		{ u32 a[2] = { ML(w + 118), (u32)&s }; mac_tool(mt_RectRgn, "ll", a, 0); }      /* no round corners */
-		s.t = c.t - bt; s.l = c.l - bl; s.b = c.b + (var & ~8u ? bb : bg); s.r = c.r + br;
+		s.t = c.t - (titled(var) ? bt : by); s.l = c.l - bl; s.b = c.b + (titled(var) && !(var & ~8u) ? bg : bb); s.r = c.r + br;
 		{ u32 a[2] = { ML(w + 114), (u32)&s }; mac_tool(mt_RectRgn, "ll", a, 0); }
 	}
 	tool_answer(g, 12, 4, v);
@@ -131,8 +133,8 @@ static void wdef(struct gate *g, u32 which)
 static void select_window(u32 w) { mac_tool(mt_SelectWindow, "l", &w, 0); }
 static void move_window(u32 w, s32 h, s32 v, int first) { u32 a[4] = { w, h, v, first }; mac_tool(mt_MoveWindow, "lwwb", a, 0); }
 /* the pointer: the program's shape is kept for the Amiga's, the Mac draws an empty one */
-static u8 shape[68]; static volatile u8 shape_new; static const u8 empty[68];
-static void take_shape(u32 a, u32 hot) { u32 i; for (i = 0; i < 64; i++) shape[i] = MB(a + i); for (i = 0; i < 4; i++) shape[64 + i] = MB(hot + i); shape_new = 1; }
+static u8 shapes[PROCS + 1][68]; static volatile u8 shape_new;            /* of each process; the one in front shows its own */ static const u8 empty[68];
+static void take_shape(u32 a, u32 hot) { u32 i, k; u8 *s; for (k = 0; k < PROCS && proc[k].zone != ML(0x2AA); k++) ; s = shapes[k]; for (i = 0; i < 64; i++) s[i] = MB(a + i); for (i = 0; i < 4; i++) s[64 + i] = MB(hot + i); shape_new = 1; }
 void windows_gate(struct gate *g)
 {
 	u32 n = g->op & 15, sp = g->r[15]; struct want *q; struct rect c;
@@ -172,7 +174,7 @@ void windows_idle(void)
 	if (!win_on || mp_srh & 7 || !MB(0x910) || MB(0x910) > 31 || (ML(0x904) == a5 && (s32)(ML(0x16A) - next_t) < 0)) return;       /* CurApName, CurrentA5, Ticks */
 	a5 = ML(0x904); next_t = ML(0x16A) + 15;
 	def_look(0); def_look(1);
-	tool_patch(patched, PATCHES, mp_wins, old);
+	tool_patch(patched, PATCHES, mp_wins, old); menus_idle();
 	for (i = 0; i < 68 && !MB(0x844 + i); i++) ;
 	if (i < 68) { u32 a = (u32)empty; take_shape(0x844, 0x844 + 64); mac_tool(mt_SetCursor, "l", &a, 0); }
 }
@@ -182,7 +184,7 @@ void windows_alive(u32 a, u32 n, u32 at)
 	u32 i, k;
 	for (i = 0; i < PROCS; i++) if (proc[i].zone) {
 		for (k = 0; k < n && proc[i].zone - ML(a + k * 8) >= ML(a + k * 8 + 4); k++) ;
-		if (k == n) { proc[i].zone = 0; proc[i].n = 0; }
+		if (k == n) { proc[i].n = 0; proc[i].dead = 1; }
 		else if (ML(a + k * 8) == at && proc[i].stamp != stamp) proc[i].stamp = ++stamp;
 	}
 }
@@ -201,8 +203,9 @@ static void look(void)
 		if (!w) return;
 		for (i = 0; i < PROCS && proc[i].zone; i++) ;
 		if (i == PROCS) return;
-		p = &proc[i]; p->n = 0; p->zone = zone; p->stamp = ++stamp;
+		p = &proc[i]; p->n = p->dead = 0; p->zone = zone; p->stamp = ++stamp;
 	}
+	if (p->dead) return;
 	for (i = w; i; i = L(i + 144)) if (!RAM(i) || ++n > WINS) return;
 	for (n = 0; w; w = L(w + 144)) {
 		struct rect s, c;
@@ -213,7 +216,7 @@ static void look(void)
 			if (i == WINS) return;
 			m = &win[i]; m->w = w; m->zone = zone; m->pend = m->ask = 0; m->title[0] = 0;
 			for (i = 0; i < n_kind && kind[i].w != w; i++) ;
-			m->framed = i < n_kind && titled(kind[i].var); m->grow = m->framed && !(kind[i].var & ~8u); m->zoom = m->framed && kind[i].var & 8; m->close = m->framed && B(w + 112);
+			m->framed = i < n_kind && framed(kind[i].var); m->title_bar = i < n_kind && titled(kind[i].var); m->grow = m->title_bar && !(kind[i].var & ~8u); m->zoom = m->title_bar && kind[i].var & 8; m->close = m->title_bar && B(w + 112);
 			m->s = s; m->c = c;
 		}
 		if (!same_rect(&s, &m->s) || !same_rect(&c, &m->c)) { m->s = s; m->c = c; fresh = 2; m->ask = 0; }
@@ -224,6 +227,7 @@ static void look(void)
 		p->w[n++] = w;
 	}
 	p->n = n;
+	menus_look(zone, L(mp_low + 0xA1C), (const u8 *)mp_low + 0x910);               /* MenuList */
 }
 /* the one order of all, and what is no window any more */
 static void order(void)
@@ -335,7 +339,37 @@ static void window_part(u32 k, s32 l, s32 t, s32 r, s32 b)
 	if (b > (s32)fb_h) b = fb_h;
 	if (l < r && t < b) part(k, 0, l, t, r, b);
 }
-static void show(u32 x, u32 y, u32 w, u32 h) { u32 k; if (fresh) return; for (k = 0; k < n_ord; k++) window_part(k, x, y, x + w, y + h); }
+/* a pop-up menu: the Mac's own call draws it into the picture, outside the windows. A window without a frame shows it while the call runs */
+static struct Window *pop; static struct rect pop_r;
+static void pop_draw(void) { blit(pop, pop_r.l, pop_r.t, pop_r.r - pop_r.l, pop_r.b - pop_r.t, 0, 0); }
+static void pop_tick(void)
+{
+	static struct rect was;
+	if (!popup) { if (pop) { intui(-72, 0, 0, (u32)pop, 0); pop = 0; fresh = 2; } pop_r.t = pop_r.l = 0x7FFF; pop_r.b = pop_r.r = 0; was = pop_r; return; }
+	if (pop_r.r <= pop_r.l) return;
+	if (!same_rect(&was, &pop_r)) {
+		was = pop_r;
+		if (pop) intui(-72, 0, 0, (u32)pop, 0);
+		struct TagItem t[] = { { WA_PubScreen, (u32)scr }, { WA_Left, pop_r.l + ox }, { WA_Top, pop_r.t }, { WA_Width, pop_r.r - pop_r.l }, { WA_Height, pop_r.b - pop_r.t }, { WA_Borderless, 1 }, { WA_SimpleRefresh, 1 },
+			{ WA_NoCareRefresh, 1 }, { WA_BackFill, 1 }, { WA_Activate, 0 }, { WA_RMBTrap, 1 }, { TAG_DONE, 0 } };
+		pop = (void *)intui(-606, 0, 0, 0, (u32)t);
+	}
+	if (pop) pop_draw();
+}
+static void show(u32 x, u32 y, u32 w, u32 h)
+{
+	u32 k;
+	if (popup) {
+		if (x + w > fb_w) w = fb_w - x;
+		if ((s16)x < pop_r.l) pop_r.l = x;
+		if ((s16)y < pop_r.t) pop_r.t = y;
+		if ((s16)(x + w) > pop_r.r) pop_r.r = x + w;
+		if ((s16)(y + h) > pop_r.b) pop_r.b = y + h;
+		return;
+	}
+	if (fresh) return;
+	for (k = 0; k < n_ord; k++) window_part(k, x, y, x + w, y + h);
+}
 static void whole(u32 k) { window_part(k, 0, 0, fb_w, fb_h); }
 
 /* ---- the Amiga windows */
@@ -346,7 +380,7 @@ static void place(const struct mw *m, s16 *b)
 {
 	s32 w = m->s.r - m->s.l, h = m->s.b - m->s.t, x = m->s.l + ox, y = m->s.t;
 	if (m->framed) {
-		s32 l = m->a ? m->a->BorderLeft : bl, t = m->a ? m->a->BorderTop : bt;
+		s32 l = m->a ? m->a->BorderLeft : bl, t = m->a ? m->a->BorderTop : m->title_bar ? bt : by;
 		x = m->c.l + ox - l; y = m->c.t - t;
 		w = m->c.r - m->c.l + l + (m->a ? m->a->BorderRight : br); h = m->c.b - m->c.t + t + (m->a ? m->a->BorderBottom : m->grow ? bg : bb);
 	}
@@ -365,19 +399,19 @@ static void open_window(struct mw *m)
 	z[0] = 0; z[1] = bt; z[2] = scr->Width; z[3] = scr->Height - bt;
 	struct TagItem t[] = { { WA_PubScreen, (u32)scr }, { WA_Left, b[0] }, { WA_Top, b[1] }, { WA_Width, b[2] }, { WA_Height, b[3] }, { WA_SimpleRefresh, 1 }, { WA_ReportMouse, 1 }, { WA_NewLookMenus, 1 },
 		{ WA_BackFill, 1 /* LAYERS_NOBACKFILL */ }, { WA_ScreenTitle, (u32)prog }, { WA_RMBTrap, 0 }, { WA_Activate, 0 }, { m->framed ? TAG_IGNORE : WA_Borderless, 1 },
-		{ m->framed ? TAG_MORE : TAG_DONE, 0 } };
+		{ m->title_bar ? TAG_MORE : TAG_DONE, 0 } };
 	struct TagItem f[] = { { WA_Title, (u32)m->shown }, { WA_DragBar, 1 }, { WA_DepthGadget, 1 }, { WA_CloseGadget, m->close }, { WA_SizeGadget, m->grow }, { WA_SizeBBottom, 1 }, { WA_MinWidth, 80 }, { WA_MinHeight, 50 },
 		{ WA_MaxWidth, 0xFFFF }, { WA_MaxHeight, 0xFFFF }, { m->zoom ? WA_Zoom : TAG_IGNORE, (u32)z }, { TAG_DONE, 0 } };
 	t[sizeof t / sizeof *t - 1].ti_Data = (u32)f;
 	if (!(m->a = (void *)intui(-606, 0, 0, 0, (u32)t))) { mlog("windows: a window of %d x %d could not be opened\n", b[2], b[3]); m->ask = 60; return; }
 	m->a->UserPort = port; m->a->UserData = (void *)m;
-	intui(-150, IDCMP_CLOSEWINDOW | IDCMP_CHANGEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_ACTIVEWINDOW | IDCMP_INACTIVEWINDOW | MENU_IDCMP, 0, (u32)m->a, 0);       /* ModifyIDCMP */
+	intui(-150, IDCMP_CLOSEWINDOW | IDCMP_CHANGEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_ACTIVEWINDOW | IDCMP_INACTIVEWINDOW | IDCMP_MENUPICK, 0, (u32)m->a, 0);       /* ModifyIDCMP */
 	for (i = 0; i < 4; i++) m->box[i] = (&m->a->LeftEdge)[i];
 	m->zoomed = m->a->Flags & WFLG_ZOOMED; m->pend = 0; m->ask = 0; fresh = 2;
-	if (m->framed && (m->a->BorderLeft != bl || m->a->BorderTop != bt || m->a->BorderRight != br || m->a->BorderBottom != (m->grow ? bg : bb)))
+	if (m->title_bar && (m->a->BorderLeft != bl || m->a->BorderTop != bt || m->a->BorderRight != br || m->a->BorderBottom != (m->grow ? bg : bb)))
 		mlog("windows: a frame of %d, %d, %d, %d, not %d, %d, %d, %d\n", m->a->BorderLeft, m->a->BorderTop, m->a->BorderRight, m->a->BorderBottom, bl, bt, br, m->grow ? bg : bb);
 	pointer_to(m->a);
-	menus_window(m->a, 1);
+	menus_window(m->a, m->zone, 1);
 	mlog("windows: %x \"%s\" at %d,%d, %d x %d, %s\n", m->w, m->title, b[0], b[1], b[2], b[3], m->framed ? "the Amiga's frame" : "its own frame");
 }
 /* a window with a port shared by all: its messages first (intuition.doc, CloseWindow) */
@@ -385,7 +419,7 @@ static void close_window(struct mw *m)
 {
 	struct Message *q, *n; struct Window *a = m->a;
 	if (!a) return;
-	menus_window(a, 0);
+	menus_window(a, m->zone, 0);
 	exec(-132, 0, 0, 0, 0);
 	for (q = (void *)port->mp_MsgList.lh_Head; (n = (void *)q->mn_Node.ln_Succ); q = n) if (((struct IntuiMessage *)q)->IDCMPWindow == a) { exec(-252, 0, 0, 0, (u32)q); exec(-378, 0, 0, 0, (u32)q); }      /* Remove, ReplyMsg */
 	a->UserPort = 0; intui(-150, 0, 0, (u32)a, 0);
@@ -394,18 +428,31 @@ static void close_window(struct mw *m)
 	intui(-72, 0, 0, (u32)a, 0); m->a = 0; fresh = 2;
 }
 /* the pointer's shape: the Mac's black is the Amiga pointer's dark colour, its white the light one */
-static u16 *sprite; static u8 blank;
-static void pointer_to(struct Window *a) { lc(IntuitionBase, -270, 16, 16, blank ? 0 : -(s32)shape[67] - 1, blank ? 0 : -(s32)shape[65], (u32)a, (u32)sprite, 0, 0); }
+static u16 *sprite; static u8 blank; static u32 pobj;
+static void pointer_to(struct Window *a)
+{
+	struct TagItem t[] = { { WA_Pointer, pobj }, { TAG_DONE, 0 } };
+	if (pobj) intui(-816, 0, 0, (u32)a, (u32)t);                              /* SetWindowPointerA */
+}
 static void pointer(void)
 {
-	u32 i, b = W(mp_low + 0x8D0) >> 15 || B(mp_low + 0x8D2);                  /* CrsrState below 0: hidden; CrsrObscure */
-	if (!shape_new && b == blank) return;
-	shape_new = 0; blank = b;
+	u32 i, k, f = PROCS, b = W(mp_low + 0x8D0) >> 15 || B(mp_low + 0x8D2), o = pobj; static u32 was = ~0u; const u8 *shape;       /* CrsrState below 0: hidden; CrsrObscure */
+	static struct BitMap bm = { 2, 16, 0, 2, 0 };
+	for (i = 0; i < PROCS; i++) if (proc[i].zone && (f == PROCS || proc[i].stamp > proc[f].stamp)) f = i;
+	if (!shape_new && b == blank && f == was) return;
+	shape_new = 0; blank = b; was = f; shape = shapes[f];
+	for (i = k = 0; i < 64; i++) k |= shape[i];
+	if (!k) return;                           /* none yet */
 	for (i = 0; i < 16; i++) {
 		u32 d = W(shape + i * 2), k = W(shape + 32 + i * 2);
-		sprite[2 + i * 2] = b ? 0 : k & ~d; sprite[3 + i * 2] = b ? 0 : k | d;
+		sprite[i] = b ? 0 : k & ~d; sprite[16 + i] = b ? 0 : k | d;
 	}
+	/* an object of pointerclass has the screen's own pixels; the former one goes when no window has it any more */
+	bm.Planes[0] = (u8 *)sprite; bm.Planes[1] = (u8 *)(sprite + 16);
+	{ struct TagItem t[] = { { POINTERA_BitMap, (u32)&bm }, { POINTERA_XOffset, -(s32)shape[67] }, { POINTERA_YOffset, -(s32)shape[65] }, { POINTERA_WordWidth, 1 }, { POINTERA_XResolution, POINTERXRESN_SCREENRES }, { POINTERA_YResolution, POINTERYRESN_SCREENRES }, { TAG_DONE, 0 } };
+	  if (!(pobj = lc(IntuitionBase, -636, 0, 0, 0, 0, 0, (u32)"pointerclass", (u32)t, 0))) { pobj = o; return; } }
 	for (i = 0; i < WINS; i++) if (win[i].a) pointer_to(win[i].a);
+	if (o) intui(-642, 0, 0, o, 0);             /* DisposeObject */
 }
 static void in_put(u32 key, u32 code, s32 x, s32 y) { struct inp *q; if ((u8)(in_h - in_t) >= 60) return; q = &inq[in_h & 63]; q->key = key; q->code = code; q->x = x < 0 ? 0 : x; q->y = y < 0 ? 0 : y; in_h++; }
 static s32 mx, my;
@@ -432,10 +479,10 @@ static void messages(void)
 		case IDCMP_ACTIVEWINDOW:
 			focus = 1;
 			if (!m->hil && !(x >= area(m)->l && x < area(m)->r && y >= area(m)->t && y < area(m)->b && u & 0x4000)) want(W_ACT, m, 0, 0, x, y);
-			menus_active(m->a, m->zone);
+			menus_active(m->a, m->zone, 1);
 			break;
 		case IDCMP_INACTIVEWINDOW:
-			focus = 0;
+			focus = 0; menus_active(0, 0, 0);
 			if (down) { in_put(2, 0x80, 0, 0); down = 0; }
 			for (i = 0x60; i < 0x68; i++) if (i != 0x62) in_put(1, i | 0x80, 0, 0);          /* the keys held */
 			break;
@@ -449,6 +496,8 @@ static void messages(void)
 		}
 	}
 }
+struct Window *windows_of(u32 zone, u32 i) { u32 k; for (k = 0; k < WINS; k++) if (win[k].a && win[k].zone == zone && !i--) return win[k].a; return 0; }
+void windows_click(s32 x, s32 y) { in_put(3, 0, x, y); in_put(2, 0, 0, 0); in_put(2, 0x80, 0, 0); in_put(3, 0, mx, my); }
 /* a visible place of a window's frame in the Mac's order, for a mouse-down there: x, y when it is one */
 static int in(const struct rect *r, s32 x, s32 y) { return y >= r->t && y < r->b && x >= r->l && x < r->r; }
 static int seen_at(const struct mw *m, s32 x, s32 y)
@@ -480,7 +529,7 @@ static void ask(void)
 	if (!m || (q->kind == W_ACT && m->hil) || !spot(m, &x, &y)) { if (m && !m->hil) mlog("windows: no visible place of %x\n", m->w); if (m) m->ask = 0; wa_out++; return; }
 	wa_done = 0; wa_t = 90;
 	mlog("windows: %d of %x at %d,%d\n", q->kind, q->w, x, y);
-	in_put(3, 0, x, y); in_put(2, 0, 0, 0); in_put(2, 0x80, 0, 0); in_put(3, 0, mx, my);
+	windows_click(x, y);
 }
 /* what the user has done to the Amiga windows, and the Mac's places on them */
 static void follow(struct mw *m)
@@ -525,8 +574,8 @@ static void restack(void)
 void windows_tick(u32 n)
 {
 	u32 i; struct mw *f = 0;
-	(void)n;
 	messages();
+	if (menus_tick(n)) { look(); order(); if (pic_rgb_new == 0) changes(show); return; }      /* Intuition waits for an answer: none of its calls */
 	look(); order(); ask();
 	for (i = 0; i < 33; i++) prog[i] = 0;
 	mac_name_to_latin((const u8 *)mp_low + 0x911, B(mp_low + 0x910) > 31 ? 31 : B(mp_low + 0x910), prog, sizeof prog);
@@ -534,9 +583,10 @@ void windows_tick(u32 n)
 		struct mw *m = &win[i];
 		if (!m->w) { close_window(m); continue; }
 		if (!m->a) { if (m->ask) m->ask--; else open_window(m); if (!m->a) continue; }
-		if (m->framed && differs(m->title, m->shown)) { title_new(m); lc(IntuitionBase, -276, 0, 0, 0, 0, (u32)m->a, (u32)m->shown, ~0u, 0); }          /* SetWindowTitles */
+		if (m->title_bar && differs(m->title, m->shown)) { title_new(m); lc(IntuitionBase, -276, 0, 0, 0, 0, (u32)m->a, (u32)m->shown, ~0u, 0); }          /* SetWindowTitles */
 		follow(m);
 	}
+	for (i = 0; i < PROCS; i++) if (proc[i].dead) { menus_look(proc[i].zone, 0, 0); proc[i].zone = proc[i].dead = 0; }        /* its windows are closed */
 	restack();
 	for (i = 0; i < n_ord && !f; i++) if (ord[i]->hil && ord[i]->a) f = ord[i];
 	if (f && f != front && focus) intui(-450, 0, 0, (u32)f->a, 0);                      /* ActivateWindow */
@@ -544,7 +594,8 @@ void windows_tick(u32 n)
 	pointer();
 	if (pic_rgb_new) colours();
 	changes(show);
-	if (fresh & 3) { for (i = 0; i < n_ord; i++) whole(i); fresh--; }
+	pop_tick();
+	if (!popup && fresh & 3) { for (i = 0; i < n_ord; i++) whole(i); fresh--; }
 }
 void windows_show(void) { focus = 1; front = 0; }
 
@@ -559,14 +610,14 @@ int windows_open(void)
 	P96 = (void *)exec(-552, 2, 0, 0, (u32)"Picasso96API.library");
 	if (P96 && !lc(P96, -84, id, 6, 0, 0, 0, 0, 0, 0)) { exec(-414, 0, 0, 0, (u32)P96); P96 = 0; }          /* p96GetModeIDAttr, P96IDA_ISP96 */
 	deep = P96 && planes > 8;
-	bl = s->WBorLeft; br = s->WBorRight; bb = bg = s->WBorBottom; bt = s->WBorTop + s->Font->ta_YSize + 1;
+	bl = s->WBorLeft; br = s->WBorRight; bb = bg = s->WBorBottom; by = s->WBorTop; bt = by + s->Font->ta_YSize + 1;
 	if ((di = (void *)intui(-690, 0, 0, (u32)s, 0))) {                                /* the sizing gadget's height, by its image */
 		struct TagItem t[] = { { SYSIA_Which, SIZEIMAGE }, { SYSIA_DrawInfo, (u32)di }, { SYSIA_Size, s->Flags & SCREENHIRES ? SYSISIZE_MEDRES : SYSISIZE_LOWRES }, { TAG_DONE, 0 } };
 		if ((im = (void *)lc(IntuitionBase, -636, 0, 0, 0, 0, 0, (u32)"sysiclass", (u32)t, 0))) { if (im->Height > bg) bg = im->Height; intui(-642, 0, 0, (u32)im, 0); }        /* NewObjectA, DisposeObject */
 		intui(-696, 0, 0, (u32)s, (u32)di);
 	}
 	ox = bl; fb_w = s->Width - bl - br; fb_h = s->Height - bb;
-	if (s->Width < 512 || s->Height < 342 || (!P96 && planes > 8) || !(port = (void *)exec(-666, 0, 0, 0, 0))) { windows_close(); return 0; }
+	if (s->Width < 512 || s->Height < 342 || (!P96 && planes > 8) || !(port = (void *)exec(-666, 0, 0, 0, 0)) || !menus_open(s)) { windows_close(); return 0; }
 	if (fb_w > 2048) fb_w = 2048;
 	fb_depth = planes > 4 ? 8 : planes > 2 ? 4 : planes;
 	if (fb_depth == 3) fb_depth = 4;
@@ -589,8 +640,11 @@ void windows_close(void)
 {
 	u32 i;
 	for (i = 0; i < WINS; i++) close_window(&win[i]);
+	popup = 0; pop_tick();
 	menus_close();
 	if (scr) { for (i = 0; i < pens_n; i++) gfx(-948, have[i], 0, (u32)scr->ViewPort.ColorMap, 0); pens_n = 0; }
+	if (pobj) intui(-642, 0, 0, pobj, 0);
+	pobj = 0;
 	if (tmp) gfx(-924, 0, 0, (u32)tmp, 0);
 	if (sprite) FreeMem(sprite, 72);
 	if (row) FreeMem(row, ROWS);

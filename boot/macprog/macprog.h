@@ -166,7 +166,7 @@ int changes_open(void); void changes_close(void);
 void changes(void (*show)(u32 x, u32 y, u32 w, u32 h)); /* host process */
 void pic_wrote(u32 a, u32 n);                            /* n bytes at a written by this program itself: any address */
 void pic_new(void);
-struct IntuiMessage; struct BitMap; struct Window;
+struct IntuiMessage; struct BitMap; struct Window; struct Screen;
 /* windows.c, instead of a screen of its own: win_on; its open says whether it is to be (0: a screen of its own). menus.c */
 extern u8 win_on;
 int windows_open(void); const char *windows_start(void); void windows_tick(u32 n), windows_close(void);
@@ -175,9 +175,11 @@ void windows_idle(void);                                 /* a program waits for 
 void windows_def(u32 i, u32 h), windows_alive(u32 a, u32 n, u32 at), windows_gate(struct gate *g), menus_gate(struct gate *g);
 void chunky_planar(const u32 *s, struct BitMap *b, u32 y, u32 n, u32 planes);         /* screen.c: n pixels, a byte each, into row y */
 void tool_answer(struct gate *g, u32 par, u32 res, u32 v), tool_patch(const u16 *traps, u32 n, const u16 *stubs, u32 *olds);
-int menus_message(struct IntuiMessage *q);               /* 1: it was the menus' */
-void menus_active(struct Window *a, u32 zone), menus_window(struct Window *a, int on), menus_close(void);
-#define MENU_IDCMP 0
+struct Window *windows_of(u32 zone, u32 i);              /* the Amiga windows of a process that have menus, from 0 on */
+void windows_click(s32 x, s32 y);                        /* a mouse-down and -up for the program, at a place of the Mac's */
+int menus_open(struct Screen *scr), menus_message(struct IntuiMessage *q), menus_tick(u32 n);        /* message: 1: it was the menus' */
+void menus_active(struct Window *a, u32 zone, int menus), menus_window(struct Window *a, u32 zone, int on), menus_look(u32 zone, u32 list, const u8 *name), menus_idle(void), menus_close(void);
+extern volatile u8 popup;
 /* input.c, windows.c, adb.c: key 1 a key (bit 7: up), 2 the button (bit 7: up), 3 the pointer's place at once, x, y; the pointer's place, in_move when it is new */
 extern struct inp { u8 key, code; u16 x, y; } inq[64];
 extern volatile u8 in_h, in_t, in_move; extern volatile u16 in_x, in_y;

@@ -96,6 +96,13 @@ mp_menus:
 	.irp	n, 0, 1
 	.word	0x7170+\n
 	.endr
+/* menus.c's input handler: a0 the events; d0 the events for the next handler */
+	.globl	mp_input
+mp_input:
+	move.l	%a0, -(%sp)
+	jsr	menus_input
+	addq.l	#4, %sp
+	rts
 /* Toolbox calls for gate.c's mac_tool: the parameters lie behind the return address */
 	.macro	TOOL name, trap
 	.globl	mt_\name
@@ -107,6 +114,7 @@ mt_\name:	move.l	(%sp)+, %a2
 	TOOL	SelectWindow, 0xA91F
 	TOOL	MoveWindow, 0xA91B
 	TOOL	SetCursor, 0xA851
+	TOOL	SystemMenu, 0xA9B5
 	.bss
 	.balign	4
 mp_old3:	.space	4
