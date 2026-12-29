@@ -25,13 +25,14 @@ u32 lcr(void *base, s32 lvo, const u32 *r);
 #define intui(o, d0, d1, a0, a1)  lc(IntuitionBase, o, d0, d1, 0, 0, a0, a1, 0, 0)
 #define gfx(o, d0, d1, a0, a1)    lc(GfxBase, o, d0, d1, 0, 0, a0, a1, 0, 0)
 u8 win_on;
+#define RAM(p) ((p) - ram_base < ram_size && !((p) & 1))
 #define WINS  64
 #define PROCS 16
 struct rect { s16 t, l, b, r; };
 struct mw {                               /* a window of the Mac's: as read (w: its record, 0: free) and as shown */
-	u32 w, zone;
+	u32 w, zone, zone_new;            /* zone: the program's heap zone; of a window that floats before all programs the one of the program in front */
 	struct rect s, c;                 /* structure and content region, global */
-	u8 framed, title_bar, grow, close, zoom, hil, seen, z, dirty;
+	u8 framed, title_bar, grow, close, zoom, floats, hil, seen, z, dirty;
 	struct Window *a;
 	s16 box[4];                       /* the Amiga window's left, top, width, height as last asked for */
 	s16 fix[2]; volatile u8 fixed;    /* 1: the Mac's window is to be moved, its content to this place: v, h */
@@ -91,7 +92,8 @@ static void def_look(u32 i)               /* again when the Mac OS has read it a
 	super(push_, 0);
 	mlog("windows: definition %d at %x goes on at %x\n", i, p, p + def_old[i]);
 }
-void windows_def(u32 i, u32 h) { static const u16 t_HNoPurge[] = { 0xA04A, 0x4E75 }; if (win_on && i < 2) { defs[i] = h; mac_trap(t_HNoPurge, h, 0); def_look(i); } }
+static void tree_find(void);
+void windows_def(u32 i, u32 h) { static const u16 t_HNoPurge[] = { 0xA04A, 0x4E75 }; if (win_on && i < 2) { defs[i] = h; mac_trap(t_HNoPurge, h, 0); def_look(i); tree_find(); } }
 #define ROUND 16                          /* 'WDEF' 1, rDocProc: a title bar and round corners, whose size is the variant */
 #define NOT_OURS 0x7F                     /* the Mac's own frame is wished for the program */
 static int titled(u32 var) { return var != NOT_OURS && ( !(var & ~12u) || var == 5 || var >= ROUND); }         /* documentProc 0, noGrow 4, zoom 8, both 12; movableDBoxProc 5 */
@@ -200,60 +202,119 @@ void windows_alive(u32 a, u32 n, u32 at)
 }
 
 /* ==== the host process ==== */
-#define RAM(p) ((p) - ram_base < ram_size && !((p) & 1))
 static const struct rect *area(const struct mw *m) { return m->framed ? &m->c : &m->s; }
 static int region(u32 h, struct rect *r) { u32 p; if (!RAM(h) || !RAM(p = L(h))) return 0; r->t = W(p + 2); r->l = W(p + 4); r->b = W(p + 6); r->r = W(p + 8); return r->b > r->t && r->r > r->l; }
 static int same_rect(const struct rect *a, const struct rect *b) { return a->t == b->t && a->l == b->l && a->b == b->b && a->r == b->r; }
-/* the window list of the process that runs just now. The Mac's code may stand in the middle of a change: then the list is left for the next tick */
-static void look(void)
+/* All windows of all programs hang in one tree of the System's (seen in 7.6.1): layers, which are window records too, windowPic (148) the first in the layer, nextWindow the next behind it,
+ * dataHandle (130) the layer it lies in, which tells a layer from a window. A program's layer lies in the program's own heap zone. A root has a layer for windows that float before all programs (Apple Guide, control strip), then one with a layer for each
+ * program, the front one first. So it holds what is in no program's WindowList, and the order of all. Looked for once, when the opener asks: the root that leads to the opener's own layer; without one the WindowList of
+ * the process that runs is read at each tick */
+static u32 root;
+static int leads(u32 in, u32 zone, u32 deep_)
 {
-	u32 zone = L(mp_low + 0x2AA), w = L(mp_low + 0x9D6), n = 0, i, h; struct proc *p = 0; struct mw *m;
-	if (!RAM(zone)) return;
-	for (i = 0; i < PROCS; i++) if (proc[i].zone == zone) p = &proc[i];
-	if (!p) {
-		if (!w) return;
-		for (i = 0; i < PROCS && proc[i].zone; i++) ;
-		if (i == PROCS) return;
-		p = &proc[i]; p->n = p->dead = 0; p->zone = zone; p->stamp = ++stamp;
+	u32 n, p;
+	for (n = 0, p = ML(in + 148); n < 64 && RAM(p); n++, p = ML(p + 144)) if (ML(p + 130) == in && ((p > zone && p < ML(zone)) || (deep_ && leads(p, zone, deep_ - 1)))) return 1;
+	return 0;
+}
+static void tree_find(void)
+{
+	u32 p = ML(0x2A6), e = RAM(p) ? ML(p) : 0, q;                             /* SysZone; a zone's first long: its end */
+	if (root || !RAM(e)) return;
+	for (; p + 176 < e; p += 2) {
+		if (MW(p + 108) != 8 || ML(p + 130) || ML(p + 144)) continue;
+		q = ML(p + 148);
+		if (!RAM(q) || ML(q + 130) != p || !leads(p, ML(0x2AA), 6)) continue;
+		root = p; break;
 	}
-	if (p->dead) return;
-	for (i = w; i; i = L(i + 144)) if (!RAM(i) || ++n > WINS) return;
-	for (n = 0; w; w = L(w + 144)) {
-		struct rect s, c;
-		if (!B(w + 110) || !region(L(w + 114), &s) || !region(L(w + 118), &c) || c.l >= (s32)fb_w || c.t >= (s32)fb_h || c.r <= 0 || c.b <= 0) continue;
-		for (m = 0, i = 0; i < WINS; i++) if (win[i].w == w) { m = &win[i]; break; }
-		if (!m) {
-			for (i = 0; i < WINS && (win[i].w || win[i].a); i++) ;
-			if (i == WINS) return;
-			m = &win[i]; m->w = w; m->zone = zone; m->fixed = 0; m->pend = m->ask = 0; m->title[0] = 0;
-			for (i = 0; i < n_kind && kind[i].w != w; i++) ;
-			m->framed = i < n_kind && framed(kind[i].var); m->title_bar = i < n_kind && titled(kind[i].var); m->grow = m->title_bar && !(kind[i].var & ~8u); m->zoom = m->title_bar && kind[i].var & 8; m->close = m->title_bar && B(w + 112);
-			m->s = s; m->c = c;
-		}
-		if (!same_rect(&s, &m->s) || !same_rect(&c, &m->c)) { m->s = s; m->c = c; fresh = 2; m->ask = 0; }
+	mlog("windows: the System's window tree %x\n", root);
+}
+static struct proc *proc_of(u32 zone, int make)
+{
+	u32 i; struct proc *f = 0;
+	for (i = 0; i < PROCS; i++) if (proc[i].zone == zone) return &proc[i]; else if (!proc[i].zone && !f) f = &proc[i];
+	if (!make || !f) return 0;
+	f->n = f->dead = 0; f->zone = zone; f->stamp = ++stamp;
+	return f;
+}
+/* a window as it is now; 0: not to be seen */
+static struct mw *take(u32 w, u32 zone, int floats)
+{
+	struct rect s, c; struct mw *m = 0; u32 i, h;
+	if (!B(w + 110) || !region(L(w + 114), &s) || !region(L(w + 118), &c) || c.l >= (s32)fb_w || c.t >= (s32)fb_h || c.r <= 0 || c.b <= 0) return 0;
+	for (i = 0; i < WINS; i++) if (win[i].w == w) { m = &win[i]; break; }
+	if (!m) {
+		for (i = 0; i < WINS && (win[i].w || win[i].a); i++) ;
+		if (i == WINS) return 0;
+		m = &win[i]; m->w = w; m->zone = m->zone_new = zone; m->floats = floats; m->hil = 0; m->fixed = 0; m->pend = m->ask = 0; m->title[0] = 0;
+		for (i = 0; i < n_kind && kind[i].w != w; i++) ;
+		m->framed = i < n_kind && framed(kind[i].var); m->title_bar = i < n_kind && titled(kind[i].var); m->grow = m->title_bar && !(kind[i].var & ~8u); m->zoom = m->title_bar && kind[i].var & 8; m->close = m->title_bar && B(w + 112);
+		m->s = s; m->c = c;
+	}
+	if (!same_rect(&s, &m->s) || !same_rect(&c, &m->c)) { m->s = s; m->c = c; fresh = 2; m->ask = 0; }
+	m->zone_new = zone;
+	h = L(w + 134);
+	if (m->framed && RAM(h) && (i = L(h)) - ram_base < ram_size) mac_name_to_latin((const u8 *)i + 1, B(i) > 62 ? 62 : B(i), m->title, sizeof m->title);
+	return m;
+}
+static struct mw *now_[WINS]; static u32 n_now, front_zone;
+/* the windows below a layer, from the front; 0: the Mac's code stands in the middle of a change, the tick after this one looks again */
+static int collect(u32 in, u32 zone, u32 deep_)
+{
+	u32 n, z, p, i; struct mw *m;
+	for (n = 0, p = L(in + 148); p; p = L(p + 144)) {
+		if (!RAM(p) || ++n > WINS) return 0;
+		if (L(p + 130) == in) {
+			for (z = 0, i = 0; i < PROCS; i++) if (proc[i].zone && p > proc[i].zone && p < L(proc[i].zone)) z = proc[i].zone;          /* a zone begins with its end */
+			if (z && !front_zone) front_zone = z;
+			if (deep_ && !collect(p, z, deep_ - 1)) return 0;
+		} else if (n_now < WINS && (m = take(p, zone, !zone))) { m->hil = B(p + 111) != 0; now_[n_now++] = m; }
+	}
+	return 1;
+}
+/* 1: now_ holds all windows in their order */
+static int look(void)
+{
+	u32 zone = L(mp_low + 0x2AA), w = L(mp_low + 0x9D6), n = 0, i; struct proc *p; struct mw *m;
+	if (!RAM(zone) || !(p = proc_of(zone, root || w))) return !root;
+	if (!p->dead) menus_look(zone, L(mp_low + 0xA1C), (const u8 *)mp_low + 0x910);                /* MenuList */
+	if (root) {
+		n_now = 0; i = front_zone; front_zone = 0;
+		if (!collect(root, 0, 6)) { front_zone = i; return 0; }
+		for (i = 0; i < n_now; i++) if (!now_[i]->zone_new) now_[i]->zone_new = front_zone;       /* what floats has the menus of the program in front */
+		if ((p = proc_of(front_zone, 0)) && p->stamp != stamp) p->stamp = ++stamp;
+		return 1;
+	}
+	if (p->dead) return 1;
+	for (i = w; i; i = L(i + 144)) if (!RAM(i) || ++n > WINS) return 1;
+	for (n = 0; w; w = L(w + 144)) if ((m = take(w, zone, 0))) {
 		if (B(w + 111) && !m->hil && p->stamp != stamp) p->stamp = ++stamp;
-		m->hil = B(w + 111) != 0;
-		h = L(w + 134);
-		if (m->framed && RAM(h) && (i = L(h)) - ram_base < ram_size) mac_name_to_latin((const u8 *)i + 1, B(i) > 62 ? 62 : B(i), m->title, sizeof m->title);
-		p->w[n++] = w;
+		m->hil = B(w + 111) != 0; p->w[n++] = w;
 	}
 	p->n = n;
-	menus_look(zone, L(mp_low + 0xA1C), (const u8 *)mp_low + 0x910);               /* MenuList */
+	return 1;
+}
+/* without the tree: the processes by the time each was in front */
+static void by_process(void)
+{
+	u32 i, k, last = ~0u; struct proc *p;
+	for (n_now = 0;;) {
+		for (p = 0, i = 0; i < PROCS; i++) if (proc[i].zone && proc[i].stamp < last && (!p || proc[i].stamp > p->stamp)) p = &proc[i];
+		if (!p) break;
+		last = p->stamp;
+		for (k = 0; k < p->n && n_now < WINS; k++) for (i = 0; i < WINS; i++) if (win[i].w == p->w[k]) { now_[n_now++] = &win[i]; break; }
+	}
 }
 /* the one order of all, and what is no window any more */
 static void order(void)
 {
-	u32 i, k, n = 0, last = ~0u; struct proc *p; struct mw *was[WINS]; u32 n0 = n_ord;
-	for (i = 0; i < WINS; i++) { was[i] = ord[i]; win[i].seen = 0; }
-	for (;;) {
-		for (p = 0, i = 0; i < PROCS; i++) if (proc[i].zone && proc[i].stamp < last && (!p || proc[i].stamp > p->stamp)) p = &proc[i];
-		if (!p) break;
-		last = p->stamp;
-		for (k = 0; k < p->n && n < WINS; k++) for (i = 0; i < WINS; i++) if (win[i].w == p->w[k]) { win[i].seen = 1; win[i].z = n; ord[n++] = &win[i]; break; }
-	}
-	n_ord = n;
+	u32 i;
+	if (!look()) return;
+	if (!root) by_process();
+	for (i = 0; i < WINS; i++) win[i].seen = 0;
+	if (n_now != n_ord) fresh = 2;
+	for (i = 0; i < n_now; i++) { if (ord[i] != now_[i]) fresh = 2; ord[i] = now_[i]; ord[i]->seen = 1; ord[i]->z = i; }
+	n_ord = n_now;
 	for (i = 0; i < WINS; i++) if (!win[i].seen) win[i].w = 0;
-	if (n != n0) fresh = 2; else for (i = 0; i < n; i++) if (ord[i] != was[i]) fresh = 2;
 }
 
 /* ---- drawing */
@@ -610,8 +671,8 @@ void windows_tick(u32 n)
 {
 	u32 i; struct mw *f = 0;
 	messages();
-	if (menus_tick(n)) { look(); order(); if (pic_rgb_new == 0) changes(show); return; }      /* Intuition waits for an answer: none of its calls */
-	look(); order(); ask();
+	if (menus_tick(n)) { order(); if (pic_rgb_new == 0) changes(show); return; }      /* Intuition waits for an answer: none of its calls */
+	order(); ask();
 	for (i = 0; i < 33; i++) prog[i] = 0;
 	mac_name_to_latin((const u8 *)mp_low + 0x911, B(mp_low + 0x910) > 31 ? 31 : B(mp_low + 0x910), prog, sizeof prog);
 	for (i = 0; i < WINS; i++) {
@@ -619,11 +680,16 @@ void windows_tick(u32 n)
 		if (!m->w) { close_window(m); continue; }
 		if (!m->a) { if (m->ask) m->ask--; else open_window(m); if (!m->a) continue; }
 		if (m->title_bar && differs(m->title, m->shown)) { title_new(m); lc(IntuitionBase, -276, 0, 0, 0, 0, (u32)m->a, (u32)m->shown, ~0u, 0); }          /* SetWindowTitles */
+		if (m->zone_new != m->zone) {             /* another program is in front: its menus for what floats */
+			menus_window(m->a, m->zone, 0); m->zone = m->zone_new; menus_window(m->a, m->zone, 1);
+			if (((struct IntuitionBase *)IntuitionBase)->ActiveWindow == m->a) menus_active(m->a, m->zone, 1);
+		}
 		follow(m);
 	}
 	for (i = 0; i < PROCS; i++) if (proc[i].dead) { menus_look(proc[i].zone, 0, 0); proc[i].zone = proc[i].dead = 0; }        /* its windows are closed */
 	restack();
-	for (i = 0; i < n_ord && !f; i++) if (ord[i]->hil && ord[i]->a) f = ord[i];
+	for (i = 0; i < n_ord && !f; i++) if (ord[i]->hil && ord[i]->a && !ord[i]->floats) f = ord[i];
+	for (i = 0; i < n_ord && !f; i++) if (ord[i]->a) f = ord[i]->hil ? ord[i] : 0;
 	if (f && f != front && focus) intui(-450, 0, 0, (u32)f->a, 0);                      /* ActivateWindow */
 	if (f) front = f;
 	pointer();
