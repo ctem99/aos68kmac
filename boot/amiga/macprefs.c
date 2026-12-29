@@ -291,8 +291,8 @@ static void page_system(void)
 	button(0, y, b, T_IMAGE, G_IMAGE, 0); x = b + 8; b = button_w(T_RESCAN); button(x, y, b, T_RESCAN, G_RESCAN, 0);
 	column(mem, 1, x + b + 24, y, 0, 0, 0); y += bh + 4;
 	if (!there(SET_EXTENSIONS)) return;
-	text(0, y, w, str[T_EXT], 0, attr); y += fh + 1;
 #ifdef HAVE_EXT
+	text(0, y, w, str[T_EXT], 0, attr); y += fh + 1;
 	if (!dry) exts_read();
 	g_ext = list(0, y, w, 3 + tall, &l_ext, G_EXT, line_ext); y += LIST_H(3 + tall) + 3;
 #endif
