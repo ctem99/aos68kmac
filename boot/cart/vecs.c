@@ -1141,6 +1141,7 @@ __attribute__((optimize("Os"))) void cop_go(u32 off)
 		if (ci_lc != 1) ci_go();
 	}
 	beam_live();
+	if (co) co->cw_line(0);
 out:
 	__asm__ volatile("move.w %0,%%sr" :: "d"(sr) : "memory");
 }

@@ -391,7 +391,7 @@ table", at address 0 as on a 68000.
     sprite's VSTOP came behind the comparison with the old value, and the sprite was a line late.
   - A WAIT for a place past $E2, which no line has, is met as the next line begins (cop_meet). Taken as met behind the line's end, Turrican 2's
     moves for its panel, WAIT $EB,$F0, came 12 colour clocks late.
-- Which list the copper runs, and from where (cart/vecs.c cop_st, cop_sl, ci_end, cop_go):
+- Which list the copper runs, and from where (cart/vecs.c cop_st, cop_s, ci_end, cop_go):
   - A list that goes on from frame to frame: the moves before its first WAIT, on lines 0 and 1, have the values the memory held as the frame began (cop_top; behind a
     render that the frame began in). The picture is drawn later in the frame, and a program that has changed them by then meant the next one:
     Shadow of the Beast's BPLCON1. The moves of the lines from there to the drawing have the values of the drawing.
@@ -410,9 +410,16 @@ table", at address 0 as on a 68000.
     come are not made (Worms' ends with the bitplane DMA off; its loader starts another list and writes DMACON behind it). The line is the
     handler's own where a long redraw made it late (chips/chips.c cw_line). A line above 20 (no picture there, no sprite fetched) counts as the frame's top: a program whose
     vertical blank handler strobes has the same list in each frame, whatever line it comes to.
-  - A strobe in the picture in each frame comes behind the redraw. One that came in two frames at the same line, 8 at most between them, is
-    expected there in the next: the list drawn goes on from that line with the second one (cop_jl); its moves that act wait for the strobe.
+  - A frame has a table of the CPU's strobes in the picture (cop_s: list, line, place on the line; 16 at most, the last place then has the last one). copper_run runs the frame's
+    list from the top to the first start's place, that one's list from there to the next, and so on (vAmigaTS Agnus/Copper/oldJump jump4: COPJMP1 at lines 100, 172 and
+    246). The acting moves (ci) have a mark at each start (CI_ST).
+  - Strobes in the picture mostly come behind the redraw. One that came in two frames at the same line, 8 at most between them, is
+    expected there in the next (chips/chips.c cw_line, cop_j; cart/vecs.c cop_next): it is in the table from the frame's beginning, its moves that act wait for the strobe, and 8 lines
+    behind its line without one it is taken out. It keeps its line when it is off by one, and gets another one after two strobes there.
     After 4 frames without one it is forgotten; fewer do not count, a long redraw can keep the program from its line for some frames. Without the module a strobe always counts from the top.
+  - A write of the CPU that follows a strobe at once has the start's line ("CPU writes at their line"), before the moves of the list started (oldJump jump5: COPJMP1, then COLOR00).
+  - The place on the line is copper cycle 29, behind the CPU's writes on it. A COPER handler's strobe on the line of the move that raised the interrupt has its place 12 cycles
+    behind that move, the 44 clocks of a 68000 to the handler's first instruction (M68000UM, table 8-15): before it the move ran again, and the interrupt with it.
   - With the copper's DMA off a start, by a frame's line 0 or by a strobe, waits for the DMA and is made with what the location
     register holds then; a DMA that was off and on again within the frame lets the copper go on where it stood (the photographs of
     vAmigaTS Agnus/Copper/lc lc1 to lc4, an A500 with ECS). From the start that waits on there is no list (cop_idle, cop_lc): the copper stands ([HRM] hard_2
@@ -494,7 +501,7 @@ table", at address 0 as on a 68000.
   COP1LC and COPJMP1 and at the end sets COP1LC back; with the pair's first half left out COP1LC pointed into nothing, the
   garbage there switched VERTB off, and about one start in four hung (test copdma, phase changed).
 - Copper list reuse (cart/vecs.c "Copper list reuse"): copper_run keeps the moves and ci moves of the last two lists it
-  read, each with its key (its address, COP2LC, the line it was started on, the strobe expected, BPLCON0, FMODE, DDFSTRT/STOP, DIWSTRT/STOP, DMACON's bitplane DMA bits, the
+  read, each with its key (its address, COP2LC, the number and a hash of the CPU's starts in the frame, BPLCON0, FMODE, DDFSTRT/STOP, DIWSTRT/STOP, DMACON's bitplane DMA bits, the
   chip set, COPCON's CDANG, the frame's lines and colour clocks) and the runs of bytes the copper read (up to 8: its start and each
   jump), and the renderer keeps its signatures of those moves with them. At every read the M-bit collector's user
   MBU_COP looks at the pages of the runs of the list with that key (below 2 MB of chip RAM also their mirrors), of both
@@ -891,6 +898,19 @@ table", at address 0 as on a 68000.
   unless a write raised it. Limits: behind a level 1 handler, and over code that itself runs at IPL 2 or more (a level 3 handler in
   which a level 6 handler raises level 4), the tick dispatches as before. On a Mac whose VIA2 timer flag does not come the
   switch stays off, with a line in the log. That the flag raises level 2 on the real Quadra is unverified; if it does not, the tick dispatches.
+- A program in STOP stands there until an interrupt of its own (cart/vecs.c "A program in STOP": stop_hold, stop_wake, stop_trace). M68000PM, STOP: it "stops the
+  fetching and executing of instructions. A trace, interrupt, or reset exception causes the processor to resume instruction execution". The
+  Mac's interrupts resume it too, 3,900 a second and more.
+  - An interrupt of the Mac's that dispatches nothing puts the program back on its STOP: PC of the frame less 4 (cart.S .Lheld, for VIA1, the SCC and macirq_hook).
+    The code is in STOP when a STOP lies before the PC and the frame's SR is the word it loads.
+  - The frame of a handler entered over a STOP has the PC behind it, as on the chips, and T1 set. A tick at the handler's RTE, before the next instruction, so
+    finds another SR than the STOP's, and the program goes on. The trace of that instruction takes T1 away (chip.c trace_c); an access fault, a Line-A site or
+    another exception of it does so before (acc_fault_c, cart.S .Lal_tr, vbr_common, exc_report). A BRA behind the STOP is carried out in the frame, without a trace: exec's idle loop.
+  - A loop that begins behind the STOP (a branch back to there within 64 words) is left to run on at a tick, as its first instruction cannot be told from the STOP's end.
+  - Limits: T1 is seen by a handler that reads the SR in its frame, and by a MOVE from SR behind the STOP. A program with a trace vector of its own whose handler goes back to another
+    place than the STOP's gets one trace.
+  - Measured (qemu, -icount): a loop with a STOP, 100 passes in 2 vertical blanks before, now 100 in 100; 11 lengths of a handler at IPL 7, 0.1 to 20 ms, 250 to 400 passes each with
+    a tick waiting at the RTE: none lost, none doubled.
 - Paula's channels run on the machine's clock, not at the sound chip's pace (cart/paula.c). Each has the output sample it has come to
   (22254.5 Hz). A write to $0A0-$0DA, DMACON, ADKCON or a clear in INTREQ first brings the channel, and those that modulate it, to the
   sample at which it comes, then takes effect; a copper's move has the time of its line. A channel's interrupt is raised when its own
@@ -1841,7 +1861,7 @@ The format (all values big-endian; offsets from the block's start, which is page
 | $27-$2B | cart/sav.c sv_chip: the disk hardware (cart/floppy/fd.h struct fdhw: lines, rotation, disk DMA), 30 bytes; for each drive motor, cylinder, head and /CHNG, 4 bytes. The disks in the drives are in no state | |
 | $2C | cart/sav.c sv_chip: the blit that waits for its DMA (cart/vecs.h struct blt): lines and words to be moved, the state, the time left | 12 |
 | $30-$42 | cart/vecs.c sv_vecs: the four CIA timers (running, count, latch), the two TODs (count, alarm, room, halt) and their read latch, CIA-A TOD's 50 Hz count, the ICR flags pending, masks, deliveries and the flags the read-clear stubs consumed, the E-clock's remainder and the counts not taken yet | |
-| $48-$5D | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, the list the copper runs, $5A: the line a strobe started it on, $5B: COP1LC as it began, $5C: COP2LC before the list's own move to it, $5D: a start that waits for the copper's DMA; the moves are parsed again from the list) | |
+| $48-$5F | cart/vecs.c sv_vecs: the beam (line in the frame, VIA time into it, line time, colour clocks a line, lines a field and of this frame, PAL, VARBEAMEN, long field, frame count, VERTB due, LOF) and the copper's place (COP1LC of the parsed list, moves parsed, the next move, the line behind the last one, its frame, the list the copper runs, $5A, $5E, $5F: the CPU's starts in the frame, their number, those that have come; $5B: COP1LC as it began, $5C: COP2LC before the list's own move to it, $5D: a start that waits for the copper's DMA; the moves are parsed again from the list) | |
 | $43, $44 | cart/m68k.c sv_m68k: the stubs of rewritten interrupt handlers ("68000 compatibility" below), 288 bytes, and their number: a program that has jumps to them, loaded after a restart, finds them | |
 | $60-$62 | cart/paula.c sv_paula: the four channels (DMA place and fraction, the buffer latched for after it, period, volume, the word in hand, the output sample each has come to), the ring of output samples, the output clock with its servo and the filters | |
 

@@ -1029,6 +1029,7 @@ static u32 lc_top(const struct cev *ev, u32 k, const u16 *r, u32 hs, u16 *c)
  * its own. A write off by a line or so from frame to frame (CW_FAR for a program that sees the beam move only with the ticks)
  * stays where it was. A COPER handler's write on the line of the move that raised the interrupt (CW_AFT) comes behind the copper's moves
  * of that line, so where the copper moves the same register there past the line's start it shows from the next line on.
+ * A write that follows a start of the copper by the CPU at once has the start's line (cw_line), before the moves of the list started.
  * A write whose line a long redraw hides is no evidence (cw_bad): a handler that finds VERTB and COPER both, and a program that goes on just after the redraw. A register without its writes is forgotten after CW_MISS / 4 frames,
  * CW_MISS when they were redrawn at length.
  * cw_merge sets the frame's top: what the registers held before the frame's own writes, or what the copper left in them when
@@ -1059,6 +1060,7 @@ static u8 cw_bl, cw_bc, cw_bb, cw_tol;          /* its level (1; 2: level 3; 0: 
 static u32 cw_bi;                               /* its first place in cw_f's list */
 static u16 cw_ix[512];                          /* a key's last place there */
 #define CW_AGE(f, t) (((f) << 11) + 2048 - (t))  /* of a cw_t, cw_tb or cw_bad, at the end of frame f (the count goes round) */
+static u16 cw_sl, cw_st2;                       /* the line of the copper's start that the CPU made last, 0: the frame's top; VIA T2 then */
 static u32 cw_lf, cw_jf;                        /* the last frame merged, the last judged */
 static u32 cw_top[512], cw_rt[512];             /* the frame's top; the last one known */
 static u32 cw_ps[256], cw_pe[256];              /* the palette as it came; as the copper leaves it */
@@ -1100,6 +1102,7 @@ static __attribute__((noinline)) void cw_start(int l3)
 			t = cw_l0 + (u16)(cw_t0 - bmc->t2()) / CW_LCK;
 			ln = t <= ln + CW_NEAR ? t : 0;         /* the frame before's */
 		}
+		if (cw_sl && (u16)(cw_st2 - bmc->t2()) < CW_GAP) ln = cw_sl;
 		if ((int)ln >= lo && (int)ln <= hi) {
 			const int aft = l3 && cw_l0 && ln == cw_l0;
 			if (c->fr != f) {
@@ -1130,6 +1133,8 @@ static int cw_line(struct cop_s *s)
 	struct cop_j *j = cc->cop_j, *b = 0, *o = j;
 	u32 ln = CW_BEAM, t = 0, f = *cc->ci_frame, at = CJ_MID;
 	int known = 1, i;
+	if (!s) { cw_st2 = bmc->t2(); return 0; }
+	cw_sl = 0;
 	if ((*(const u16 *)*cc->trap_fr & 0x0700) == 0x0300 && (cw_own || cw_l0 == CW_NOLN)) {
 		if (cw_l0 == CW_NOLN) known = 0;
 		else t = cw_l0 + (u16)(cw_t0 - bmc->t2()) / CW_LCK;
@@ -1152,6 +1157,7 @@ static int cw_line(struct cop_s *s)
 		b->was = (u16)ln;
 	}
 	b->fr = f; b->s.lc = s->lc;
+	cw_bl = 0; cw_sl = b->s.line;
 	*s = b->s;
 	return 1;
 }
