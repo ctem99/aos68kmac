@@ -48,7 +48,7 @@ static u32 ea(u32 mode, u32 reg, u32 size, u32 *pc)
 	}
 }
 static void gate_dead(void);
-void last_traps(void);
+static u32 again_n, again_pc, again_r[16];
 static void stop(struct frame *f) { mp_host = 1; SP = mp_hsp; f->pc = (u32)gate_dead; map_load(&mp_sys); }
 static void interrupt(struct frame *f)
 {
@@ -58,7 +58,7 @@ static void interrupt(struct frame *f)
 	mp_srh = 0x21; f->pc = L(mp_low + 0x64);
 	if (trap_n[3] < 4) mlog("interrupt at %x: to %x; 192.. %x %x %x, VBL queue %x %x, a7 %x\n", L(ha(SP + 2)), f->pc, ML(0x192), ML(0x196), ML(0x19A), ML(0x160), ML(0x164), SP);
 }
-/* tc_Launch, supervisor mode: a tick waits (host.c sets mp_pend and has made exec switch tasks by its own waking). The Mac's interrupt
+/* tc_Launch, supervisor mode: a tick waits (main.c sets mp_pend and has made exec switch tasks by its own waking). The Mac's interrupt
  * is put between the task's kept registers (exec Switch: below the user stack pointer d0-a6, SR, PC and the FPU's state down to tc_SPReg)
  * and its stack, as if the CPU had taken it there. While the Mac masks it or a gate runs it waits for trap_c. exec's own
  * exceptions (tc_ExceptCode) are no way: they come back through ExecBase at address 4, which is the Mac's */
@@ -124,6 +124,7 @@ static void gate_dead(void)
 {
 	last_traps();
 	mlog("last: vector %d at %x word %x; stack %x at %x vector %x\n", trap_last[0], trap_last[1], trap_last[2], dead[0], dead[1], dead[2] >> 2);
+	if (again_n > 200) mac_end(E_ERROR, trap_last[0] - 1);  /* the Mac's numbers: 1 a bus error, vector 2 */
 	mac_stop(dead[3] ? "the Mac's stack has left its memory" : "a fault in a gate");
 }
 /* the log: the last A-line words with the places they stood at */
@@ -150,7 +151,7 @@ void trap_c(u32 vec, struct frame *f)
 	f->sr &= 0x3FFF;
 	if (vec == 255 || (vec == 8 && privileged(f))) goto out;
 	if (vec == 10 && !mp_host && mp_polls > 3) {           /* low.S: a program that only asks for events: a gate that waits for the tick, then the word again */
-		op = 0x7172; f->pc -= 2; gate(f, op); mp_polls = 0; trap_n[7]++;
+		op = 0x7144; f->pc -= 2; gate(f, op); mp_polls = 0; trap_n[7]++;
 		return;
 	}
 	if (vec == 4) {
@@ -198,6 +199,15 @@ void trap_c(u32 vec, struct frame *f)
 		trap_n[6]++;
 		if (!n) { rom_wr = 1; rom_lend(L((u32)f + 0x14), 1); f->sr |= 0x8000; }
 		return;
+	}
+	if (vec <= 4 || vec == 8) {                             /* the same fault with the same registers, on the same stack or below its own frames: it comes back for ever */
+		u32 i;
+		if (again_pc != f->pc || SP > again_r[15]) again_n = 0;
+		for (i = 0; i < 15 && again_r[i] == R[i]; i++) ;
+		if (i < 15) again_n = 0;
+		for (i = 0; i < 16; i++) again_r[i] = R[i];
+		again_pc = f->pc;
+		if (++again_n > 200) { stop(f); return; }
 	}
 	if (vec == 2) {                                         /* an access fault: the whole frame of the 68040 for the Mac's handler */
 		u32 i, a = L((u32)f + 0x14);
