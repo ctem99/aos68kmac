@@ -9,6 +9,7 @@
 #include <intuition/screens.h>
 #include <graphics/gfx.h>
 #include <graphics/gfxbase.h>
+#include <graphics/videocontrol.h>
 #include "macprog.h"
 #define MIN_W 512                         /* the Macintosh's first screen, which programs count on */
 #define MIN_H 342
@@ -253,6 +254,11 @@ static const char *screen_start(void)
 	if (!scr) return "The screen for Macintosh programs could not be opened.";
 	if (!P96 && ((struct Library *)GfxBase)->lib_Version >= 39 && !(gfx(-960, 0, 12, (u32)scr->RastPort.BitMap, 0) & 8)) return "This screen mode cannot be drawn on.";      /* GetBitMapAttr BMA_FLAGS, BMF_STANDARD */
 	if (P96) gfx(-234, 255, 0, 0, (u32)&scr->RastPort);                     /* SetRast: black round a smaller picture (the Mac's last colour) */
+	else if (((struct Library *)GfxBase)->lib_Version >= 39) {              /* round the picture black as well, not its first colour, the Mac's white: an ECS or AGA chip set's blank border */
+		static struct TagItem v[] = { { VTAG_BORDERBLANK_SET, 0 }, { TAG_DONE, 0 } };
+		gfx(-708, 0, 0, (u32)scr->ViewPort.ColorMap, (u32)v);           /* VideoControl */
+		intui(-378, 0, 0, (u32)scr, 0); intui(-390, 0, 0, 0, 0);        /* MakeScreen, RethinkDisplay */
+	}
 	w[0].ti_Data = (u32)scr;
 	if (!(mac_window = (void *)intui(-606, 0, 0, 0, (u32)w))) return "The window for Macintosh programs could not be opened.";
 #ifdef DRAWTIME
