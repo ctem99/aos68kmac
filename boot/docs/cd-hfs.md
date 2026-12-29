@@ -244,7 +244,7 @@ and TD_GETGEOMETRY (diskimage.device's ICD0:).
 
 | | |
 |---|---|
-| File | out/macfs/MacFileSystem, 96,096 bytes, 87,764 in memory (release build); "Code size" below, memory.md "MacFileSystem per mount" |
+| File | out/macfs/MacFileSystem, 99,132 bytes, 90,548 in memory (release build); "Code size" below, memory.md "MacFileSystem per mount" |
 | Copies in memory | one for every mount ("Processes" below) |
 | Back ends for HFS+ and ISO 9660 | in separate load files ("Back ends loaded when used" below) |
 | Loading | from the disk; no part of it is in the cartridge |
