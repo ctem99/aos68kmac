@@ -67,7 +67,7 @@ Extra MacPrograms (install.md "Extras"). Source: ../macprog/. Icons and names of
 
 | Volume | Saved there |
 |---|---|
-| Documents | kept in the file SYS:Macintosh/Documents, an HFS volume of a quarter of the free space, 1 MB to 32.5 MB, made at the first start. The first save dialog of each program opens on it. On the Workbench as the volume Documents (DOC0:), read and written, while no Mac program runs |
+| Documents | kept in the file SYS:Macintosh/Documents, an HFS volume of a quarter of the free space, 1 to 16 MB, made at the first start. The first save dialog of each program opens on it. On the Workbench as the volume Documents (DOC0:), read and written, while no Mac program runs |
 | any other Mac volume | nothing: the change goes into a file of its own, SYS:Macintosh/Changes-<number>, and is seen by Mac programs alone. A message says so at the first save |
 
 Never written: hard drive partitions, CDs and image files of Mac volumes, the System Folder in use included; the Mac's parameter RAM.
