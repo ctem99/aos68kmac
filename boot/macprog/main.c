@@ -1,7 +1,7 @@
 /* This program's host process: a Mac OS in a task of its own beside AmigaOS's programs. The Mac's code runs on the CPU as it is, in user
  * mode (trap.c); this process does what needs AmigaOS. Here: the start, the memory, the two tasks, the tick, the end, the log; the rest is in the parts (macprog.h).
  * Usage: OpenMacProgram FILE ...: programs and documents of the Mac volumes, from the Shell or an icon; for tests alone or before them UNIT [SECONDS [UNIT2 [KEEP]]]:
- * the units of macscsi.device that hold the Mac volumes.
+ * the units of macscsi.device that hold the Mac volumes. OpenMacProgram COPY FILE TO: copy.c, without the Mac OS.
  * Ends: by the last program (shell.c), Ctrl-C, Ctrl Amiga Esc (input.c), the Mac's shutting down, restart or system error (gate.c), a fault that comes back (trap.c). */
 #include <exec/types.h>
 #include <dos/dosextens.h>
@@ -99,12 +99,14 @@ static void share_start(void)
 static u32 rdargs, wbmsg; static struct { char *files[33]; char names[32][256]; } *wb;
 static void parse(struct args *a, const char *arg)
 {
-	u32 *const n[] = { &a->unit, &a->secs, &a->unit2, &a->keep }, i, x; static u32 res[1]; struct WBStartup *w = (void *)wbmsg;
+	u32 *const n[] = { &a->unit, &a->secs, &a->unit2, &a->keep }, i, x, l; static u32 res[1]; struct WBStartup *w = (void *)wbmsg;
 	a->unit = 1; a->secs = a->unit2 = a->keep = a->test = 0; a->files = 0;
 	if (w) {
 		if (w->sm_NumArgs < 2 || !(wb = (void *)AllocMem(sizeof *wb, 0x10001))) return;
 		for (i = 1, x = 0; i < w->sm_NumArgs && x < 32; i++) {       /* 0 is this program */
 			if (!dos(-402, w->sm_ArgList[i].wa_Lock, (u32)wb->names[x], 256) || !dos(-882, (u32)wb->names[x], (u32)w->sm_ArgList[i].wa_Name, 256)) continue;     /* NameFromLock, AddPart */
+			/* the file's own name: an icon can have a shortened one (macfs/icons.c) */
+			if ((l = dos(-84, (u32)wb->names[x], -2, 0))) { dos(-402, l, (u32)wb->names[x], 256); dos(-90, l, 0, 0); }      /* Lock, NameFromLock, UnLock */
 			wb->files[x] = wb->names[x]; x++;
 		}
 		if (x) a->files = wb->files;
@@ -210,6 +212,7 @@ const char *error_name(u32 n)      /* the names of Inside Macintosh: Operating S
 	return n - 1 < sizeof t / sizeof *t ? t[n - 1] : n - 17 < 8 ? "Can't load package" : n == 25 ? "Out of memory" : n == 26 ? "Segment loader error" : n == 27 ? "File map destroyed" :
 		n == 28 ? "Stack overflow" : n == 41 ? "Finder not found" : n == 100 ? "Can't mount the startup volume" : "";
 }
+s32 mac_copy(void *sys, void *dosb, const char *from, const char *to);        /* copy.c */
 int mp_main(const char *arg, u32 len)
 {
 	u32 i, avail; const char *no = 0; struct args a;
@@ -221,6 +224,12 @@ int mp_main(const char *arg, u32 len)
 	DOSBase = (void *)exec(-552, 36, 0, 0, (u32)"dos.library"); IntuitionBase = (void *)exec(-552, 37, 0, 0, (u32)"intuition.library"); GfxBase = (void *)exec(-552, 37, 0, 0, (u32)"graphics.library");
 	if (!DOSBase || !IntuitionBase || !GfxBase) { no = ""; goto libs; }
 	parse(&a, arg);
+	if (!wbmsg && a.files && a.files[0] && a.files[1] && a.files[2] && !a.files[3] && L(a.files[0]) == 0x434F5059 && !a.files[0][4]) {      /* COPY file file */
+		i = mac_copy(SysBase, DOSBase, a.files[1], a.files[2]);
+		if (i) { dos(-474, i, (u32)"COPY", 0); no = ""; }                /* PrintFault */
+		parse_end();
+		goto libs;
+	}
 	my_req = 1u << lc(SysBase, -330, -1, 0, 0, 0, 0, 0, 0, 0);
 	port = (void *)exec(-666, 0, 0, 0, 0); tr = (void *)exec(-654, sizeof *tr, 0, (u32)port, 0);
 	if (!tr || lc(SysBase, -444, 0, 0, 0, 0, (u32)"timer.device", (u32)tr, 0, 0)) no = "There is no timer.device."; else timer = 1;

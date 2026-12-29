@@ -11,7 +11,10 @@
  *
  * Mac attributes: the resource fork of a file "name" is the file "name.rsrc" (not listed; found when no
  * object of that name exists). Type and creator are the comment "TTTT/CCCC" of a file without a comment of
- * its own, and a comment of that form set on a file sets them. */
+ * its own, and a comment of that form set on a file sets them.
+ *
+ * Icons: "name.info" of a Mac program or document is made when it is opened (icons.c); it is found and listed where no object of that
+ * name exists, and one that is made or renamed to the name takes its place. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -117,7 +120,7 @@ u32 parse_opts(const char *s, int *part)
 {
 	static const struct { const char *w; u32 f; } words[] = {
 		{ "WRITE", O_WRITE }, { "HFSFIRST", O_HFSFIRST }, { "LOWER", O_LOWER }, { "NORR", O_NORR }, { "NOJOLIET", O_NOJOLIET },
-		{ "QUIET", O_QUIET } };
+		{ "QUIET", O_QUIET }, { "NOICONS", O_NOICONS } };
 	u32 o = 0, i;
 	*part = 1;
 	while (s && *s) {
@@ -393,7 +396,25 @@ static void apply_meta(struct vol *v, struct ent *e, struct fsrec *r)
 	}
 }
 
-/* One name in a directory: the metadata file's name mapping, the back end, then the resource fork name.
+/* The icon file "name.info" of a file, found by look: the back end's own lookup, or back_lookup, which finds names that lost characters too */
+static int lookup_icon(struct vol *v, struct node *dir, struct fsdb *db, const char *name, struct ent *e,
+                       int (*look)(struct vol *, struct node *, const char *, struct ent *))
+{
+	char base[108];
+	struct fsrec *r;
+	int err, len = (int)strlen(name);
+	if (!v->ops->catalog || (v->opts & O_NOICONS) || len < 6 || !ci_eq(name + len - 5, INFO)) return E_NOTFOUND;
+	memcpy(base, name, (u32)len - 5); base[len - 5] = 0;
+	r = fsdb_by_aname(db, base);
+	memset(e, 0, sizeof *e);
+	if ((err = look(v, dir, r ? r->nname : base, e))) return err;
+	if (r) strcpy(e->name, r->aname);
+	if (!icon_wanted(v, e)) return E_NOTFOUND;
+	v->base = *e;
+	return icon_ent(e);
+}
+
+/* One name in a directory: the metadata file's name mapping, the back end, then the resource fork name and the icon's.
  * meta: LK_META = with the AmigaDOS attributes; LK_NEWFORK = "name.rsrc" also names a resource fork that is
  * still empty (a file made new, or deleted) */
 #define LK_META    1
@@ -402,11 +423,18 @@ static int lookup_ent(struct vol *v, struct node *dir, const char *name, struct 
 {
 	struct fsdb *db;
 	struct fsrec *r;
-	int err, len;
+	int err, len, seen;
+	char real[108];
 	if (!dir->isdir) return E_WRONGTYPE;
 	if (ci_eq(name, FSDB_NAME)) return E_NOTFOUND;
 	db = fsdb_get(v, dir);
+	if (!(seen = seen_icon(v, dir->id, name, e)) || seen == E_WAIT) return seen;
+	if (!seen_real(v, dir->id, name, real)) return lookup_ent(v, dir, real, e, meta);
 	r = fsdb_by_aname(db, name);
+	memset(e, 0, sizeof *e);
+	/* the icon of a name that lost no characters is found without a listing of the directory */
+	if (!r && (len = (int)strlen(name)) > 5 && ci_eq(name + len - 5, INFO) && (v->noinfo == dir->id || v->ops->lookup(v, dir, name, e) == E_NOTFOUND) &&
+	    (!(err = lookup_icon(v, dir, db, name, e, v->ops->lookup)) || err == E_WAIT)) return err;
 	memset(e, 0, sizeof *e);
 	err = back_lookup(v, dir, r ? r->nname : name, e);
 	if (err == E_NOTFOUND && (len = (int)strlen(name)) > 5 && ci_eq(name + len - 5, RSRC)) {
@@ -423,6 +451,21 @@ static int lookup_ent(struct vol *v, struct node *dir, const char *name, struct 
 			e->fork = 1; e->size = e->rsize;
 			e->prot = r ? r->mode : e->prot;
 			return 0;
+		}
+	}
+	if (err == E_NOTFOUND && (!(len = lookup_icon(v, dir, db, name, e, back_lookup)) || len == E_WAIT)) return len;
+	if (err == E_NOTFOUND && seen == E_NODIR && v->ops->catalog && sys_shorticons()) {
+		/* a name that a listing showed for a longer one */
+		len = (int)strlen(name);
+		if (len > 5 && ci_eq(name + len - 5, INFO)) len -= 5;
+		if (len > ICON_NAME - 4 && len <= ICON_NAME) {
+			struct ent *list;
+			if ((len = vfs_list(dir, &list)) == E_WAIT) return len;
+			if (!len) {
+				vfs_freelist(list);
+				if (!(len = seen_icon(v, dir->id, name, e)) || len == E_WAIT) return len;
+				if (!seen_real(v, dir->id, name, real)) return lookup_ent(v, dir, real, e, meta);
+			}
 		}
 	}
 	if (!err && (meta & LK_META)) apply_meta(v, e, r ? r : fsdb_by_nname(db, e->name));
@@ -516,6 +559,7 @@ int vfs_stat(struct node *n, struct ent *e)
 	if ((err = v->ops->stat(v, n, e))) return err;
 	strcpy(e->name, n->name);
 	e->fork = n->fork;
+	if (n->fork == FORK_ICON) { strcpy(e->name, n->name); e->name[strlen(e->name) - 5] = 0; return icon_ent(e); }
 	if (n->fork) e->size = e->rsize;
 	if (!n->parent) { strcpy(e->name, v->name); return 0; }
 	if (n->parent) {
@@ -544,6 +588,63 @@ static int list_add(void *ctx, const struct ent *e)
 	return 0;
 }
 
+#define FLAG_INITED 0x0100              /* Finder flag hasBeenInited, bit 8: the Finder has placed the folder (Macintosh Toolbox Essentials, "File Information Record") */
+#define FLAG_CUSTOM 0x0400
+
+/* The entry of its icon file stands before each file and drawer that gets one (a program that deletes a listing's names one by one, with the next in hand
+ * already, finds both), unless the directory has one of that name. Where a directory holds icon
+ * files of its own, a drawer without one that no Mac's Finder has placed stays without: an Amiga system on a Mac volume has such drawers (C, S, Libs). */
+static int list_icons(struct vol *v, struct node *dir, struct ent **list)
+{
+	struct ent *head = *list, *e, *i, **pp, **infos = 0;
+	u32 n = 0, k;
+	int err = 0, cut = sys_shorticons();
+	if (!v->ops->catalog || (v->opts & O_NOICONS)) return 0;
+	for (k = 0; k < 2; k++) {                          /* the names that end in ".info": counted, then kept */
+		if (k && (!n || !(infos = malloc(n * sizeof *infos)))) { err = n ? E_NOMEM : 0; break; }
+		for (n = 0, e = head; e; e = e->next) {
+			u32 l = (u32)strlen(e->name);
+			if (l > 5 && ci_eq(e->name + l - 5, INFO)) { if (k) infos[n] = e; n++; }
+		}
+	}
+	v->noinfo = n || err ? 0 : dir->id;
+	if (!err) err = seen_new(v, dir->id);
+#define WANTED(e) (icon_wanted(v, e) && !(n && (e)->isdir && !((e)->fflags & FLAG_INITED)))
+	for (e = head; e && !err; e = e->next) if (e->isdir && !(e->fflags & FLAG_CUSTOM) && WANTED(e)) {
+		const u8 *b;
+		err = sys_drawer(1, &b, &k);
+		break;
+	}
+	for (pp = list; (e = *pp) && !err; pp = &e->next) {
+		if (!WANTED(e)) continue;
+		icons_seen(v, dir, e);
+		if (!(i = malloc(sizeof *i))) { err = E_NOMEM; break; }
+		*i = *e;
+		if ((err = icon_ent(i))) { free(i); break; }
+		for (k = 0; k < n && !ci_eq(infos[k]->name, i->name); k++) ;
+		if (k < n) { free(i); continue; }
+		if (cut && strlen(e->name) > ICON_NAME) {
+			struct ent *o;
+			char name[ICON_NAME + 1];
+			u32 t = ICON_NAME, no = 1;
+			memcpy(name, e->name, ICON_NAME);
+			do {
+				while (t && name[t - 1] == ' ') t--;
+				name[t] = 0;
+				if (no > 1) snprintf(name + t, 6, "~%u", no);
+				for (o = head; o && !ci_eq(o->name, name); o = o->next) ;
+				if (t > ICON_NAME - 4) t = ICON_NAME - 4;
+			} while ((o || !seen_real(v, dir->id, name, 0)) && ++no < 1000);
+			err = seen_add(v, e, name);
+			strcpy(i->name, name); strcat(i->name, INFO);
+		} else err = seen_add(v, e, 0);
+		i->next = e;
+		*pp = i;
+	}
+	free(infos);
+	return err;
+}
+
 /* Snapshot of a directory with the AmigaDOS attributes of every entry */
 int vfs_list(struct node *dir, struct ent **list)
 {
@@ -561,8 +662,16 @@ int vfs_list(struct node *dir, struct ent **list)
 	if (err) { vfs_freelist(l.head); return err; }
 	db = fsdb_get(v, dir);
 	for (e = l.head; e; e = e->next) apply_meta(v, e, fsdb_by_nname(db, e->name));
+	if ((err = list_icons(v, dir, &l.head))) { vfs_freelist(l.head); return err; }
 	*list = l.head;
 	return 0;
+}
+
+/* The last lock on a directory is given back: what its listing left behind goes */
+void vfs_left(struct node *dir)
+{
+	if (dir->isdir && dir->vol->noinfo == dir->id) dir->vol->noinfo = 0;
+	if (dir->isdir && dir->vol->seen && !seen_dir(dir->vol, dir->id)) seen_drop(dir->vol);
 }
 
 void vfs_freelist(struct ent *list)
@@ -582,13 +691,16 @@ int vfs_open(struct node *n, int write, struct ofile **of)
 	if (!LIVE(v) || n->gone) return E_NOTMOUNTED;
 	if (n->isdir) return E_WRONGTYPE;
 	if (write && !v->rw) return E_WRPROT;
-	if ((err = vfs_stat(n, &e))) return err;
+	if (n->fork == FORK_ICON) e.prot = 0;
+	else if ((err = vfs_stat(n, &e))) return err;
 	if (e.prot & P_READ) return E_READPROT;
 	if (write && (e.prot & P_WRITE)) return E_WRITEPROT;
 	if (!(f = calloc(1, sizeof *f))) return E_NOMEM;
-	if ((err = v->ops->open(v, n, &f->fh))) { free(f); return err; }
+	if (n->fork == FORK_ICON) err = icon_make(n, &f->fh, &f->size);
+	else err = v->ops->open(v, n, &f->fh);
+	if (err) { if (n->fork == FORK_ICON) free(f->fh); free(f); return err; }
 	f->n = node_ref(n);
-	f->write = (u8)((e.prot & P_WRITE) ? 0 : 1);
+	f->write = (u8)((e.prot & P_WRITE) || n->fork == FORK_ICON ? 0 : 1);
 	*of = f;
 	return 0;
 }
@@ -599,7 +711,10 @@ s32 vfs_read(struct ofile *f, void *buf, u32 len, int *err)
 	s32 n;
 	*err = 0;
 	if (!LIVE(v) || f->n->gone) { *err = E_NOTMOUNTED; return -1; }
-	n = v->ops->read(v, f->n, f->fh, f->pos, buf, len, err);
+	if (f->n->fork == FORK_ICON) {
+		n = f->pos >= f->size ? 0 : len > f->size - f->pos ? (s32)(f->size - f->pos) : (s32)len;
+		memcpy(buf, (u8 *)f->fh + f->pos, (u32)n);
+	} else n = v->ops->read(v, f->n, f->fh, f->pos, buf, len, err);
 	if (n > 0) f->pos += (u32)n;
 	return n;
 }
@@ -624,6 +739,7 @@ int vfs_size(struct ofile *f, u32 *size)
 	struct ent e;
 	int err;
 	if (!LIVE(f->n->vol) || f->n->gone) return E_NOTMOUNTED;
+	if (f->n->fork == FORK_ICON) { *size = f->size; return 0; }
 	memset(&e, 0, sizeof e);
 	if ((err = f->n->vol->ops->stat(f->n->vol, f->n, &e))) return err;
 	*size = f->n->fork ? e.rsize : e.size;
@@ -648,7 +764,8 @@ void vfs_close(struct ofile *f)
 {
 	struct node *n = f->n;
 	struct vol *v = n->vol;
-	if (LIVE(v) && !n->gone) {
+	if (n->fork == FORK_ICON) free(f->fh);
+	else if (LIVE(v) && !n->gone) {
 		v->ops->close(v, n, f->fh);
 		if (f->changed && n->parent && !n->parent->gone) {
 			struct fsdb *db = fsdb_get(v, n->parent);
@@ -669,6 +786,8 @@ static int writable_dir(struct node *dir)
 	if (!LIVE(v) || dir->gone) return E_NOTMOUNTED;
 	if (!dir->isdir) return E_WRONGTYPE;
 	if (!v->rw) return E_WRPROT;
+	v->noinfo = v->base.id = 0;                       /* a change follows */
+	seen_drop(v);
 	return 0;
 }
 
@@ -683,6 +802,7 @@ int vfs_create(struct node *dir, const char *leaf, struct node **out)
 	if ((err = writable_dir(dir))) return err;
 	if (!*leaf || ci_eq(leaf, FSDB_NAME)) return E_BADNAME;
 	err = lookup_ent(v, dir, leaf, &e, LK_META | (v->ops->settype ? LK_NEWFORK : 0));
+	if (!err && e.fork == FORK_ICON) err = E_NOTFOUND;
 	if (err && err != E_NOTFOUND) return err;
 	if (!err) {
 		void *fh = 0;
@@ -720,6 +840,7 @@ int vfs_mkdir(struct node *dir, const char *leaf, struct node **out)
 	if ((err = writable_dir(dir))) return err;
 	if (!*leaf || ci_eq(leaf, FSDB_NAME)) return E_BADNAME;
 	err = lookup_ent(v, dir, leaf, &e, 0);
+	if (!err && e.fork == FORK_ICON) err = E_NOTFOUND;
 	if (!err) return E_EXISTS;
 	if (err != E_NOTFOUND) return err;
 	v->dirty = 1;
@@ -749,6 +870,7 @@ int vfs_delete(struct node *dir, const char *leaf)
 	int err;
 	if ((err = writable_dir(dir))) return err;
 	if ((err = lookup_ent(v, dir, leaf, &e, LK_META))) return err;
+	if (e.fork == FORK_ICON) return 0;                 /* a made icon goes with its file */
 	if (e.prot & P_DELETE) return E_DELPROT;
 	if ((n = node_find(v, e.id, e.fork)) && (n->shared || n->excl || n->refs > 0)) return E_INUSE;
 	if (!e.fork && (n = node_find(v, e.id, 1)) && n->refs > 0) return E_INUSE;
@@ -793,6 +915,7 @@ int vfs_rename(struct node *dir, const char *leaf, struct node *ndir, const char
 	if ((err = lookup_ent(v, dir, leaf, &e, LK_META))) return err;
 	if (e.fork) return E_WRONGTYPE;
 	err = lookup_ent(v, ndir, nleaf, &d, 0);
+	if (!err && d.fork == FORK_ICON) err = E_NOTFOUND;
 	if (err && err != E_NOTFOUND) return err;
 	if (!err && (d.id != e.id || d.fork)) return E_EXISTS;
 	if (e.isdir) for (n = ndir; n; n = n->parent) if (n->id == e.id) return E_INUSE;
@@ -823,9 +946,9 @@ int vfs_rename(struct node *dir, const char *leaf, struct node *ndir, const char
 		if (two) fsdb_stale(v, ndir, nleaf);
 		return err;
 	}
-	for (fork = 0; fork < 2; fork++) if ((n = node_find(v, e.id, fork))) {
+	for (fork = 0; fork <= FORK_ICON; fork++) if ((n = node_find(v, e.id, fork))) {
 		strcpy(n->name, ne.name);
-		if (fork) strcat(n->name, RSRC);
+		if (fork) strcat(n->name, fork == 1 ? RSRC : INFO);
 		memcpy(n->key, ne.key, sizeof n->key);
 		n->p1 = ne.p1; n->p2 = ne.p2;
 		if (n->parent != ndir) { struct node *old = n->parent; n->parent = node_ref(ndir); node_put(old); }
@@ -902,6 +1025,7 @@ int vfs_setdate(struct node *dir, const char *leaf, u32 mtime)
 	int err;
 	if ((err = writable_dir(dir))) return err;
 	if ((err = lookup_ent(v, dir, leaf, &e, 0))) return err;
+	if (e.fork == FORK_ICON) return 0;
 	v->dirty = 1;
 	return v->ops->setdate(v, dir, &e, mtime);
 }
@@ -1051,6 +1175,9 @@ void vol_unmount(struct vol *v)
 	for (n = v->nodes; n; n = n->next) n->gone = 1;
 	for (i = 0; i < NFSDB; i++) fsdb_drop(&v->fsdb[i]);
 	v->nexact = v->exact_next = 0;
+	icons_free(v);
+	seen_drop(v);
+	v->noinfo = v->base.id = 0;
 	for (i = 0; i < NCHUNK; i++) { free(v->ch[i].buf); v->ch[i].buf = 0; }
 	if (v->root) { n = v->root; v->root = 0; node_put(n); }
 }
