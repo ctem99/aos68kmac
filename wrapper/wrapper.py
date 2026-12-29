@@ -275,6 +275,7 @@ def qemu_args(model, rom, image, cd=None, qemu=QEMU, floppy=None, drive=None):
             '-device', 'scsi-hd,scsi-id=%d,drive=hd0' % hd, '-drive', 'if=none,id=hd0,file=%s,format=raw' % name(image)]
     if floppy: args += ['-device', 'scsi-hd,scsi-id=%d,drive=fd0' % fd, '-drive', 'if=none,id=fd0,file=%s,format=raw' % name(floppy)]
     if cd: args += ['-device', 'scsi-cd,scsi-id=%d,drive=cd0' % disc, '-drive', 'if=none,id=cd0,file=%s,format=raw,media=cdrom,readonly=on' % name(cd)]
+    if sys.platform == 'darwin': args += ['-display', 'cocoa,zoom-to-fit=on']      # the picture fills the window at any size
     return args
 
 

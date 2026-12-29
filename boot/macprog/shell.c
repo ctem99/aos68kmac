@@ -33,7 +33,8 @@ static u32 unit_of(u32 lock)
 		if (L(d + 8) != task || (s = L(d + 28)) < 64 || s >> 30) continue;
 		n = L(s * 4 + 4) * 4;                   /* fssm_Device, a BCPL string */
 		for (s *= 4, u = 0; u < 14 && B(n + 1 + u) == m[u]; u++) ;
-		u = u == 14 && B(n) >= 14 ? L(s) : NO_UNIT;
+		if (u == 14 && B(n) >= 14) u = L(s);
+		else for (m = KEPT "/Documents", u = 0; ; u++) if (!m[u]) { u = B(n) == u ? DOCS_UNIT : NO_UNIT; break; } else if (B(n + 1 + u) != m[u]) { u = NO_UNIT; break; }
 		break;
 	}
 	dos(-660, 5, 0, 0);
@@ -64,7 +65,7 @@ static void add(const char *name)            /* from the current directory */
 	if (dos(-402, lock, (u32)i->path, sizeof i->path)) { mlog("to open: %s, unit %d\n", i->path, i->unit); it_in++; }
 	dos(-90, lock, 0, 0);
 }
-u32 shell_unit(u32 i) { return i < it_in ? items[i].unit : NO_UNIT; }
+u32 shell_unit(u32 i) { return i < it_in && items[i].unit != DOCS_UNIT ? items[i].unit : NO_UNIT; }
 
 /* a second start: its files go to the first. 1: taken */
 #define NAME "OpenMacProgram"

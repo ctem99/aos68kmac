@@ -244,7 +244,7 @@ and TD_GETGEOMETRY (diskimage.device's ICD0:).
 
 | | |
 |---|---|
-| File | out/macfs/MacFileSystem, 96,096 bytes, 87,764 in memory (release build); "Code size" below, memory.md "MacFileSystem per mount" |
+| File | out/macfs/MacFileSystem, 99,132 bytes, 90,548 in memory (release build); "Code size" below, memory.md "MacFileSystem per mount" |
 | Copies in memory | one for every mount ("Processes" below) |
 | Back ends for HFS+ and ISO 9660 | in separate load files ("Back ends loaded when used" below) |
 | Loading | from the disk; no part of it is in the cartridge |
@@ -303,6 +303,17 @@ FileSystem = L:MacFileSystem, Device, Unit, GlobVec = -1, Control = options:
 | QUIET | a disk without a volume for the handler, or one that cannot be read, counts as no disk and gets no icon: for a drive that another filesystem has too (floppy.md "The Mac's floppy drive") |
 | NORR, NOJOLIET | Rock Ridge names, Joliet names not used |
 | PART=n | the n-th Apple_HFS partition of a disk opened by SCSI ID (units 0-6); 1 = the first |
+
+A Device with a path in it is an image file (macfs/filedev.c), a bare volume or a disk with a partition map, read and written through its filesystem:
+
+| Subject | Behaviour |
+|---|---|
+| Example | macprog/DOC0: `Device = "SYS:Macintosh/Documents"`, `Control = "HFSFIRST WRITE"`, the volume Documents of the Mac programs |
+| Path | absolute, up to 50 characters; Unit and Flags are not used |
+| File absent, or open elsewhere for writing alone | an empty drive |
+| Lock | the file is open for the handler alone while its disk is in the drive; Inhibit(drive, TRUE) takes the disk out and closes the file, Inhibit(drive, FALSE) looks for it again |
+| Journal, the file's name with ".journal" (macprog/journal.h) | blocks that a stop kept from their places are written there before the first read |
+| File on a volume of this handler | refused: empty drive |
 
 ### Volumes and names
 
