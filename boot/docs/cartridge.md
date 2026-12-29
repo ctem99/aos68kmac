@@ -756,6 +756,7 @@ table", at address 0 as on a 68000.
   | MOVEC URP, SRP | $FFC, $FFD | the same |
   | RESET with JMP (A0) behind it in one long | $FFA (MOVEC A0) | the restart code of the Hardware Reference Manual: goaway, as a jump to the ROM's start |
 
+  A MOVEC of the MMU's registers with "MMUK" before it stays ("A task's own exceptions").
   Before a program's first write the MMU registers read as the CPU's own. MMUSR, CACR and the stack pointers are not touched.
 - Where they are looked for: 96 KB on each side of an address of the program's code, once for each address and program start, at
   most 8 addresses. The addresses: where a program goes on in supervisor mode through exec's Supervisor or SuperState (its code is
@@ -1148,6 +1149,22 @@ the program's stack) instead of the write trap's access fault (format 7, 60 byte
   With the Kickstart range check and the d16(As) form, a program's site costs
   four instructions more (2.82 and 4.85 us); a Kickstart site skips the set. The figures of a real 68040
   are to be measured.
+
+### A task's own exceptions
+
+A program may mark its code for the cartridge with a long; without the mark nothing changes. Both marks are for a program that runs another system's code
+in a task (../macprog).
+
+| Mark | Place | Effect |
+|---|---|---|
+| "TRAP" ($54524150) | the long before the task's tc_TrapCode | every exception of the task in user mode goes to exec's handler, and so to tc_TrapCode: no instruction is carried out for a 68000 program, no address without memory is answered, no report is written. Not for a PC in $F00000-$FFFFFF: Kickstart's sites and the cartridge |
+| "MMUK" ($4D4D554B) | in the 96 bytes before a MOVEC of URP, SRP, TC, ITT0, ITT1, DTT0, DTT1 | the instruction is not rerouted ("Rerouted instructions"). The program leaves supervisor mode and every other task the cartridge's tables: it changes them in tc_Launch and tc_Switch |
+
+- Vectors 4, 8 and 10 (illegal instruction, privilege violation, A-line word) come thousands of times a second in such a task. vecs.c exc_report finds the mark at the first
+  exception (own_take), and vbr.c own_on puts own_ill, own_priv and own_aline (cart.S OWNTASK) into the three slots. They compare ExecBase, ThisTask and tc_TrapCode with the
+  values kept and go to exec's handler. The first such exception of another task puts the usual entries back (own_off).
+- Cost without such a task (qemu -icount, HWProbe SPEED, 2026-12-29): Line-A sites, trapped writes and the tick as before; an A-line word that is no site, with
+  a program's own handler, 7.26 us against 7.10 us. The same figures were measured beside a running task of this kind.
 
 ### c2p shortcut
 
