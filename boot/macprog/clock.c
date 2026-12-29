@@ -37,10 +37,11 @@ static void *TimerBase;
 static u32 eclock(void) { struct EClockVal e; lc(TimerBase, -60, 0, 0, 0, 0, (u32)&e, 0, 0, 0); return e.ev_lo; }      /* ReadEClock */
 /* The time of the accesses to VIA1. The Time Manager reads timer 2, works and sets it again, all interrupts masked, and takes the time in between for a few
  * microseconds; with an exception for each access it is a hundred times that and would be lost each time. So the clock stands still for a stretch between two
- * privileged instructions (trap_n[0]) with interrupts masked, for 64 accesses at most: a loop that waits for the timer goes on */
+ * privileged instructions (trap_n[0]) in a handler or with interrupts masked, for 64 accesses at most: a loop that waits for the timer goes on */
 static u32 clk, clk_n, clk_at;
 extern u32 trap_n[8];                     /* trap.c */
 static u32 fresh(void) { clk_n = 0; return clk = eclock(); }
+static void section(void) { if (!(mp_srh & 7) || clk_at != trap_n[0] || ++clk_n > 64) { fresh(); clk_at = trap_n[0]; } }
 static u32 t2_ran(void) { return (unsigned long long)(clk - V.t0) * e_via >> 16; }
 static u32 flags(void)
 {
@@ -115,10 +116,19 @@ static void page(u32 pg, u32 d)
  * units of 16 ticks, a2 the Time Manager's variables: 8 the time so far, 12 how late it is. The Mac's code goes on at the address given back: the status register out of d3, RTS */
 u32 clock_set(void)
 {
-	u32 a2 = mp_regs[10], n = mp_regs[2] & 0xFFFF;
-	if (!n) { n = 2; ML(a2 + 12) += 2; }
-	ML(a2 + 8) += n;
-	V.latch = n << 4; via_write(9, n >> 4);
+	u32 a2 = mp_regs[10], n = mp_regs[2] & 0xFFFF, left; u16 d1, d3 = mp_regs[3]; s32 x;
+	/* the ROM's measure of its own work (a2 + 4, at its start, against timer 1) is taken out again: no time passes here in between */
+	d3 = (d3 & 0xFF00) | ((d3 - MB(a2 + 4)) & 0xFF);
+	section(); left = V.t2 - t2_ran();
+	for (;;) {                             /* as the ROM does it: d3 what is over of the reading, with the length of its own work */
+		d1 = d3; ML(a2 + 8) += n;
+		d3 = (d3 & 0xFF00) | ((d3 - left) & 0xFF);
+		if ((x = (s32)(n << 4 & 0xFFFF) - d3) > 0) break;
+		d3 += x; d1 = (d1 & 0xFF00) | ((d1 - d3) & 0xFF);
+		n = (u16)(MW(a2 + 6) - x) >> 4;
+		ML(a2 + 12) += n; d3 = d1;
+	}
+	V.latch = x; via_write(9, x >> 8);
 	return ROM_AT + 0xB0A8;
 }
 static u32 page_shut(u32 pg) { page(pg, 0); return 0; }
@@ -161,7 +171,7 @@ int chip_fault(u32 f)
 	u32 a = L(f + 0x14), o = (a - IO_AT) & 0x1FFFF, i, n = 0, w = !(W(f + 12) & 0x100);
 	if (a - IO_AT >= IO_SIZE || closed(o) == ~0u) return 0;
 	chip_n[0]++;
-	if ((mp_srh & 7) != 7 || clk_at != trap_n[0] || ++clk_n > 64) { fresh(); clk_at = trap_n[0]; }
+	section();
 	if (w) for (i = 0; i < 3; i++) {
 		u32 s = W(f + so[i]), b = L(f + ao[i]), d = L(f + dt[i]);
 		if (!(s & 0x80) || b - IO_AT >= IO_SIZE || closed((b - IO_AT) & 0x1FFFF) == ~0u) continue;
@@ -209,7 +219,7 @@ void clock_ask(void)
 	for (i = 0; i < REQS; i++) if (asked[i]) { if ((s32)(ends[i] - t - left) <= 20) return; } else k = i;
 	if (k == REQS) return;                                /* the first of them to end asks again (clock_due) */
 	ends[k] = t + left; asked[k] = 1; chip_n[3]++;
-	req[k]->tr_node.io_Command = TR_ADDREQUEST; req[k]->tr_time.tv_secs = 0; req[k]->tr_time.tv_micro = left * 1000 / (e_hz / 1000);
+	req[k]->tr_node.io_Command = TR_ADDREQUEST; req[k]->tr_time.tv_secs = 0; req[k]->tr_time.tv_micro = left * 1000 / (e_hz / 1000) + 3;      /* not too early: it would be asked twice */
 	req[k]->tr_node.io_Flags = 0;
 	lc(req[k]->tr_node.io_Device, -30, 0, 0, 0, 0, 0, (u32)req[k], 0, 0);
 }
