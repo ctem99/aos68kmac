@@ -1140,7 +1140,7 @@ static int cw_line(struct cop_s *s)
 		else t = cw_l0 + (u16)(cw_t0 - bmc->t2()) / CW_LCK;
 		ln = t <= ln + CW_NEAR ? t : 0;
 	} else if (CW_HID()) known = 0;
-	if (!known) ln = s->line;
+	if (!known && !(ln = s->line)) return -1;
 	if (ln < CJ_TOP) return 0;
 	if (known && t && t == ln && ln == cw_l0 && (at = s->at + CJ_LAT) < CJ_MID) at = CJ_MID;
 	if (at > 110) at = 110;

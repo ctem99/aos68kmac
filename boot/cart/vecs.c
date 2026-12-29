@@ -986,6 +986,7 @@ static __attribute__((noinline, optimize("Os"))) void con3_see(void)
 	if (in_render) con3_t = t;
 	else if (t - con3_t >= CON3_GAP) { con3_p = 0; CW(0x106) = CON3_KEPT(con3_v, CR(0x106)); }
 }
+extern u8 beam_rd; extern u32 beam_lag;
 static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 {
 	int any = 0, re = 0;
@@ -995,7 +996,7 @@ static __attribute__((noinline, optimize("Os"))) void ci_apply(u32 v)
 		const struct cim *m = &ci[ci_next];
 		u16 r = m->reg, w;
 		if (CI_REG(*m) == CI_ST && m->at >= cop_sd) {          /* the strobe has not come */
-			if (in_render || v <= m->line + COP_JN) break;
+			if (in_render || v <= m->line + COP_JN + (beam_rd ? beam_lag / 50 : 0)) break;      /* nor has a program behind the beam read its line */
 			cop_del(cop_sd); copper_run();
 			continue;
 		}
@@ -1115,6 +1116,7 @@ __attribute__((optimize("Os"))) void cop_go(u32 off)
 {
 	const int on = (dmacon & 0x0280) == 0x0280, dma = !off;
 	struct cop_s s, *t;
+	int v;
 	u16 sr;
 	__asm__ volatile("move.w %%sr,%0\n\tori.w #0x0700,%%sr" : "=d"(sr) :: "memory");
 	if (off) beam_live(); else off = cop_idle;
@@ -1122,7 +1124,11 @@ __attribute__((optimize("Os"))) void cop_go(u32 off)
 	cop_idle = 0;
 	s.lc = (CRL(0x080 + 2 * (off & 2)) & ~1u) | (off >> 1 & 1);
 	s.line = cop_sd < cop_sn ? cop_s[cop_sd].line : 0; s.at = cop_at_c;
-	if (!co || !co->cw_line(&s)) {               /* the frame's top */
+	v = co ? co->cw_line(&s) : 0;
+	/* hidden by a redraw, and the list that runs already: a program that waits for its line is behind the beam (beam_lag), the moves
+	 * the beam has passed are made and not made again */
+	if (v < 0 && s.lc == (cop_sd ? cop_s[cop_sd - 1].lc : cop_st)) goto out;
+	if (v <= 0) {                                /* the frame's top */
 		cop_st = s.lc & ~1u; cop_1 = CRL(0x080); cop_2 = 0;
 		if (cop_sd) { cop_sn = cop_sd = 0; ci_lc = 1; }
 		ci_next = ci_done = 0;

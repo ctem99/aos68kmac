@@ -208,7 +208,7 @@ struct ch_ops {
 	const struct evl *(*cw_merge)(const struct cev *ev, unsigned int nev, unsigned short *r);      /* the copper's moves with the CPU's among them, r and
 	                                                 * the palette as at the frame's top; 0: the copper's alone, nothing changed */
 	int (*cw_line)(struct cop_s *s);                /* a strobe of the copper is at work: its line and place into s, which has the list, the line of the one
-	                                                 * expected next (0: none) and the place of the move that raised COPER last; 0: the frame's top.
+	                                                 * expected next (0: none) and the place of the move that raised COPER last; 0: the frame's top; -1: hidden by a redraw.
 	                                                 * No s: the strobe is through (a write that follows at once has its line) */
 	void (*cw_back)(void);                          /* after it, before the lines are drawn: the cells and the palette as they are now */
 

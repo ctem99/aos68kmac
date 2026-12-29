@@ -417,6 +417,8 @@ table", at address 0 as on a 68000.
     expected there in the next (chips/chips.c cw_line, cop_j; cart/vecs.c cop_next): it is in the table from the frame's beginning, its moves that act wait for the strobe, and 8 lines
     behind its line without one it is taken out. It keeps its line when it is off by one, and gets another one after two strobes there.
     After 4 frames without one it is forgotten; fewer do not count, a long redraw can keep the program from its line for some frames. Without the module a strobe always counts from the top.
+  - A strobe just behind a redraw that hid its line is the one expected next; with none expected it starts its list at the frame's top, and changes nothing when that list runs already.
+    An expected start waits longer by beam_lag for a program that waits for its line by reads of the beam.
   - A write of the CPU that follows a strobe at once has the start's line ("CPU writes at their line"), before the moves of the list started (oldJump jump5: COPJMP1, then COLOR00).
   - The place on the line is copper cycle 29, behind the CPU's writes on it. A COPER handler's strobe on the line of the move that raised the interrupt has its place 12 cycles
     behind that move, the 44 clocks of a 68000 to the handler's first instruction (M68000UM, table 8-15): before it the move ran again, and the interrupt with it.
