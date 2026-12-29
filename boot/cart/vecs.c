@@ -1128,7 +1128,7 @@ __attribute__((optimize("Os"))) void cop_go(u32 off)
 		ci_next = ci_done = 0;
 	} else {
 		cop_jc = 5;
-		if (dma) {                               /* what ran before stopped with the DMA */
+		if (dma || cop_sd == CJ_N) {             /* what ran before stopped with the DMA; or more than the table holds: from here on alone */
 			cop_keep(s.line);
 			while (cop_sd) { cop_del(0); cop_sd--; ci_lc = 1; }
 			if (cop_st) { cop_st = 0; ci_lc = 1; }
@@ -1136,7 +1136,6 @@ __attribute__((optimize("Os"))) void cop_go(u32 off)
 		while (cop_sd < cop_sn && cop_s[cop_sd].line + COP_JN < s.line) { cop_del(cop_sd); ci_lc = 1; }     /* did not come */
 		if (cop_new) { const u8 n = cop_new; cop_keep(s.line); cop_new = n; }
 		cop_kl = s.line;
-		if (cop_sd == CJ_N) cop_sn = --cop_sd;   /* more than the table holds: the last one's place */
 		t = &cop_s[cop_sd];
 		if (cop_sd == cop_sn || t->line > s.line + COP_JN) { cop_ins(cop_sd, &s); ci_lc = 1; }
 		else if (t->lc != s.lc || t->line != s.line || t->at != s.at) { *t = s; ci_lc = 1; }

@@ -410,7 +410,7 @@ table", at address 0 as on a 68000.
     come are not made (Worms' ends with the bitplane DMA off; its loader starts another list and writes DMACON behind it). The line is the
     handler's own where a long redraw made it late (chips/chips.c cw_line). A line above 20 (no picture there, no sprite fetched) counts as the frame's top: a program whose
     vertical blank handler strobes has the same list in each frame, whatever line it comes to.
-  - A frame has a table of the CPU's strobes in the picture (cop_s: list, line, place on the line; 16 at most, the last place then has the last one). copper_run runs the frame's
+  - A frame has a table of the CPU's strobes in the picture (cop_s: list, line, place on the line; 16 at most; behind the 16th that has come the table begins anew, with nothing drawn above it). copper_run runs the frame's
     list from the top to the first start's place, that one's list from there to the next, and so on (vAmigaTS Agnus/Copper/oldJump jump4: COPJMP1 at lines 100, 172 and
     246). The acting moves (ci) have a mark at each start (CI_ST).
   - Strobes in the picture mostly come behind the redraw. One that came in two frames at the same line, 8 at most between them, is

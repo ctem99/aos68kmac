@@ -1743,7 +1743,6 @@ COLD int nothing_take(u32 frame)
 	return 1;
 }
 int acc_fault_c(u32 frame);
-/* a fault of the instruction that such a page is lent to: the handlers need the Mac's registers behind DTT0 */
 extern u8 stop_n; extern int stop_trace(u32 frame);     /* vecs.c "A program in STOP" */
 /* a fault of the instruction behind a STOP, whose frame vecs.c stop_wake gave T1: without it, and with it again where the instruction is restarted untraced */
 static __attribute__((noinline, optimize("Os"))) int stop_fault(u32 frame)
@@ -1756,6 +1755,7 @@ static __attribute__((noinline, optimize("Os"))) int stop_fault(u32 frame)
 	if (own && r && !tracing && F32(2) == pc) { F16(0) |= 0x8000; if (n < 255) stop_n++; }
 	return r;
 }
+/* a fault of the instruction that such a page is lent to: the handlers need the Mac's registers behind DTT0 */
 static COLD __attribute__((noinline)) int nt_again(u32 frame)
 {
 	int r;
