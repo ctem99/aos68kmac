@@ -3127,7 +3127,7 @@ static COLD __attribute__((noinline)) int trap_lost(void)
 	u32 eb = *(volatile u32 *)4, t, sp;
 	__asm__ volatile("move.l %%usp, %0" : "=a"(sp));
 	sp -= 64;
-	if (sp - 0x400u < 0xFFFFFC00u && ram_addr(sp)) return 0;
+	if (sp - 0x400u < 0xFFFFFC00u && vecs_prog_ram(sp)) return 0;
 	return !ram_addr(eb) || !ram_addr(t = *(volatile u32 *)(eb + 276)) || *(volatile u32 *)(t + 50) >> 19 == 0xF80000 >> 19;
 }
 /* An exception in user mode, outside the ROM and the cartridge, of a task with TRAP_ALL in the long before its tc_TrapCode: the task's own, every one: no
