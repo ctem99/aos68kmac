@@ -49,7 +49,7 @@ extern void *SysBase, *DOSBase, *IntuitionBase, *GfxBase;
 #define FreeMem(p, s)   exec(-210, s, 0, 0, (u32)(p))
 
 /* the command: UNIT [SECONDS [UNIT2 [KEEP]]] for tests (units of macscsi.device, the run's length, when the image is kept; test is 1), or files: their
- * names, 0 behind the last, from the Shell or from the Workbench (there with the whole path) */
+ * names, 0 behind the last, from the Shell (there also behind the numbers) or from the Workbench (there with the whole path) */
 struct args { u32 unit, secs, unit2, keep, test; char **files; };
 
 /* A part: what main.c calls of a file, in the host process.
@@ -100,6 +100,7 @@ void host_idle(void);                                    /* a gate: nothing to d
 enum { E_QUIT = 1, E_BREAK, E_KEY, E_TIME, E_OFF, E_RESTART, E_ERROR, E_FAULT };
 void mac_end(u32 how, u32 n);
 void mac_stop(const char *why);
+const char *error_name(u32 n);                           /* a system error's name, "": without one */
 extern volatile u32 host_ticks;
 
 /* find.c */
@@ -111,10 +112,14 @@ s32 image_read(const struct image *m, u32 off, u32 len, u32 to);      /* of an i
 #define DRIVE   5
 #define NO_UNIT 0xFFFFFFFFu
 extern struct vol { u32 unit, off, blocks; struct image *image; } vols[VOLS];
+int disk_read(u32 v, u32 off, u32 len, u32 to);          /* in the host process, the layer over it; 0: read */
 extern u32 layer_n, disk_n, disk_bytes;                  /* for the log: blocks in the layer, requests, bytes */
 /* screen.c. fb_w to fb_bpr are set by its open; main.c takes fb_bpr * fb_h bytes for the picture and sets fb_base before start */
 extern u32 fb_base, fb_w, fb_h, fb_bpr;
 extern struct Window *mac_window;                        /* 0: none */
+/* shell.c; the screen is opened behind the others: shell.c brings it to the front with the first Mac window */
+u32 shell_unit(u32 i);                                   /* the unit of macscsi.device that file i lies on, after shell_part.open, which comes first; NO_UNIT: none */
+void shell_lay(u32 v, u32 b, u32 n, u32 to);             /* disk.c has read n blocks of volume v from block b */
 /* video.c */
 void video_declaration(void);                            /* into the end of the ROM's copy; by rom.c */
 /* input.c, adb.c: key 1 a key (bit 7: up), 2 the button (bit 7: up); the pointer's place, in_move when it is new */

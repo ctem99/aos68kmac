@@ -22,10 +22,10 @@
 u32 rom_from = ROM_AT;
 
 /* ---- the shown texts */
-enum { STARTABLE, NO_FOLDER, NO_BOOT, NO_SYSTEM, NO_68K, NO_ROM, NO_VERSION, HFS_PLUS, FAR, NO_READ, NO_VOLUME, NO_FILE,      /* the State column, by struct sys why */
+enum { STARTABLE, NO_FOLDER, NO_BOOT, NO_SYSTEM, NO_FINDER, NO_68K, NO_ROM, NO_VERSION, HFS_PLUS, FAR, NO_READ, NO_VOLUME, NO_FILE,      /* the State column, by struct sys why */
 	T_TITLE, T_USED, T_KEPT_GONE, T_NONE, T_NOTHING, T_NEEDED, T_COLUMNS, T_ROM, T_ROM_NOT, T_ROM_NONE, T_UNIT, T_CD, T_USE, T_IMAGE, T_AGAIN, T_CANCEL, T_ASL, T_NO_WINDOW, T_NOT_KEPT };
 static const char *const text[] = {
-	[STARTABLE] = "Startable", [NO_FOLDER] = "No startup System Folder", [NO_BOOT] = "No boot blocks", [NO_SYSTEM] = "No System file", [NO_68K] = "PowerPC code only",
+	[STARTABLE] = "Startable", [NO_FOLDER] = "No startup System Folder", [NO_BOOT] = "No boot blocks", [NO_SYSTEM] = "No System file", [NO_FINDER] = "No Finder", [NO_68K] = "PowerPC code only",
 	[NO_ROM] = "Not for this ROM", [NO_VERSION] = "Version not supported", [HFS_PLUS] = "HFS Plus volume", [FAR] = "Past the first 4 GB",
 	[NO_READ] = "Not read (read error)", [NO_VOLUME] = "No Macintosh volume", [NO_FILE] = "Image file not found",
 	[T_TITLE] = "Macintosh Software Support", [T_USED] = "Mac OS for Macintosh programs:", [T_KEPT_GONE] = "Mac OS used before not found. Mac OS for Macintosh programs:",
@@ -114,7 +114,7 @@ static int same(const u8 *a, const u8 *b)                /* two Pascal strings, 
 	}
 	return 1;
 }
-/* the resource fork of the file name in the directory dir: 0: found, 1: not there, -1: not read. The first record of a directory in the catalog is the
+/* the resource fork of the file name, or without a name of the Finder (type FNDR, creator MACS), in the directory dir: 0: found, 1: not there, -1: not read. The first record of a directory in the catalog is the
  * one with the empty name (its thread), then its files by name; key: length, 0, parent's ID, name */
 static int file_in(const struct sys *s, u32 dir, const u8 *name, struct fork *f)
 {
@@ -138,7 +138,7 @@ static int file_in(const struct sys *s, u32 dir, const u8 *name, struct fork *f)
 			if (!node[o] || be4(node + o + 2) < dir) continue;
 			if (be4(node + o + 2) > dir) return 1;
 			r = (o + 1 + node[o] + 1) & ~1;
-			if (node[r] == 2 && r <= 512 - 14 - 102 && same(node + o + 6, name)) {      /* a file record: filFlNum 20, filRLgLen 36, filRExtRec 86 */
+			if (node[r] == 2 && r <= 512 - 14 - 102 && (name ? same(node + o + 6, name) : be4(node + r + 4) == 0x464E4452 && be4(node + r + 8) == 0x4D414353)) {      /* a file record: filUsrWds 4, filFlNum 20, filRLgLen 36, filRExtRec 86 */
 				f->id = be4(node + r + 20); f->type = 0xFF; f->len = be4(node + r + 36);
 				for (o = 0; o < 12; o++) f->ext[o] = node[r + 86 + o];
 				return 0;
@@ -209,6 +209,7 @@ static void folder_of(struct sys *s)
 	if (i) { s->why = i == 1 ? NO_SYSTEM : NO_READ; return; }
 	s->why = system_file(s, &f);
 	if (s->why == STARTABLE && !r) s->why = NO_BOOT;
+	if (s->why == STARTABLE && (i = file_in(s, dir, 0, &f))) s->why = i == 1 ? NO_FINDER : NO_READ;      /* shell.c takes its place */
 	/* disk.c reads by a 32-bit offset, image_dos by a signed one */
 	if (s->why == STARTABLE && s->start + s->blocks > (s->file[0] ? 0x400000u : 0x800000u)) s->why = FAR;
 }
@@ -446,10 +447,13 @@ static struct sys *kept_one(void)              /* the kept choice, where it was 
 	}
 	return 0;
 }
+/* place 0: the Mac OS; place 1: the volume of the first program or document named that lies on another one */
 static void take(const struct sys *s)
 {
+	u32 i, u;
 	mlog("Mac OS: volume %s, System %s, unit %d, block %d of %s\n", s->name + 1, s->vers + 1, s->unit, s->start, s->file[0] ? s->file : "macscsi.device");
 	vols[0].unit = s->unit; vols[0].image = used = s->img; vols[0].off = s->start * 512; vols[0].blocks = s->blocks;
+	for (i = 0; i < 32; i++) if ((u = shell_unit(i)) != NO_UNIT && u != s->unit) { vols[1].unit = u; break; }
 }
 /* the ROM: the machine's own, where this port runs (macscsi.device is its). */
 static void rom_look(void)
@@ -652,7 +656,7 @@ static const char *found(const struct args *a)
 	take(s);
 	return 0;
 }
-/* the first part that main.c opens. With units named: these; without a program to open: the window, for another choice */
+/* after shell.c's part. With units named: these; without a program to open: the window, for another choice */
 static const char *find_open(const struct args *a)
 {
 	struct Process *me = (void *)exec(-294, 0, 0, 0, 0); APTR was; u32 v; const char *no;
