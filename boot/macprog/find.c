@@ -44,7 +44,7 @@ static const char *const text[] = {
 struct sys {
 	struct IOStdReq *io; u32 unit; struct image *img;        /* the unit, or the image file */
 	u32 start, blocks;                       /* the volume's first block on the medium, its size */
-	u32 made; u8 name[28];                   /* drCrDate and drVN: what a kept choice is known by */
+	u32 made, id; u8 name[28];                   /* drCrDate and drVN: what a kept choice is known by */
 	u8 vers[32]; u32 num;                    /* the System file's version: its short string, its number */
 	u8 why;
 	char file[256];                          /* the image file's name; "": a unit */
@@ -192,7 +192,7 @@ static int volume_at(struct sys *s)
 	if (be2(mdb) != 0x4244) return 0;
 	al_size = be4(mdb + 20) / 512; al_first = be2(mdb + 28);
 	if (!al_size) return 1;
-	s->made = be4(mdb + 2); s->blocks = al_first + be2(mdb + 18) * al_size + 2;
+	s->made = be4(mdb + 2); s->id = volume_id(mdb); s->blocks = al_first + be2(mdb + 18) * al_size + 2;
 	for (i = 0; i <= mdb[36] && i < 28; i++) s->name[i] = mdb[36 + i];
 	if (s->name[0] > 27) s->name[0] = 27;
 	s->why = be2(mdb + 124) == 0x482B ? HFS_PLUS : STARTABLE;
@@ -521,6 +521,9 @@ int systems_startable(s32 n) { return n >= 0 && n < (s32)sys_n && all[n].why == 
 const char *systems_place(s32 n) { static char t[256]; t[0] = 0; if (n >= 0 && n < (s32)sys_n) place_text(all + n, t, sizeof t); return t; }
 const char *systems_rom(void) { return rom_text(); }
 int systems_choose(struct settings *s, s32 n) { room = 1; write_down(s, n < 0 ? 0 : all + n); return room; }
+s32 systems_volume(u32 id) { u32 i; for (i = 0; i < sys_n; i++) if (all[i].made && all[i].id == id) return i; return -1; }
+const char *systems_name(s32 n) { static char t[32]; char *p; t[0] = 0; if (n >= 0 && n < (s32)sys_n) { p = latin(t, all[n].name, all[n].name[0]); *p = 0; } return t; }
+int systems_blocks(void *u, u32 block, u32 n, void *to) { const struct sys *s = all + (s32)u; return blocks_in(s, s->start + block, n, to); }
 void systems_close(void)
 {
 	media_close();
