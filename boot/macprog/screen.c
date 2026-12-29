@@ -188,10 +188,10 @@ static void colours(void)
 	static u32 t[2 + 256 * 3]; u32 i, n = 1 << planes;
 	pic_rgb_new = 0;
 	t[0] = n << 16;
-	for (i = 0; i < n * 3; i++) t[1 + i] = pic_rgb[i / 3][i % 3] * 0x01010101u;
+	for (i = 0; i < n * 3; i++) t[1 + i] = i / 3 >> pic_depth ? 0 : pic_rgb[i / 3][i % 3] * 0x01010101u;      /* what the picture does not use: black */
 	t[1 + n * 3] = 0;
 	if (((struct Library *)GfxBase)->lib_Version >= 39) gfx(-882, 0, 0, (u32)&scr->ViewPort, (u32)t);                /* LoadRGB32 */
-	else for (i = 0; i < n && i < 32; i++) lc(GfxBase, -288, i, pic_rgb[i][0] >> 4, pic_rgb[i][1] >> 4, pic_rgb[i][2] >> 4, (u32)&scr->ViewPort, 0, 0, 0);
+	else for (i = 0; i < n && i < 32; i++) lc(GfxBase, -288, i, t[1 + i * 3] >> 28, t[2 + i * 3] >> 28, t[3 + i * 3] >> 28, (u32)&scr->ViewPort, 0, 0, 0);
 }
 /* is another screen in front, and does it cover this one: then what changes is drawn when it is seen again. Over another screen the Amiga's pointer is seen:
  * Intuition shows that of the active window, which is still this one until the user has clicked there */
@@ -239,11 +239,13 @@ void screen_now(void) { host_call(draw, 0); }
 #undef draw
 static const char *screen_start(void)
 {
-	struct TagItem t[] = { { SA_Width, P96 ? 0 : fb_w }, { SA_Height, fb_h }, { SA_Depth, planes }, { SA_DisplayID, id }, { SA_Quiet, 1 }, { SA_Behind, 1 }, { SA_ShowTitle, 0 },
+	/* a requester on this screen has the Mac's colours, of which the first is white and the last black: detail, block, text, shine, shadow, fill, its text, background, highlight, the bar's three */
+	u16 k = (1 << planes) - 1, pens[] = { 0, k, k, 0, k, k, 0, 0, k, k, 0, k, 0xFFFF };
+	struct TagItem t[] = { { SA_Pens, (u32)pens }, { SA_Width, P96 ? 0 : fb_w }, { SA_Height, fb_h }, { SA_Depth, planes }, { SA_DisplayID, id }, { SA_Quiet, 1 }, { SA_Behind, 1 }, { SA_ShowTitle, 0 },
 		{ SA_Title, (u32)"Macintosh Software Support" }, { TAG_DONE, 0 } };
 	struct TagItem w[] = { { WA_CustomScreen, 0 }, { WA_Left, left }, { WA_Top, top }, { WA_Width, fb_w }, { WA_Height, fb_h }, { WA_Backdrop, 1 }, { WA_Borderless, 1 },
 		{ WA_Activate, 0 }, { WA_RMBTrap, 1 }, { WA_ReportMouse, 1 }, { WA_IDCMP, IDCMP_RAWKEY | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE }, { TAG_DONE, 0 } };
-	if (P96) { t[0].ti_Data = p96_id(id, 0); t[1].ti_Data = p96_id(id, 1); }
+	if (P96) { t[1].ti_Data = p96_id(id, 0); t[2].ti_Data = p96_id(id, 1); }
 	none = (u16 *)AllocMem(16, 0x10002);
 	line = (u32 *)AllocMem(fb_w * LINES, 0);
 	if (!none || !line || !changes_open()) return "There is not enough free memory for the screen.";
