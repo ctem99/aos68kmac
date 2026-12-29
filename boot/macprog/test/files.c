@@ -28,6 +28,10 @@ static s16 seteof(struct g *g, s16 ref, u32 n) { u8 *p; NEW(0, 0); W(24) = ref; 
 static s16 info(struct g *g, const char *n, u32 d) { u8 *p; NEW(n, d); return OS(0xA260, p, 9); }
 static s16 del(struct g *g, const char *n, u32 d) { u8 *p; NEW(n, d); return OS(0xA209, p, 0); }
 static u32 same(const u8 *a, const u8 *b, u32 n) { u32 i; for (i = 0; i < n; i++) if (a[i] != b[i]) return i + 1; return 0; }
+/* a dialog hook that changes nothing: item back; a file filter: true (left out) for a name with an "a" */
+__asm__ ("	.text\nhook_:	move.l	(%sp)+, %a0\n	addq.l	#4, %sp\n	move.w	(%sp)+, (%sp)\n	jmp	(%a0)\n"
+	"filter_:	move.l	4(%sp), %a0\n	move.l	18(%a0), %a0\n	moveq	#0, %d0\n	move.b	(%a0)+, %d0\n	clr.b	8(%sp)\n1:	subq.l	#1, %d0\n	bmi.s	2f\n	cmp.b	#97, (%a0)+\n	bne.s	1b\n	move.b	#1, 8(%sp)\n2:	move.l	(%sp)+, %a0\n	addq.l	#4, %sp\n	jmp	(%a0)\n");
+extern u8 hook_[], filter_[];
 void run(void)
 {
 	struct g *g = ({ register u32 d __asm__("d0") = sizeof(struct g); register void *q __asm__("a0"); __asm__ volatile (".word 0xA31E" : "=a" (q), "+d" (d) : : "a1", "d1", "d2", "memory"); q; });
@@ -36,6 +40,30 @@ void run(void)
 	d = L(48); g->vol = *(u16 *)(*(u8 **)0x352 + 78);
 	line(g, "FSID", *(u16 *)(*(u8 **)0x352 + 76), 0x616D);
 	for (i = 1; i < 12; i++) { NEW(0, 0); L(18) = (u32)g->nm; W(22) = 0; W(28) = i; if (OS(0xA207, p, 0)) break; put(g, "volume "); g->nm[1 + g->nm[0]] = 0; put(g, (char *)g->nm + 1); put(g, " "); num(g, (s16)W(22)); put(g, " free "); num(g, W(62) * (L(48) >> 9) / 2); put(g, " KB of "); num(g, W(46) * (L(48) >> 9) / 2); put(g, "\r"); }
+#ifdef DIALOG   /* the open and save dialogs, one after the other: 1 SFGetFile with a hook of the program's own, 2 StandardGetFile for TEXT with a filter that leaves out names with a, 3 StandardPutFile, 4 SFPutFile, 5 SFGetFile for all */
+	for (k = 0; k < 74; k++) g->buf[k] = 0;
+	{	const char *w = DIALOG == 3 ? "Proposed" : "Old name"; for (i = 0; w[i]; i++) g->nm[1 + i] = w[i]; g->nm[0] = i; }
+	g->buf2[0] = 11; for (i = 0; i < 11; i++) g->buf2[1 + i] = "Save it as:"[i];
+	*(u32 *)(g->buf2 + 32) = 0x54455854;
+#define PW(x) __asm__ volatile ("move.w %0,-(%%sp)" : : "g" ((s16)(x)) : "memory")
+#define PL(x) __asm__ volatile ("move.l %0,-(%%sp)" : : "g" (x) : "memory")
+#define PACK3(n) __asm__ volatile ("move.w %0,-(%%sp)\n	.word 0xA9EA" : : "i" (n) : "d0", "d1", "d2", "a0", "a1", "memory")
+	__asm__ volatile ("move.l %%sp,%0" : "=d" (d2));
+	{	u8 *rp = g->buf, *nm = g->nm, *pr = g->buf2, *ty = g->buf2 + 32;
+		if (DIALOG == 1) { PL(0x00500050); PL(pr); PL(0); PW(-1); PL(ty); PL(hook_); PL(rp); PACK3(2); }
+		if (DIALOG == 2) { PL(filter_); PW(1); PL(ty); PL(rp); PACK3(6); }
+		if (DIALOG == 3) { PL(pr); PL(nm); PL(rp); PACK3(5); }
+		if (DIALOG == 4) { PL(0x00500050); PL(pr); PL(nm); PL(0); PL(rp); PACK3(1); }
+		if (DIALOG == 5) { PL(0x00500050); PL(pr); PL(0); PW(-1); PL(ty); PL(0); PL(rp); PACK3(2); }
+	}
+	__asm__ volatile ("move.l %%sp,%0" : "=d" (i)); line(g, "stack", d2 - i, 0);
+	line(g, "good", g->buf[0], 1);
+	{	int old = DIALOG != 2 && DIALOG != 3; u8 *nm = g->buf + (old ? 10 : 12); nm[1 + nm[0]] = 0; put(g, "name "); put(g, (char *)nm + 1); put(g, "\r"); line(g, "replacing", g->buf[1], 0);
+		line(g, "volume", *(s16 *)(g->buf + 6), 0); if (!old) line(g, "directory", *(s32 *)(g->buf + 8), 0); *(u32 *)(g->buf2 + 40) = *(u32 *)(g->buf + 2); g->buf2[44] = 0; put(g, "type "); put(g, (char *)g->buf2 + 40); put(g, "\r");
+		for (i = 0; i <= nm[0]; i++) g->nm[i] = nm[i];
+		p = g->pb; for (i = 0; i < 128; i++) p[i] = 0; L(18) = (u32)g->nm; W(22) = *(s16 *)(g->buf + 6); if (!old) L(48) = *(u32 *)(g->buf + 8); e = old ? OS(0xA000, p, 0) : OS(0xA200, p, 0); line(g, "Open of what came back", e, 0); if (!e) OS(0xA001, p, 0); }
+	goto out;
+#endif
 #ifdef END      /* files left open at an end: 1 a bus error, 2 PowerOff, 3 nothing more is done until somebody ends the Mac OS, 4 ExitToShell */
 	{	static const char nm[] = "Left open 0"; char m[12]; for (i = 0; i < 12; i++) m[i] = nm[i]; m[10] += END;
 		create(g, m, 2, 0x54736554); open(g, m, 2, 0, 3, &r); open(g, m, 2, 1, 3, &r2);
@@ -102,6 +130,9 @@ void run(void)
 	NEW(0, 0); L(32) = (u32)g->buf2; L(36) = 20; line(g, "GetVolParms", OS(0xA260, p, 0x30), 0); line(g, " count", L(40), 20);
 	for (i = 0; i < 4; i++) { line(g, "Delete", i == 0 ? del(g, "Forks 2", d2) : i == 1 ? del(g, "Inner", d) : i == 2 ? del(g, "a/b", d) : del(g, "\xA5 \xD2x\xD3", d), 0); }
 	NEW(0, 0); line(g, "FlushVol", OS(0xA013, p, 0), 0);
+#ifdef DIALOG
+out:
+#endif
 	put(g, "wrong: "); num(g, g->bad); put(g, "\r");
 	del(g, "Results", 2); create(g, "Results", 2, 0x54455854);
 	if (!open(g, "Results", 2, 0, 3, &r)) { rw(g, 1, r, g->out, g->n, 0, 0, &act); shut(g, r); }

@@ -298,6 +298,7 @@ static void packet(struct pv *p, struct DosPacket *d)
 	LET;
 	{ struct MsgPort *to = d->dp_Port; d->dp_Res1 = r1; d->dp_Res2 = r2; d->dp_Port = &p->port; exec(-366, 0, 0, (u32)to, (u32)d->dp_Link); }
 }
+int requester_disk(u32 port) { return port >= (u32)pv && port < (u32)(pv + PV); }
 static u32 signal_bit(void) { return 1u << lc(SysBase, -330, -1, 0, 0, 0, 0, 0, 0, 0); }
 static void disks_main(void)
 {

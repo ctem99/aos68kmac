@@ -148,6 +148,7 @@ void drives_idle(void), drives_gate(struct gate *g);
 /* requester.c: before the Mac's _Pack3; 1: AmigaOS' file requester has answered, the gate goes back to the program */
 extern const struct part requester_part;
 int requester_gate(struct gate *g);
+int requester_disk(u32 port);                            /* a disk of the Mac's, shown to AmigaOS by requester.c: this process must not ask it, it would wait for itself */
 /* documents.c: the image Documents, 0 or its file */
 u32 docs_open(u32 *blocks);
 u32 docs_free(void);                                     /* what is free on the system's disk, in blocks of 512 bytes; makes the drawer KEPT */

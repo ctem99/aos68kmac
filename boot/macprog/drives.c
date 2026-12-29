@@ -743,7 +743,7 @@ static void scan(void)
 	static struct { u32 task; char name[32]; } v[MAXD]; u32 d, n = 0, i, k, p; u8 seen[MAXD];
 	if (!(d = dos(-666, 9, 0, 0)) || d == 1) return;       /* AttemptLockDosList: LDF_READ, LDF_VOLUMES */
 	while (n < MAXD && (d = dos(-690, d, 8, 0))) {
-		if (!L(d + 8) || !(p = L(d + 40) * 4)) continue;
+		if (!L(d + 8) || requester_disk(L(d + 8)) || !(p = L(d + 40) * 4)) continue;
 		v[n].task = L(d + 8); for (i = 0; i < B(p) && i < 31; i++) v[n].name[i] = B(p + 1 + i); v[n].name[i] = 0; n++;
 	}
 	dos(-660, 9, 0, 0);
