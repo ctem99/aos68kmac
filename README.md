@@ -332,7 +332,7 @@ Requirements: Python 3.7 or later; window: tkinter with Tk 8.6 or later. Packed 
 - Processor time: shared by program, trapped accesses and renderer. Display: frames omitted when a render exceeds the frame time.
 - Instruction timing: that of the Mac's processor, independent of the CPU presented.
 - Disk DMA: about 60 times the speed of a drive (boot/docs/floppy.md).
-- Not supported: 68080 instructions, PowerPC programs.
+- Not supported: PowerPC programs.
 - Macintosh Software Support: boot/docs/macintosh-software.md "Limits", "Programs tried".
 
 ## Status
