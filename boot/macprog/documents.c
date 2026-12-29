@@ -10,7 +10,7 @@
 #include "journalw.h"
 #define IMAGE   KEPT "/Documents"
 #define JOURNAL 2048                       /* blocks: what disk.c lets wait (FRESH_MAX) with the groups' heads */
-static const u32 MARK[4] = { 0x616F7336, 0x386B6D61, 0x6320446F, 0x63756D65 };      /* "aos68kmac Docume" */
+static const u32 MARK[4] = { 0x4D616369, 0x6E746F73, 0x6820446F, 0x63756D65 };      /* "Macintosh Docume" */
 static struct jr jn;
 static u32 img, taken;
 
