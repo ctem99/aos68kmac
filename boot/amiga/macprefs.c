@@ -75,7 +75,7 @@ static const char *const str[TEXTS] = {
 	[T_R_OPEN] = "Open Macintosh Compatibility Settings", [T_R_SAVE] = "Save Macintosh Compatibility Settings", [T_R_IMAGE] = "Image File", [T_R_PROGRAM] = "Macintosh Program",
 	[T_NOT_READ] = "Not read: %s (%s)", [T_NOT_WRITTEN] = "Not written: %s (%s)", [T_FOREIGN] = "no settings of Macintosh Compatibility",
 	[T_NOT_ADDED] = "Not added: %s (no Macintosh program)", [T_FULL] = "Not changed: the settings (no room for more)", [T_NOT_DELETED] = "Not deleted: %s (%s)",
-	[T_ASK_ONE] = "The changes kept for %s are deleted.\nFiles saved on it by Macintosh programs are lost.", [T_ASK_ALL] = "The changes kept for all Macintosh volumes are deleted.\nFiles saved on them by Macintosh programs are lost.",
+	[T_ASK_ONE] = "The changes kept for %s are to be deleted,\nfiles that Macintosh programs saved on it included.", [T_ASK_ALL] = "The changes kept for all Macintosh volumes are to be deleted,\nfiles that Macintosh programs saved on them included.",
 	[T_B_DISCARD] = "Discard|Cancel", [T_LATER] = "Macintosh programs are running. Some of the changes\nare used from the next start of the Mac OS on.",
 	[T_ABOUT] = "Macintosh Compatibility\nPreferences of Macintosh Software Support", [T_OK] = "OK", [T_LONG] = "Not used: %s (name too long)",
 };
