@@ -302,6 +302,17 @@ FileSystem = L:MacFileSystem, Device, Unit, GlobVec = -1, Control = options:
 | NORR, NOJOLIET | Rock Ridge names, Joliet names not used |
 | PART=n | the n-th Apple_HFS partition of a disk opened by SCSI ID (units 0-6); 1 = the first |
 
+A Device with a path in it is an image file (macfs/filedev.c), a bare volume or a disk with a partition map, read and written through its filesystem:
+
+| Subject | Behaviour |
+|---|---|
+| Example | macprog/DOC0: `Device = "SYS:Macintosh/Documents"`, `Control = "HFSFIRST WRITE"`, the volume Documents of the Mac programs |
+| Path | absolute, up to 50 characters; Unit and Flags are not used |
+| File absent, or open elsewhere for writing alone | an empty drive |
+| Lock | the file is open for the handler alone while its disk is in the drive; Inhibit(drive, TRUE) takes the disk out and closes the file, Inhibit(drive, FALSE) looks for it again |
+| Journal, the file's name with ".journal" (macprog/journal.h) | blocks that a stop kept from their places are written there before the first read |
+| File on a volume of this handler | refused: empty drive |
+
 ### Volumes and names
 
 - Volume search: the Apple partition map (512-byte or 2048-byte entries) or a bare volume for HFS and HFS+; the volume descriptors from sector 16
