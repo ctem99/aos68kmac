@@ -85,11 +85,12 @@
 #define MM_TT0_SUPER    0x403FA040u    /* the same, supervisor only (S field 01): 24-bit addressing */
 #define MM_TT1_SUPER    0x807FA040u
 /* the RAM layout's word of HWX (autocfg.h, handoff page $F7F900; settings block [53], checked by
- * [54] = ~[53]): bits 0-2 Picasso96 memory (mm_p96_bytes), bit 8 24-bit addressing in user mode */
+ * [54] = ~[53]): bits 0-2 Picasso96 memory (mm_p96_bytes), bit 8 24-bit addressing in user mode, bit 9 Disk Cache off */
 #define MM_HWX_MAGIC    ((volatile u32 *)0x00F7F900)
 #define MM_HWX7         ((volatile u32 *)0x00F7F91C)
 #define MM_X7_P96       0x00000007u
 #define MM_A24          0x00000100u
+#define MM_NODC         0x00000200u    /* Disk Cache off (Memory Options; cart/bootmenu/bm_stub.c dv_stub_init) */
 
 /* page descriptor attributes (M68040 UM 3.2.3): PDT 01 resident, CM bits 6-5, W bit 2 */
 #define MM_CB   0x21u            /* copyback: RAM only the CPU reads and writes */

@@ -207,7 +207,7 @@ Settings block, version 11 (bootcfg.h). Fields by version:
 | 9 | [14] bit 17, Agnus NTSC |
 | 10 | [14] bit 18, Chip Set CD32 |
 | 11 | [14] bit 19, Chip Set Chunky |
-| none | [14] bit 20, CD Audio by the CD-ROM Drive; bit 21, Chip Set Display Second; bits 22-23 (HWINFO[17] bits 10-11), the game pad's place; bits 24-25 (HWINFO[17] bits 14-15; CFG_STICKS), the second keys' place. 0 in blocks written before: Macintosh Sound, Main, port 2, none |
+| none | [14] bit 20, CD Audio by the CD-ROM Drive; bit 21, Chip Set Display Second; bits 22-23 (HWINFO[17] bits 10-11), the game pad's place; bits 24-25 (HWINFO[17] bits 14-15; CFG_STICKS), the second keys' place; [53] bit 9 (HWX[7] bit 9), Disk Cache Off. 0 in blocks written before: Macintosh Sound, Main, port 2, none |
 
 - Versions 1-10 stay valid. The settings of versions 1-3 are manual choices, from version 4 on the mask says which are. The settings added after a
   block's version are Automatic.

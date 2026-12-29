@@ -115,6 +115,7 @@ Documents: boot/docs/devices.md, boot/docs/drives.md, boot/docs/cd-hfs.md, boot/
 |---|---|
 | macscsi.device | hard drives, removable drives, CD-ROM drives, BlueSCSI images; 64-bit commands, HD_SCSICMD; 512-byte requests on drives with larger blocks |
 | AmigaDOS partitions | up to 4 GB each, at any place on a hard drive of up to 2 TB |
+| Disk cache | blocks read kept in fast RAM, blocks that follow a read in order read ahead; writes to the drive at once; memory given back when a program needs it |
 | Disk image files | up to four HDF files as units, with one partition or a Rigid Disk Block; mounted before DOS starts |
 | Folder disks | a drawer of a mounted volume as a separate volume |
 | System folders | several AmigaOS installations in drawers of one partition, one of them started |
@@ -218,7 +219,7 @@ Access: mouse button held during startup. Document: boot/docs/bootmenu.md.
 | Boot Options | boot device, active devices, CPU caches |
 | Display Options | display type (PAL, NTSC), chip type |
 | Hardware Options | chip set, Agnus, CD audio, Picasso96, Paula, Display Updates, Display Mode, Chip Set Display |
-| Memory Options | fast RAM limit, chip RAM, Picasso96 Memory, with the memory map |
+| Memory Options | fast RAM limit, chip RAM, Picasso96 Memory, Disk Cache, with the memory map |
 | CPU Options | CPU presented, caches, compatibility |
 | Floppy Options | number of drives, disk images, write protection |
 | Hard Disk Options | disk image files, boot device, system folder |

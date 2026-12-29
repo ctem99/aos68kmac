@@ -1764,7 +1764,7 @@ enum {
 	/* ADB transactions given up, the lost interrupt's test cell (diag.h D_ADB_LOST, D_ADB_DROP) */
 	S_DX_ADB_LOST, S_DX_ADB_DROP,
 	/* the SCSI chip's clock (diag.h D_ESP_CLK) */
-	S_DX_ESP_CLK, S_SC_CLOCK, S_SC_CLOCK0, S_SC_CLSET, S_SC_O_CLOCK,
+	S_DX_DCACHE, S_SPI_S_CACHED, S_DX_ESP_CLK, S_SC_CLOCK, S_SC_CLOCK0, S_SC_CLSET, S_SC_O_CLOCK,
 	/* the one report file for testers (../../reportfile.h) */
 	K_FAULT, S_H_FAULT, S_FA_PATH, S_FA_O, S_FA_ABOUT, S_FA_NEXT, S_FA_KEEP, S_FA_KEEPTO, S_FA_NOTKEPT, S_FA_KEPT, S_FA_HFS, S_FA_O_HFS, S_FA_R_NOFILE,
 	S__COUNT

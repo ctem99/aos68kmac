@@ -1,6 +1,6 @@
 # Memory: layout and Memory Options
 
-Memory layout in the Mac's RAM, MMU tables, ColdReboot, RAM use by part, Memory Options page (fast RAM limit, chip RAM size, 24-bit addressing).
+Memory layout in the Mac's RAM, MMU tables, ColdReboot, RAM use by part, Memory Options page (fast RAM limit, chip RAM size, Disk Cache, 24-bit addressing).
 Index: ../README.md.
 
 ## Memory layout
@@ -383,7 +383,7 @@ The block's parts ("Memory layout"; memmap.h; cart/link.ld), in bytes, developme
 | $F7F000 | handoff page | 4,096 | 4,096 |
 | $F80000 | Kickstart (12,288 of it, 3 pages, given to fast RAM: "Memory layout") | 524,288 | 524,288 |
 
-The cartridge's room (cart_room, the build's "bytes free" line): 5,472 bytes, RELEASE=1 40,816 on 2026-12-29 with the places and the events of the crash record
+The cartridge's room (cart_room, the build's "bytes free" line): 4,608 bytes, RELEASE=1 40,032 on 2026-12-29 with the places and the events of the crash record
 (diagnostics.md "Events"), which take 1,152 bytes in a development build; the ring of RELEASE=1 1,024. Before: 21,728 and 58,928 on the same day, from 5,360 and 58,928 before the RAM log ring went from
 32 to 16 KB (diagnostics.md "RAM log"); earlier figures, first 34,240 and 88,976 (the
 renderer's tables are in exec memory, cart/vecs.c rnd_alloc; the Hardware Diagnostic and the file
@@ -570,6 +570,9 @@ Chip RAM (cycle gadget below the list; HWINFO[17] bits 29-31, settings block [14
 | Test build | `make S2FLAGS=-DMMCHIP=<bytes>`; on the -kernel bench `-append chipram=<MB>` |
 
 Picasso96 Memory (cycle gadget on the same page): p96.md "Picasso96 Memory".
+
+Disk Cache (cycle gadget on the same page; On, Off): devices.md "Disk cache". HWX[7] bit 9, settings block [53] bit 9, 1 off; 0 in blocks written before
+the setting. No Automatic. In effect from the next ColdReboot on.
 
 ### Chip RAM above 2 MB: results
 

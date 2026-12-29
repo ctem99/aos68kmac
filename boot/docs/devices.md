@@ -1,6 +1,6 @@
-# Devices: keyboard and mouse, game pads, SCSI transfers, disk image files
+# Devices: keyboard and mouse, game pads, SCSI transfers, disk cache, disk image files
 
-ADB keyboard and mouse mapping, block transfers of macscsi.device, diskimage.device. CD-ROM and Mac HFS units of macscsi.device: cd-hfs.md. Index:
+ADB keyboard and mouse mapping, block transfers and disk cache of macscsi.device, diskimage.device. CD-ROM and Mac HFS units of macscsi.device: cd-hfs.md. Index:
 ../README.md.
 
 ## Keyboard and mouse (ADB)
@@ -209,6 +209,79 @@ Requests of the cdinstall test (boot from the CD and Install DISK=0 SYSTEMS=1), 
 | Copy (modem port "Copying Workbench 3.1" to "Installed") | 5.6-6.1 s (five runs) | 5.1-6.1 s (four runs) |
 
 In qemu the emulated drive has no seek and almost no command time.
+
+## Disk cache
+
+diskcache/diskcache.c, a module of the startup disk (cartridge.md "The chips' module" describes the form), loaded at each cold start by
+cart/bootmenu/bm_stub.c dv_stub_init. Setting: Early Startup Control ▸ Memory Options ▸ Disk Cache (memory.md "Memory Options").
+
+| Subject | Data |
+|---|---|
+| Place | below the units of macscsi.device (cart/scsi.c rw_unit), in blocks of the drive: one copy for the whole drive, its partitions, its Mac volumes and image files on it |
+| Unit of memory | lines of 4 KB, a bit for each block of the drive in it; the line used longest ago is taken for new blocks |
+| Read | blocks held are copied; the rest of the request is one command, and its blocks are kept |
+| Read-ahead | a request of up to 8 KB that begins where one of the last 8 requests ended takes 4 KB more, then 8, 16 and 32 KB; none when that is less than the request still reads itself |
+| Past the cache, straight into the caller's memory | a request of 64 KB or more; one of more than 8 KB in a read in order that has gone beyond a quarter of the cache |
+| Write | to the drive at once; blocks held are changed after the command has succeeded and dropped after it has failed |
+| Background work | none |
+
+What drops the blocks of a drive, before the next one is served (scsi.c dc_stale):
+
+| Event | Place |
+|---|---|
+| Every command not known to leave the medium as it is: HD_SCSICMD of a program, crash records, save states, the CD32's NVRAM, START STOP UNIT | scsi.c esp_cmd_dir, cdb_keeps |
+| CHECK CONDITION: a changed medium, a reset of the drive | scsi.c esp_cmd_dir |
+| CMD_CLEAR, CMD_RESET | scsi.c perform |
+
+A drive with a removable medium is asked with TEST UNIT READY once a second while it is read.
+
+Memory:
+
+| Subject | Data |
+|---|---|
+| Size | a sixteenth of the free fast RAM at the first read, 128 KB to 8 MB in steps of 64 KB; with 64 MB of RAM 3.75 MB; under 2 MB of free fast RAM none |
+| Place | the top of a memory region (MEMF_REVERSE), so that the largest free block stays in one piece |
+| exec 39 and later | given back whole by a low memory handler (AddMemHandler, priority 50, before libraries are expunged) when an AllocMem of fast RAM finds nothing; taken again 30 s later at the earliest, by the free memory of that time |
+| exec 37 | no low memory handlers: a 32nd of the free fast RAM, given back at the next read from a drive when less than its size is free |
+| C:Avail | shows the memory as used; Avail FLUSH gives it back |
+| WHDLoad | its flush of the memory at the start gives the cache back (without NoFlushMem); nothing is read or written while a program has the machine |
+| Save states | not in them (sav.c own_add) |
+
+Counters and switch: the cell D_DCACHE of the diagnostic table (cart/diag.h; HWProbe CART). HWProbe SPEED SCSI measures the drive with the cache
+off, and the 512-byte reads a second time with it.
+
+Measured in qemu, 64 MB of RAM, cache of 3.75 MB, one run each, 2026-12-29. Volume: 500 MB, FastFileSystem with 30 buffers, a Workbench with additions; READ
+commands to the drive and data read (qemu, AOS_DISK_LOG). The reads that the file system's own buffers answer reach neither column.
+
+| Part | Without | With |
+|---|---|---|
+| Start, up to S:User-Startup | 2236, 2321 KB | 520, 2495 KB |
+| Further, 60 s | 736, 1345 KB | 219, 1469 KB |
+| Drawer with 102 icons, first opening | 857, 485 KB | 18, 276 KB |
+| The same drawer, second opening | 837, 469 KB | 0 |
+| Program of 1.1 MB, first start | 225, 1282 KB | 71, 1350 KB |
+| The same program, second start | 161, 1116 KB | 2, 118 KB |
+
+Processor, a loop of CMD_READ from a task, `-icount shift=5`, AOS_DISK_NS=30000; instructions for a request, the wait for the drive (about 940)
+included:
+
+| Request | Cache off | Cache on |
+|---|---|---|
+| 512 bytes, held | 4101 | 2673 |
+| 512 bytes, not held, not in order | 4101 | 4755 |
+| 512 bytes, in order (8000 requests, 127 commands) | 4090 | 3027 |
+| 4 KB, held | 5561 | 4253 |
+| 32 KB, held | 18175 | 17800 |
+| 36 KB, in order, 3.5 MB | 20026 | 25531: about 38000 up to a quarter of the cache, then as without it |
+
+Size of the limit for long reads: the second start of the program is made of requests of up to 63.5 KB. With all requests above 36 KB past the cache it would
+have read 967 KB of its 1116 KB again (the recorded requests worked out on the host).
+
+Time of the guest under `-icount shift=5` with AOS_DISK_NS=1000000, each command answered after 1 ms whatever its length, one run each: from the volume's first
+request to S:User-Startup 13.1 s without the cache and 11.4 s with it; from the call that opens a program to its last disk request 0.43 s and 0.30 s at the
+first start, 0.26 s and 0.07 s at the second.
+
+Seconds on a real drive: not measured; HWProbe SPEED SCSI gives the drive's and the cache's part.
 
 ## Disk image files
 

@@ -465,6 +465,9 @@ static VOID  Places(VOID);
 #define MSG_MEM_P96PLUS2       "+ 2 MB"
 #define MSG_MEM_P96PLUS4       "+ 4 MB"
 #define MSG_MEM_P96PLUS8       "+ 8 MB"
+#define MSG_MEM_DISKCACHE      "Disk Cache"
+#define MSG_MEM_ON             "On"
+#define MSG_MEM_OFF            "Off"
 #define MSG_MEM_MB             "%ld MB"
 #define MSG_MEM_MBFRAC         "%ld.%s MB"
 #define MSG_MEM_KB             "%ld KB"
@@ -610,6 +613,7 @@ static VOID  Places(VOID);
 #define HW_MEMOPT_ID          56
 #define MEM_CHIPRAM_ID        57      /* 57-59, 150-159: the RAM layout's gadgets */
 #define MEM_P96_ID            58
+#define MEM_DISKCACHE_ID     59
 #define FD_USE_ID             60      /* Use, Save, Cancel: consecutive (OurButtons) */
 #define FD_SAVE_ID            61
 #define FD_CANCEL_ID          62
@@ -2065,6 +2069,8 @@ static char           chipRamText[AUTO_TEXT];
 static STRPTR         p96MemLabels[] = { MSG_MEM_P96NONE, MSG_MEM_P96PLUS1, MSG_MEM_P96PLUS2, MSG_MEM_P96PLUS4, MSG_MEM_P96PLUS8, NULL };
 static STRPTR         p96MemAuto[7];
 static char           p96MemText[AUTO_TEXT];
+/* Disk Cache: HWX[7] bit 9, 1 off (diskcache/diskcache.c), used at the next start */
+static STRPTR         diskCacheLabels[] = { MSG_MEM_ON, MSG_MEM_OFF, NULL };
 
 static VOID MemSize(char *out, ULONG b)     /* "57.75 MB", "512 KB" */
 {
@@ -3958,7 +3964,7 @@ UWORD h1 = 20 + MEM_LIST_H + 10, h2, y;
 
     MemFill(gd);
     act = MemChoices();
-    h2  = Max(BoxH(0,1,LabelN(memLabels),0),BoxH(0,2,0,0));
+    h2  = Max(BoxH(0,1,LabelN(memLabels),0),BoxH(0,3,0,0));
     y   = PageTop(h1 + GAP + h2);
     PreparePage(gd,&ng,MSG_MEM_TITLE);
     OurButtons(gd,MEM_USE_ID);
@@ -4038,6 +4044,14 @@ UWORD h1 = 20 + MEM_LIST_H + 10, h2, y;
                                           TAG_DONE);
         GhostEntries(gd,ourGad[3],CYCLE_KIND,&ng,p96MemAuto,ghost,cact);
     }
+
+    LRow(gd);
+    ng.ng_GadgetText = MSG_MEM_DISKCACHE;
+    ng.ng_GadgetID   = MEM_DISKCACHE_ID;
+    ourGad[4] = gd->gd_LastAdded = BMCreateGadget(gd,CYCLE_KIND,
+                                      GTCY_Labels,     diskCacheLabels,
+                                      GTCY_Active,     hwxValid() && (HWX[7] & 0x200) ? 1 : 0,
+                                      TAG_DONE);
     CompletePage(gd);
 }
 
@@ -4064,6 +4078,9 @@ LONG  l;
     GT_GetGadgetAttrs(ourGad[3],window,NULL,GTCY_Active,&c,TAG_DONE);
     if ((l = AutoTake(AUTO_P96MEM,c)) >= 0)
         HWX[7] = (HWX[7] & ~7) | (ULONG)(l + 1);
+    c = 0;
+    GT_GetGadgetAttrs(ourGad[4],window,NULL,GTCY_Active,&c,TAG_DONE);
+    HWX[7] = (HWX[7] & ~0x200) | (c ? 0x200 : 0);
     HWINFO[17] = (HWINFO[17] & ~0x30000) | 0x20000;
     AutoResolve();
 }
@@ -4114,7 +4131,7 @@ struct PickRec   *pr;
     CopyMem(pr,b + 64,sizeof(*pr));
     b[51] = 0xFF;                            /* set from no profile (Set As Default: its number) */
     b[52] = ~b[51];
-    b[53] = hwxValid() ? HWX[7] & 0x107 : 0; /* the RAM layout's word (boot/memmap.h) */
+    b[53] = hwxValid() ? HWX[7] & 0x307 : 0; /* the RAM layout's word (boot/memmap.h) */
     b[54] = ~b[53];
     b[55] = 512;                             /* version 7: the record's length (bootcfg.h CFG_LEN) */
     b[56] = ~b[55];
@@ -4163,7 +4180,7 @@ static BOOL  ProfValid(const ULONG *b) { return b[0] == 0x414F5343 && b[1] >= 4 
 static VOID __attribute__((noinline)) ProfLayout(const ULONG *b)
 {
     HWINFO[17] = (HWINFO[17] & ~0xE0000000) | (((b[14] >> 13) & 7) < 6 ? (b[14] & 0xE000) << 16 : 0);
-    HWX[7] = b[54] == ~b[53] ? b[53] & 0x107 : 0;
+    HWX[7] = b[54] == ~b[53] ? b[53] & 0x307 : 0;
 }
 
 /* a profile's settings into HWINFO and HWX; what does not fit this machine: Automatic */
