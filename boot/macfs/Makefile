@@ -15,7 +15,7 @@ NDK     = -I$(OS31SRC)/v40/include -Wno-int-conversion -Wno-pointer-sign -Wno-in
 LHFS    = block btree data file hfs low medium mend node record volume version
 LHFSFL  = -Ilibhfs -w
 HFSPFL  = -Ihfsplus -w '-D__KERNEL_RCSID(a,b)='
-OBJ     = $(O)/start.o $(O)/handler.o $(O)/vfs.o $(O)/charset.o $(O)/be_hfs.o $(O)/libc.o $(patsubst %,$(O)/lh_%.o,$(LHFS))
+OBJ     = $(O)/start.o $(O)/handler.o $(O)/vfs.o $(O)/icons.o $(O)/charset.o $(O)/be_hfs.o $(O)/libc.o $(patsubst %,$(O)/lh_%.o,$(LHFS))
 HFSPOBJ = $(O)/bemod_hfsp.o $(O)/be_hfsp.o $(O)/hp_libhfs.o $(O)/hp_unicode.o
 # with writing: be_hfsp.c in its other form and the engine
 HFSPWOBJ = $(O)/bemod_hfsp.o $(O)/be_hfsp_w.o $(O)/hfspw.o $(O)/hp_libhfs.o $(O)/hp_unicode.o
@@ -40,7 +40,7 @@ OPT_ISO  ?=
 $(O)/handler.o: CF = $(NDK) $(OPT_CORE)
 $(O)/bh_handler.o: CF = $(NDK) $(OPT_CORE) -DBOOT_ISO
 $(O)/cdboot.o: CF = $(NDK) $(OPT_CORE)
-$(O)/vfs.o $(O)/charset.o: CF = $(OPT_CORE)
+$(O)/vfs.o $(O)/icons.o $(O)/charset.o: CF = $(OPT_CORE)
 $(O)/libc.o: CF =
 $(O)/be_hfs.o: CF = -Ilibhfs -Wno-unused-label $(OPT_HFS)
 $(O)/be_hfsp.o: CF = '-D__KERNEL_RCSID(a,b)=' $(OPT_HFSP)
@@ -113,7 +113,7 @@ $(O)/MacFileSystem.iso: $(ISOOBJ) macfs.ld ../p96/elf2hunk.py
 # (records: the host cc's version, HOSTCF and the object's CF)
 HOSTCF = -O2 -Wall -Wno-pointer-sign -I. -Ilibhfs
 H = $(O)/host-$(shell uname -m)
-HOSTOBJ = $(patsubst %,$(H)/lh_%.o,$(LHFS)) $(H)/hp_libhfs.o $(H)/hp_unicode.o $(patsubst %,$(H)/%.o,vfs charset be_hfs be_iso be_hfsp hfspw) \
+HOSTOBJ = $(patsubst %,$(H)/lh_%.o,$(LHFS)) $(H)/hp_libhfs.o $(H)/hp_unicode.o $(patsubst %,$(H)/%.o,vfs icons charset be_hfs be_iso be_hfsp hfspw) \
           $(H)/fstool.o
 HOSTVER := $(shell cc --version 2>/dev/null | head -1)
 $(HOSTOBJ): CC = cc
