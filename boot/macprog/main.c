@@ -130,7 +130,7 @@ static void parse_end(void)
 /* two pieces of memory: the Mac's RAM from a multiple of 256 KB with the picture at its end and its low memory; the ROM's copy, the chips' cells, the map's tables.
  * The Mac's RAM is 16 MB, 8 or 4, the most that leaves AmigaOS SPARE */
 #define SPARE 0x200000
-#define MEM2  (ROM_SIZE + IO_SIZE / 2 + 0x3000 + 0x1000)
+#define MEM2  (ROM_SIZE + IO_SIZE / 2 + 0x5000 + 0x1000)
 static const char *memory(void)
 {
 	static const char few[] = "There is not enough free memory: more than 5 MB are needed, 4 MB of it in one piece.";
@@ -232,6 +232,7 @@ int mp_main(const char *arg, u32 len)
 #ifdef SHARE
 		share_start();
 #endif
+		trap_open();
 		task();
 		run(a.secs);
 		mlog("vars: low %x regs %x ring %x fb %x\n", mp_low, (u32)mp_regs, (u32)mp_ring, fb_base);
@@ -239,6 +240,7 @@ int mp_main(const char *arg, u32 len)
 		exec(-288, 0, 0, 0, (u32)ct);
 #endif
 		exec(-288, 0, 0, 0, MT);           /* RemTask: it is not running, so the system's map is in place */
+		trap_close();
 	}
 	for (i = PARTS; i--;) if (parts[i]->close) parts[i]->close();
 	if (timer) exec(-450, 0, 0, 0, (u32)tr);

@@ -42,6 +42,83 @@ super:
 	addq.l	#4, %sp
 	rte
 
+/* u32 vbr_get(u32): the vector table as this system's programs have it */
+	.globl	vbr_get
+vbr_get:
+	movec	%vbr, %d0
+	rts
+
+/* exec's Switch (LVO -54) goes through here while the Mac task is there (trap.c trap_open): supervisor mode, every register the task's, its exception frame on
+ * the stack. A stack pointer outside the Mac's RAM is kept (mp_gsp) with the place it goes on at, and the task switched away from standing at mp_back with
+ * this program's stack; trap_c takes both back */
+	.globl	mp_sw, mp_back
+mp_sw:
+	move.l	%a0, -(%sp)
+	move.l	4.w, %a0
+	move.l	0x114(%a0), %a0			/* ThisTask */
+	cmp.l	#mac_task, %a0
+	bne.s	9f
+	addq.l	#1, mp_gn
+	tst.b	mp_host
+	bne.s	9f
+	move.l	%usp, %a0
+	cmp.l	mp_rlo, %a0
+	bcs.s	1f
+	cmp.l	fb_base, %a0
+	bls.s	9f
+1:	cmp.l	#mp_back, 6(%sp)		/* it stands there already */
+	beq.s	9f
+	addq.l	#1, mp_gs
+	move.l	%a0, mp_gsp
+	move.l	6(%sp), mp_gpc
+	move.l	#mp_back, 6(%sp)
+	move.l	mp_hsp, %a0
+	move.l	%a0, %usp
+9:	move.l	(%sp)+, %a0
+	move.l	mp_swo, -(%sp)
+	rts
+mp_back:
+	.word	0x71FA
+
+/* Vectors 49 to 55 (trap.c trap_open). A format 3 frame is that of an FMOVE to memory, with its address: when that is not in the Mac's RAM the exception goes
+ * to the Mac's own handler, its FPU package, which runs in user mode and writes by the task's map. Everything else as before */
+	.globl	mp_fpv
+mp_fpv:
+	btst	#5, (%sp)
+	bne.s	2f
+	movem.l	%d0/%a0, -(%sp)			/* the frame: 8(sp) SR, 10(sp) PC, 14(sp) format and offset, 16(sp) address */
+	move.l	4.w, %a0
+	move.l	0x114(%a0), %a0
+	cmp.l	#mac_task, %a0
+	bne.s	1f
+	tst.b	mp_host
+	bne.s	1f
+	move.b	14(%sp), %d0
+	and.b	#0xF0, %d0
+	cmp.b	#0x30, %d0
+	bne.s	1f
+	move.l	16(%sp), %d0
+	sub.l	ram_base, %d0
+	cmp.l	ram_size, %d0
+	bcs.s	1f
+	moveq	#0, %d0
+	move.w	14(%sp), %d0
+	and.w	#0x0FFF, %d0
+	lsr.w	#2, %d0
+	move.l	4(%sp), %a0			/* the vector's number in its place: as exec enters tc_TrapCode */
+	move.l	%d0, 4(%sp)
+	move.l	(%sp)+, %d0
+	bra.w	mp_slow
+1:	movem.l	(%sp)+, %d0/%a0
+2:	subq.l	#4, %sp
+	movem.l	%d0/%a0, -(%sp)
+	move.w	18(%sp), %d0
+	and.w	#0x0FFF, %d0
+	lea	mp_fpo-196, %a0
+	move.l	0(%a0, %d0.w), 8(%sp)
+	movem.l	(%sp)+, %d0/%a0
+	rts
+
 /* u32 mmu_read(u32 *v): v[0..6] = TC, SRP, URP, ITT0, ITT1, DTT0, DTT1; supervisor mode */
 	.long	0x4D4D554B			/* "MMUK": the MOVECs behind it are left as they are (boot/cart/vbr.c vbr_search) */
 	.globl	mmu_read
@@ -70,7 +147,11 @@ mmu_read:
 	.globl	mp_launch, mp_switch, map_load
 mp_launch:
 	addq.l	#1, mp_nsw
-	tst.b	mp_pend
+	cmp.l	#1, mp_nsw			/* the first time: what the host process has put into the Mac's memory may be code */
+	bne.s	3f
+	cpusha	%bc
+	nop
+3:	tst.b	mp_pend
 	beq.s	2f
 	movem.l	%d0-%d2/%a0-%a1, -(%sp)
 	move.l	%a3, -(%sp)
@@ -127,6 +208,8 @@ mp_trap:
 	bne.w	3f
 	movem.l	%d0-%d1/%a0-%a1, -(%sp)		/* the frame: 20(sp) SR, 22(sp) PC */
 	move.l	22(%sp), %a0
+	cmp.l	ram_base, %a0
+	bcs.w	8f				/* code in low memory: trap_c */
 	move.l	%a0, %d1
 	sub.l	#0x40800000, %d1
 	bcs.s	1f
@@ -135,7 +218,7 @@ mp_trap:
 	move.l	rom_copy, %a0
 	add.l	%d1, %a0
 1:	move.l	%usp, %a1
-	cmp.l	ram_base, %a1
+	cmp.l	mp_rlo, %a1
 	bcs.w	8f
 	cmp.l	fb_base, %a1
 	bhi.w	8f
@@ -211,7 +294,7 @@ mp_trap:
 	cmp.b	#3, mp_polls
 	bhi.s	2f
 5:	move.l	%usp, %a1
-	cmp.l	ram_base, %a1			/* a stack in low memory or beyond the Mac's: trap_c */
+	cmp.l	mp_rlo, %a1			/* a stack in low memory or beyond the Mac's: trap_c */
 	bcs.s	2f
 	cmp.l	fb_base, %a1
 	bhi.s	2f
@@ -227,6 +310,7 @@ mp_trap:
 	rte
 2:	movem.l	(%sp)+, %d0/%a0-%a1		
 	pea	10.w
+mp_slow:
 3:	movem.l	%d0-%d7/%a0-%a6, mp_regs
 	move.l	%usp, %a0
 	move.l	%a0, mp_regs+60
@@ -237,8 +321,18 @@ mp_trap:
 	addq.l	#8, %sp
 	move.l	mp_regs+60, %a0
 	move.l	%a0, %usp
+	tst.b	mp_f7
+	bne.s	5f
 	movem.l	mp_regs, %d0-%d7/%a0-%a6
 	addq.l	#4, %sp
+	rte
+5:	clr.b	mp_f7				/* the Mac's RTE from an access fault with something pending: the 8 bytes of its privilege violation give way */
+	lea	12(%sp), %sp			/* to the Mac's frame (trap.c mp_fb) */
+	lea	mp_fb+60, %a0
+	moveq	#14, %d0
+6:	move.l	-(%a0), -(%sp)
+	dbra	%d0, 6b
+	movem.l	mp_regs, %d0-%d7/%a0-%a6
 	rte
 
 	.globl	mp_gend, mp_jret, mac_jsr
@@ -276,6 +370,15 @@ mac_entry:
 	.bss
 	.balign	4
 	.globl	mp_cur, mp_usp, mp_regs, mp_sys, mp_mac, mp_low, mp_hsp, mp_first, mp_ring, mp_nal, mp_nsw, mp_ri, mp_srh, mp_pend, mp_host, mp_polls
+	.globl	mp_rlo, mp_gsp, mp_gpc, mp_gn, mp_gs, mp_swo, mp_fpo, mp_fb, mp_f7
+mp_rlo:		.space	4
+mp_gsp:		.space	4
+mp_gpc:		.space	4
+mp_gn:		.space	4
+mp_gs:		.space	4
+mp_swo:		.space	4
+mp_fpo:		.space	28
+mp_fb:		.space	60
 mp_regs:	.space	64
 mp_first:	.space	72
 mp_sys:		.space	20
@@ -292,4 +395,5 @@ mp_srh:		.space	1			/* the upper byte of the Mac's status register: S and the in
 mp_pend:	.space	1
 mp_host:	.space	1
 mp_polls:	.space	1
+mp_f7:		.space	1
 	.balign	4
