@@ -106,7 +106,8 @@ static u32 remap(u32 arg)
 	struct bus *b = (struct bus *)arg;
 	const struct mm_rec *r = (const struct mm_rec *)MM_REC_ADDR;
 	u32 srp, i;
-	__asm__ volatile("movec %%srp, %0" : "=d"(srp));
+	/* "MMUK": the cartridge leaves this MOVEC as it is (cart/vbr.c mmu_kept); rerouted beside a library that sets the MMU's registers it would give that one's value */
+	__asm__ volatile("bra.s 1f\n\t.long 0x4D4D554B\n1:	movec %%srp, %0" : "=d"(srp));
 	if (r->magic != MM_MAGIC || MM_BPHYS(r, MM_FULL_TAB) != srp) return 1;
 	for (i = 0; i < PAGES; i++) { volatile u32 *d = pte(srp, (u32)b->pg + i * PAGE); if (!d || !(*d & 1)) return 1; }
 	__asm__ volatile("nop\n\tcpusha %%dc\n\tnop" ::: "memory");

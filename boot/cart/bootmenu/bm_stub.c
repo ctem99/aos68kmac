@@ -206,7 +206,7 @@ ULONG s = 0;
 
 static const char modname[BMOD_N][8] = { "menu", "drives", "folder", "macfs", "kick", "akiko", "chunky", "save", "chips", "pad" };
 /* module index of the module table (bm_calls.h), relocated into allocated memory, those from the save states' on in fast RAM
- * (chip RAM is the program's own while they run): its entry, or 0 and *why */
+ * (chip RAM is the program's own while they run), and in the list of the port's own memory (sav.c own) until its FreeMem: its entry, or 0 and *why */
 static ULONG *load(int index, ULONG *size, const char **why)
 {
 ULONG *t, *f = 0, *m = 0, lba, blocks, bytes, n, *p, *end, i;
@@ -236,7 +236,9 @@ ULONG *t, *f = 0, *m = 0, lba, blocks, bytes, n, *p, *end, i;
 					    n <= (f[5] & 0x3FFFFFFF) && f + 8 + n < end) {
 						*size = (f[5] & 0x3FFFFFFF) * 4;
 						*why = "no memory";
-						if ((m = AllocMem(*size, index >= BMOD_SAVE ? MEMF_PUBLIC | MEMF_FAST | MEMF_CLEAR : MEMF_PUBLIC | MEMF_CLEAR))) {
+						m = AllocMem(*size, index >= BMOD_SAVE ? MEMF_PUBLIC | MEMF_FAST | MEMF_CLEAR : MEMF_PUBLIC | MEMF_CLEAR);
+						if (m) {
+							own_add((ULONG)m, *size);     /* before its code is there */
 							CopyMem(f + 8, m, n * 4);
 							p = f + 8 + n;
 							if (*p == 0x3EC)
@@ -246,6 +248,7 @@ ULONG *t, *f = 0, *m = 0, lba, blocks, bytes, n, *p, *end, i;
 											*(ULONG *)((UBYTE *)m + p[2 + i]) += (ULONG)m;
 							if (p >= end || (*p && *p != 0x3F2)) {
 								*why = "not a load file of one hunk";
+								own_del((ULONG)m);
 								FreeMem(m, *size);
 								m = 0;
 							} else {
@@ -277,22 +280,21 @@ const char  *why;
 
 	if ((m = load(index, &size, &why))) {
 		((ULONG (*)(const struct bm_calls *))m)(&calls);
+		own_del((ULONG)m);
 		FreeMem(m, size);
 	} else
 		unloaded(index, why);
 	return 0;
 }
 
-/* module index loaded and kept, in no save state (sav.c own_add): what its entry returns, or 0 */
+/* module index loaded and kept: what its entry returns, or 0 */
 static void *keep(int index)
 {
 ULONG       *m, size = 0;
 const char  *why;
 
-	if ((m = load(index, &size, &why))) {
-		own_add((ULONG)m, size);
+	if ((m = load(index, &size, &why)))
 		return ((void *(*)(const struct bm_calls *))m)(&calls);
-	}
 	unloaded(index, why);
 	return 0;
 }

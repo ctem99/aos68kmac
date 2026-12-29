@@ -589,9 +589,15 @@ u32            i, v, eb = *(volatile u32 *)4;
     /* the cartridge's own tables (memmap.h MM_FULL_TAB): Kickstart's pages given to fast RAM behind their addresses again */
     __asm__ volatile("movec %0, %%urp\n\tmovec %0, %%srp\n\tpflusha\n\tnop" :: "d"(MM_BPHYS(r,MM_FULL_TAB)) : "memory");
     t.w = MM_FULL_TAB; t.p = MM_BPHYS(r,MM_FULL_TAB); t.size = MM_TAB_END - MM_FULL_TAB; t.next = t.size; t.voidpt = 0;
-    for (i = MM_KS_PG; i < 256; i++)
-        if (MM_GIVEN(r,i) && (d = mm_slot(&t,MM_BLOCK + (i << 12),0)))
+    for (i = 0; i < 256; i++)                   /* and all of them writable (cart/chip.c prot_set) */
+    {
+        if (!(d = mm_slot(&t,MM_BLOCK + (i << 12),0)))
+            continue;
+        if (i >= MM_KS_PG && MM_GIVEN(r,i))
             *d = (r->block + (i << 12)) | MM_CB;
+        else if (*d & MM_UR)
+            *d &= ~MM_PROT;
+    }
     Push();
     for (i = 0; i < 0x20000; i++)               /* through a register: net/chkautoinc.py */
     {

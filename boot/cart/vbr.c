@@ -307,10 +307,10 @@ COLD int vbr_search(u32 at)
 		/* a page of a program's RAM: the block's read-only view (memmap.h MMX_VIEW, 1 MB above the
 		 * start of fast RAM) holds the cartridge's own MOVEC to VBR, and a write there faults
 		 * (WHDLoad loaded at the top of the fast RAM below it, Alien Breed 3D) */
-		if ((a == lo || !(a & 0xFFF)) && (!vecs_prog_ram(a) || !vecs_prog_ram(a | 0xFFF))) { a = (a | 0xFFF) - 1; continue; }
+		if ((a == lo || !(a & 0xFFF)) && (!vecs_exec_ram(a) || !vecs_exec_ram(a | 0xFFF))) { a = (a | 0xFFF) - 1; continue; }
 		w = W16(a);
 		if ((u16)(w - 0x4E70) > 0x4FF9 - 0x4E70 && w != 0x2E7C && w != 0x007C) continue;
-		if (!vecs_prog_ram(a + 9)) continue;
+		if (!vecs_prog_ram(a) || !vecs_prog_ram(a + 9)) continue;      /* not in a module of the port (Akiko reads URP) */
 		x = W16(a + 2);
 		r = x & 0x0FFF;
 		if ((w & 0xFFFE) == 0x4E7A) {
@@ -550,10 +550,10 @@ static COLD u32 kept_in(char *k, u32 lo, u32 from, u32 to)
 	u32 a, s, r, ok = 0;
 	for (a = from; a + 7 <= to; a++) {
 		const volatile u8 *p = (const volatile u8 *)a;
-		if (a == from || !(a & 0xFFF)) ok = vecs_prog_ram(a) && vecs_prog_ram((a + 7) | 0xFFF);
-		if (!ok || p[0] != '.' || p[6] || !is_w(p + 1, "slave") || !vecs_prog_ram(a - RC_KEY > lo ? a - RC_KEY : lo)) continue;
+		if (a == from || !(a & 0xFFF)) ok = vecs_exec_ram(a) && vecs_exec_ram((a + 7) | 0xFFF);
+		if (!ok || p[0] != '.' || p[6] || !is_w(p + 1, "slave") || !vecs_exec_ram(a - RC_KEY > lo ? a - RC_KEY : lo)) continue;
 		for (s = a; s > lo && a - s < RC_KEY && *(const volatile u8 *)(s - 1) >= ' '; s--) ;
-		if (s == a || s == lo || *(const volatile u8 *)(s - 1) || !vecs_prog_ram(s - 0x1000 > lo ? s - 0x1000 : lo)) continue;
+		if (s == a || s == lo || *(const volatile u8 *)(s - 1) || !vecs_exec_ram(s - 0x1000 > lo ? s - 0x1000 : lo)) continue;
 		for (r = s - 4; r >= lo && r + 0x1000 >= s; r -= 2)
 			if (*(const volatile u32 *)r == s) return put_key(k, (const volatile u8 *)s, a + 6 - s);
 	}

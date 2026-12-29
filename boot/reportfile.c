@@ -11,7 +11,7 @@ typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32;
 struct rf_list { const char *const *match, *const *given; };
 struct rf_file { short kind, slot; const char *title; const char *const *forms; };
 /* the steps of a form (reportfile.py CODE); a byte 32 + index follows RF_N and the three of a list */
-enum rf_step { RF_BLANKS = 1, RF_D, RF_X, RF_XS, RF_N, RF_V, RF_WORD, RF_MUST, RF_MAY = 11, RF_ANY = 14, RF_DROP };
+enum rf_step { RF_BLANKS = 1, RF_D, RF_X, RF_XS, RF_N, RF_V, RF_WORD, RF_MUST, RF_MAY = 11, RF_ANY = 14, RF_DROP, RF_A };
 #include "reportfile.inc"
 _Static_assert(RF_SIZE == RF_BYTES, "reportfile.txt size and reportfile.h RF_BYTES");
 
@@ -94,6 +94,14 @@ static int rf_match(const char *f, const char *s, char *o)
 		break;
 	case RF_D: n = number(s); break;
 	case RF_X: n = hexnumber(s); break;
+	case RF_A: {
+		u32 v = 0;
+		n = hexnumber(s);
+		for (i = 1; i < n; i++) v = v << 4 | (u32)(dig(s[i]) ? s[i] - '0' : (s[i] | 32) - 'a' + 10);
+		if (n < 0 || v < 0x1000 || (v >= 0xBF0000 && v < 0x1000000)) break;
+		*o++ = '-';
+		return rf_match(f + 1, s + n, o);
+	}
 	case RF_XS:
 		n = hexnumber(s);
 		while (n > 0 && s[n] == ' ' && (i = hexnumber(s + n + 1)) > 0) n += 1 + i;

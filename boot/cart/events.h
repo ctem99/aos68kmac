@@ -18,6 +18,7 @@ enum ev_id {
 	EVT_VBR,           /* a program moves VBR: 1, back to the system's: 0 */
 	EVT_DISK,          /* a floppy disk put into a drive: unit << 8 | 1, taken out: unit << 8 */
 	EVT_SCSI,          /* a SCSI command that failed: ID << 24 | result (scsi.c E_*) << 16 | status << 8 | command */
+	EVT_PROT,         /* a write into protected memory dropped: its address in page 0, the cartridge or Kickstart, else 0 */
 	/* messages of the RAM log (EVT_TEXTS): the value is 0 */
 	EVT_MMU = 32, EVT_HOOKS, EVT_MOUSE, EVT_NOP96, EVT_STORM, EVT_VIA2T1, EVT_CHIPSIZE, EVT_LAYOUT, EVT_BOOTTAB, EVT_NOSIZING, EVT_TTREGS,
 	EVT_C00000, EVT_NORENDER, EVT_NOSIG, EVT_NOMBIT, EVT_MMUROOM, EVT_NO24, EVT_PAGE0, EVT_SCSITASK, EVT_SCSILIB, EVT_NOSAVE

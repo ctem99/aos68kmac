@@ -9,14 +9,25 @@
 #include "floppy/fd.h"
 
 volatile u8 sav_req;                    /* adb.c: 1 the save key, 2 the load key, + 16 * n with file slot n; 3 the baseline's copy (savestate.c sv_first); cart.S l6_handler: at this tick */
-#define OWN_N 12
-u32 own[2 * OWN_N];                     /* exec memory of the cartridge's own: start, end */
+/* Exec memory of the port's own: start, end. Every module loaded from the boot disk (bm_stub.c load), the renderer's tables
+ * (vecs.c exec_alloc), what a module takes for itself. In no save state, and no program's: the searches in a
+ * program's code leave it out (vecs.c vecs_prog_ram) */
+#define OWN_N 32
+u32 own[2 * OWN_N];
 u8 own_n;
-COLD void own_add(u32 lo, u32 size) { if (lo && own_n < OWN_N) { own[2 * own_n] = lo; own[2 * own_n++ + 1] = lo + size; } }
+COLD void own_add(u32 lo, u32 size)
+{
+	if (!lo) return;
+	if (own_n == OWN_N) { logf_("[own] no room in the list: $\010, \017 bytes\n", lo, size); return; }
+	own[2 * own_n + 1] = lo + size;
+	own[2 * own_n] = lo;
+	__asm__ volatile("" ::: "memory");          /* the count last: a tick may read the list */
+	own_n++;
+}
 COLD void own_del(u32 lo)
 {
 	u32 i;
-	for (i = 0; i < own_n; i++) if (own[2 * i] == lo) { own_n--; own[2 * i] = own[2 * own_n]; own[2 * i + 1] = own[2 * own_n + 1]; }
+	for (i = 0; i < own_n; i++) if (own[2 * i] == lo) { own[2 * i] = own[2 * own_n - 2]; own[2 * i + 1] = own[2 * own_n - 1]; __asm__ volatile("" ::: "memory"); own_n--; }
 }
 
 _Static_assert(__builtin_offsetof(struct blt, n) - __builtin_offsetof(struct blt, hw) == 8, "part 0x2C: a blit that waits for its DMA");

@@ -469,6 +469,7 @@ Level 2, crash capture.
 | Exception with a program's own trap handler | not recorded, as the handler may resume |
 | Exception of one of the cartridge's own handlers | always (cartridge.md "Interrupt stack") |
 | Alert() through its vector | when it is a dead end, unless it follows a recorded exception of the same vector within 2 s |
+| Write into protected memory, dropped (memory.md "Protected pages") | once for each place, an instruction; 32 places a start; no crash: the program goes on |
 
 | Section of an entry | Contents |
 |---|---|
@@ -486,6 +487,10 @@ Level 2, crash capture.
 Records: `HEAD`, `FRAM`, `TASK`, `REGS`, `CODE` (PC ± 256), `STAK` (4 KB), `BLOG` or `EVNT` (the whole ring: per event a long with the time in 1/50 s << 8 and
 the number, and the value). An entry goes into the next of 8 slots; entry numbers count up, the
 oldest slot is reused.
+
+Dropped writes share one entry for each start. Sections: Event, Writes. For each place: seconds since the start, first address, size, PC, SR, segment, the PC as
+a place (its segment by number and size), task and command. On a 68040 the PC can be that of an instruction behind the write. Record: `HEAD` (event 4: address, PC, SR and task of the first). The entry is written 2 s after the last new place, not during
+a takeover, and again with each later one; a crash takes its place in RAM.
 
 | State of macscsi.device's semaphore | Writing of the entry |
 |---|---|
@@ -585,7 +590,7 @@ Sources, and what is left out of each:
 | Mac profile.txt | machine, Gestalt, ROM, low memory, slots, sResources by number, video modes, ADB devices, SCSI devices | parameter RAM, clock, keys, names of sResources, sums of declaration ROMs (that of an Ethernet card holds its address) |
 | Diagnostics.txt | hand-off page, CPU, chips, memory, RAM test, timer, ADB, SCSI, resident modules, cells of the diagnostic table by number, summary | RAM log; the peer in the hand-off page; cells with keys, serial data or network numbers |
 | Full check.txt, Hardware test.txt | items with their status and measured value, memory banks, video modes | expected values; the Ethernet address; the Wi-Fi network; parameter RAM's marks and sum; sums of declaration ROMs |
-| Crash report.txt | event, nesting, segment by number and offset, machine, places, events | registers, code and stack as numbers; RAM log |
+| Crash report.txt | event, nesting, segment by number and offset, machine, places, events; dropped writes into protected memory. An address as a number only in page 0, the custom chips, the cartridge and Kickstart | registers, code and stack as numbers; RAM log |
 | Snapshot.txt | exec, tasks by state and stack use, libraries, devices and resources by version, memory, counters of the cartridge, read rates | everything else |
 | S:Probe, S:Boot.log, the .bin files | nothing | everything |
 
@@ -852,7 +857,7 @@ A ring of numbers in place of the RAM log (cart/events.h, cart/crash.c ev_put), 
 |---|---|
 | Event | its time in 1/50 s, its number, a value of 32 bits; no text, name or memory contents |
 | Ring | 128 events, 1,024 bytes in the cartridge |
-| Sources | exceptions given to exec, alerts, modules of the startup disk, CPU Options, VBR, floppy disks, failed SCSI commands; the messages of the RAM log named in events.h EVT_TEXTS (vecs.h puts_, compared at compile time) |
+| Sources | exceptions given to exec, alerts, dropped writes into protected memory, modules of the startup disk, CPU Options, VBR, floppy disks, failed SCSI commands; the messages of the RAM log named in events.h EVT_TEXTS (vecs.h puts_, compared at compile time) |
 | Numbers | events.h; their names in a fault report: reportfile.txt, list "event" |
 | Check at the build | reportfile.py stops it when a message of EVT_TEXTS is in no source |
 

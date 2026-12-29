@@ -57,7 +57,7 @@ class Spec:
             if m.start() > at: out.append(('text', s[at:m.start()]))
             at, f = m.end(), m.group(1)
             if m.group() == '~': out.append(('blanks', None))
-            elif f in ('d', 'x', 'xs', 'v', '-', '.'): out.append((f, None))
+            elif f in ('d', 'x', 'a', 'xs', 'v', '-', '.'): out.append((f, None))
             elif f.startswith('n:'): out.append(('n', tuple(tuple(int(v) for v in (r.split('-') * 2)[:2]) for r in f[2:].split(','))))
             elif f[:1] == '!': out.append(('must', f[1:]))
             elif f[:1] == '?': out.append(('may', f[1:]))
@@ -106,7 +106,7 @@ def match(spec, form, k, s, i):
         if not s.startswith(arg, i): return None
         r = match(spec, form, k + 1, s, i + len(arg))
         return None if r is None else arg + r
-    if kind in ('blanks', 'd', 'x', 'xs', 'n', 'v'):
+    if kind in ('blanks', 'd', 'x', 'a', 'xs', 'n', 'v'):
         given = None
         if kind == 'blanks':
             j = i
@@ -114,6 +114,9 @@ def match(spec, form, k, s, i):
             if j == i: return None
         elif kind == 'd': j = number(s, i)
         elif kind == 'x': j = hexnumber(s, i)
+        elif kind == 'a':
+            j = hexnumber(s, i)
+            if j > 0 and not (int(s[i + 1:j], 16) < 0x1000 or 0xBF0000 <= int(s[i + 1:j], 16) < 0x1000000): given = '-'
         elif kind == 'n':
             j = i
             while j < len(s) and s[j] in DIGITS: j += 1
@@ -239,7 +242,7 @@ def make(disk, spec=None):
 def c(s): return '"' + ''.join(ch if ' ' <= ch <= '~' and ch not in '"\\?' else '\\%03o' % ord(ch) for ch in s) + '"'
 
 
-CODE = {'blanks': 1, 'd': 2, 'x': 3, 'xs': 4, 'n': 5, 'v': 6, 'word': 7, 'must': 8, 'may': 11, '-': 14, '.': 15}      # reportfile.c enum rf_step
+CODE = {'a': 16, 'blanks': 1, 'd': 2, 'x': 3, 'xs': 4, 'n': 5, 'v': 6, 'word': 7, 'must': 8, 'may': 11, '-': 14, '.': 15}      # reportfile.c enum rf_step
 
 
 def tables(spec):

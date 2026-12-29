@@ -20,6 +20,7 @@
 #   ~          one or more blanks
 #   {d}        a decimal number: a sign, at most 10 digits, a fraction
 #   {x}        $ and at most 8 hexadecimal digits
+#   {a}        the same for an address: "-" unless it lies in page 0, the custom chips, the cartridge or Kickstart, whose numbers are no text
 #   {xs}       one or more of them with a blank between, " ..." after the last
 #   {n:1-9,12} a decimal number of these
 #   {v}        a value up to two blanks or the line's end: numbers and words of the list "value"; "-" when it holds anything else
@@ -146,6 +147,7 @@ list ram RAM, odd address|RAM|no RAM, odd address|no RAM
 list written Written after the SCSI bus was free again|Written after 10 s with the SCSI bus still held (its request taken as dead)|Written at the next start (after a reset)
 list event 1=exception (vector, PC)|2=alert|3=interrupt stack overflow (bytes)|4=module loaded|5=module not loaded
 list event 6=CPU options|7=VBR moved by a program|8=floppy disk in or out|9=SCSI command failed
+list event 10=write into protected memory dropped (address)
 list event 32=MMU on|33=tick and hooks in|34=mouse button held at takeover|35=Mac.card disabled by the settings|36=sound chip interrupt storm
 list event 37=VIA2 timer 1 silent|38=chip RAM size does not fit|39=no memory layout|40=boot tables do not fit|41=chip RAM sizing not found
 list event 42=TT register setup not found|43=$C00000 sizing not found|44=no memory for the renderer|45=no memory for the row signatures
@@ -340,16 +342,21 @@ out the Ethernet address; the parameter RAM's marks and sum; the sums of declara
 file 3 - Crash reports
 out the registers, the code and the stack as numbers (== Places == has them as places); names of tasks, commands and programs (names of the system's tasks stay); == RAM log ==
 :Crash report {d} (level 2: Kickstart extension, independent of AmigaOS DOS)
-:Exception: vector {d} ({!vector}), SR {x}, PC {-}, frame format {d}
-:Access: address {-}, SSW {x}
+:Exception: vector {d} ({!vector}), SR {x}, PC {a}, frame format {d}
+:Access: address {a}, SSW {x}
 :Fault loop: the same access fault {d} times in a row without its instruction completing; given up by the Kickstart extension
 :Interrupt stack overflow: the canary at the bottom of the Kickstart extension's interrupt stack ({x}, 64 bytes) overwritten
-:Found by the VIA1 tick at PC {-}; deepest use {d} of 16384 bytes; the bytes below the stack were written over (vbr.c)
-:Alert: {x} (dead end) from {-}
-:Alert: {x} from {-}
+:Found by the VIA1 tick at PC {a}; deepest use {d} of 16384 bytes; the bytes below the stack were written over (vbr.c)
+:Alert: {x} (dead end) from {a}
+:Alert: {x} from {a}
 :Mode: supervisor
 :Mode: user
 :Boot: {d}, time since the Kickstart start: {d} s
+:Boot: {d}
+:Dropped writes into protected memory (Kickstart, Kickstart extension, vectors at address 0)
+:== Writes ==
+:{d} s: address {a}, size {d}, PC {a}, SR {x}
+:Not recorded: further places
 :Not read: task (ExecBase or ThisTask outside RAM)
 :Task: {.}"{task}" (process)
 :Task: {.}"{task}" (task)
