@@ -98,7 +98,7 @@
 #define C_FORCED   "Written after 10 s with the SCSI bus still held (its request taken as dead)"
 #define C_LATER    "Written at the next start (after a reset)"
 #define C_H_WRITES "== Writes =="
-#define C_PROT     "Dropped writes into protected memory (Kickstart, cartridge, vectors at address 0)"
+#define C_PROT     "Dropped writes into protected memory (Kickstart, Kickstart extension, vectors at address 0)"
 #define C_AT       " s: address "
 #define C_SIZE     ", size "
 #define C_FULL     "Not recorded: further places"
