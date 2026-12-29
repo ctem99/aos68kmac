@@ -28,11 +28,11 @@ Extra MacPrograms (install.md "Extras"). Source: ../macprog/. Icons and names of
 | Found | Result |
 |---|---|
 | one that starts | taken |
-| several | window "Macintosh Software Support", once; the choice is kept in ENVARC:Macintosh/System |
+| several | window "Macintosh Software Support", once; the choice is kept in the settings (below) |
 | none | the same window: requirements, ROM, each volume with its state |
 | the one kept is gone | another one that starts, or the window |
 
-`OpenMacProgram` without a file opens the window for another choice.
+`OpenMacProgram` without a file opens the preferences program, whose page System has the same list.
 
 | State in the window | Meaning |
 |---|---|
@@ -61,7 +61,7 @@ Extra MacPrograms (install.md "Extras"). Source: ../macprog/. Icons and names of
 |---|---|
 | Size | that of the Workbench |
 | Colours | 256 with Picasso96, 16 on the chip set |
-| ENV:Macintosh/Screen, ENVARC:Macintosh/Screen | `<width>x<height>` or `<width>x<height>x<bits>`, bits 1, 2, 4 or 8; 0x0: the size of the Workbench. Example: `640x480x8` |
+| Other size, other colours | preferences program, page Display |
 
 ## Extensions
 
@@ -109,16 +109,31 @@ Never written: hard drive partitions, CDs and image files of Mac volumes, the Sy
 | SYS:Macintosh/Changes-List | the extensions, those in a file of changes included | deleted | deleted |
 | SYS:Macintosh/Extensions | how far the start of the Mac OS has come; extensions that have stopped one | deleted | deleted |
 | SYS:Macintosh/ParameterRAM | settings that the Mac OS keeps in its parameter RAM | deleted | deleted |
-| ENVARC:Macintosh/System | the Mac OS chosen, the image files named | deleted | deleted |
-| ENVARC:Macintosh/Screen | size and colours of the screen, set by the user | deleted | deleted |
+| ENVARC:Macintosh/Macintosh.prefs, the same in ENV: | the settings | deleted | deleted |
+| SYS:Prefs/Macintosh Compatibility | the preferences program | deleted | deleted |
 | C:OpenMacProgram | the program | replaced, see below | the same |
 | C:MacProgramNames, line `C:MacProgramNames` in S:User-Startup | names of Mac programs in the Shell | deleted | deleted |
+
+## Preferences
+
+SYS:Prefs/Macintosh Compatibility. Save: ENVARC: and ENV:, Use: ENV: alone. Presets: SYS:Prefs/Presets. Shell template: `FROM,EDIT/S,USE/S,SAVE/S,PUBSCREEN/K`; tool types ACTION, PUBSCREEN, CREATEICONS.
+A setting is on its page when the part that uses it is in the build.
+
+| Page | Setting | In effect |
+|---|---|---|
+| System | Mac OS and image files; memory: automatic, 4, 8 or 16 MB, less where 2 MB would not stay free | next start of the Mac OS |
+| Display | windows on the public screen or a screen of their own; its size (512x342 to 2048x1536) and colours | next start of the Mac OS |
+| Elements | what of a window, menu or dialog is AmigaOS' own; double click and key repeat times from the Input preferences or as the Mac OS keeps them | next program opened; key and click times: next start of the Mac OS |
+| Files | drawer and size of the volume Documents, until it is made; the changes kept for each Mac volume, `Discard...` | when Documents is made; at once |
+| Programs | the settings of page Elements for one program, known by its creator and the name of its file | next program opened |
+
+File: text, one setting a line, `KEY=VALUE`; keys and values in boot/macprog/settings.c. `PROGRAM=<creator> <name>` begins the settings of one program. Lines that a version does not know stay in the file.
 
 ## Commands
 
 | Command | Operation |
 |---|---|
-| `OpenMacProgram [<file>...]` | opens programs and documents; without a file: the choice of the Mac OS |
+| `OpenMacProgram [<file>...]` | opens programs and documents; without a file: the preferences program |
 | `OpenMacProgram COPY <file> <to>` | writes a Mac file with both forks as a MacBinary file |
 | `OpenMacProgram DISCARDCHANGES` | deletes the changes of the Mac volumes (Changes-<number>); the volume Documents stays |
 | `OpenMacProgram REMOVE [ALL]` | takes the extra off the running system, as in the table above. Refused while a Mac program runs. Return code 5: the volume Documents stays, with its path in the output |
