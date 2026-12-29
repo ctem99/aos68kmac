@@ -1,7 +1,7 @@
 /* The Mac OS's extensions: loaded at its start as on a Mac, but for those switched off (extlist.c), with a note of where the start is, so that one that stops it is off the next time.
  *
  * The start code asks for the files of its three folders one by one with _HGetFileInfo and an index (Inside Macintosh: Files, "PBHGetFInfo"). While the opener is not up yet trap.c
- * leads each such call through mp_finfo (drivers.S): the call itself, then gate $70. There a file that is off gets two Finder flags in the answer, invisible and "no INITs", with
+ * leads each such call through mp_finfo (drivers.S): the call itself, then gate $A0. There a file that is off gets two Finder flags in the answer, invisible and "no INITs", with
  * either of which the start code goes past it. Nothing is changed on the volume, in its layer or in the Mac's own copy of the catalog.
  * The note (EXT_FILE) is written before each file that is opened. It counts when the start does not come to its end: the Mac OS stops, stands still, or the computer is reset. */
 #include "macprog.h"
@@ -11,10 +11,10 @@
 #include <intuition/intuition.h>
 void mac_name_to_latin(const u8 *s, int n, char *out, int max);     /* ../macfs/charset.c */
 volatile u8 mp_ext;                                                  /* low.S: the calls are led through the gate */
-u32 ext_back;                                                        /* trap.c: where such a call goes on */
+u32 ext_back, ext_dead;                                                        /* trap.c: where such a call goes on */
 extern u32 trap_n[8];
 static struct ext *list; static s32 n_list; static u32 fh, since, now, last_disk, last_wait;
-static struct ext_mark m; static volatile u32 count; static volatile u8 up; static u8 held, off, seen; static char told[320];
+static struct ext_mark m; static volatile u32 count; static volatile u8 up; static u8 held, off, seen; static u32 vectors[4]; static char told[320];
 #define STILL (45 * 60)                                              /* so long without a block read, an extension or an event asked for: it stands still */
 
 static void flush_file(u32 f) { lc(DOSBase, -240, 0, L(f * 4 + 8), 27, 0, 0, 0, 0, 0); }      /* DoPkt to the file's handler: ACTION_FLUSH */
@@ -47,16 +47,17 @@ static void blame(void)
 		settings_keep(off_too, &e);
 		for (i = 0; i < m.n && !same(m.stopped[i], e.name); i++) ;
 		if (i == m.n) { if (m.n == EXT_KEPT) for (m.n--, i = 0; i < m.n * 32; i++) m.stopped[0][i] = m.stopped[1][i]; for (i = 0; i < 32; i++) m.stopped[m.n][i] = e.name[i]; m.n++; }
-		p = cat(p, "The start of the Mac OS has stopped at its extension\n\""); p = cat(p, l); p = cat(p, "\".\nThis extension is off from now on (Prefs/Macintosh Compatibility, page System).");
+		p = cat(p, "The start of the Mac OS stopped at its extension\n\""); p = cat(p, l); if (ext_dead && *error_name(ext_dead)) { p = cat(p, "\" ("); p = cat(p, error_name(ext_dead)); p = cat(p, ")"); } else p = cat(p, "\"");
+		cat(p, ".\nThe extension is off from now on.\nTo open the program: open it again.");
 		mlog("extensions: the start stopped at %s\n", l);
-	} else { cat(p, "The start of the Mac OS has stopped after its extensions were loaded.\nIts next start is one without them."); m.state = 3; mlog("extensions: the start stopped behind them\n"); mark(0); return; }
+	} else { cat(p, "The start of the Mac OS stopped behind its extensions.\nThe next start is one without extensions.\nTo open the program: open it again."); m.state = 3; mlog("extensions: the start stopped behind them\n"); mark(0); return; }
 	m.state = 0; mark(0);
 }
 const char *ext_told(void) { return told[0] ? told : 0; }
 
 static const char *ext_open(const struct args *a)
 {
-	up = off = seen = held = 0; count = 0; told[0] = 0; since = now = last_disk = last_wait = 0;
+	up = off = seen = held = 0; vectors[0] = ext_dead = 0; count = 0; told[0] = 0; since = now = last_disk = last_wait = 0;
 	docs_free();                                                 /* makes the drawer KEPT */
 	ext_marks(&m);
 	if (!(fh = dos(-30, (u32)EXT_FILE, 1005, 0)) && (fh = dos(-30, (u32)EXT_FILE, 1006, 0))) mark(0);       /* Open: old, new */
@@ -68,22 +69,33 @@ static const char *ext_open(const struct args *a)
 	}
 	if (m.state == 3) { off = 1; m.state = 0; mark(0); }
 	if (setting(SET_EXTENSIONS)) off = 1;
-	if (!(list = (void *)AllocMem(EXTS * sizeof *list, 1)) || (n_list = ext_list(blocks, 0, settings_now(), list, EXTS)) < 0) { n_list = 0; mlog("extensions: the list is not read\n"); }
+	if (!(list = (void *)AllocMem(EXTS * sizeof *list, 1)) || (n_list = ext_look(blocks, 0, settings_now(), list, EXTS)) < 0) { n_list = 0; mlog("extensions: the list is not read\n"); }
 	mlog("extensions: %d files, %s\n", n_list, off ? "none is loaded" : "loaded");
 	mp_ext = 1;
 	return 0;
 }
-/* gate $70: the answer to _HGetFileInfo: r8 the parameter block, r0 the result (Inside Macintosh: Files, "File Manager Parameter Block": ioNamePtr 18, ioFDirIndex 28, ioFlFndrInfo 32) */
+/* trap.c: an exception on its way to the Mac's vector, or the word $A9C9 (_SysError, its number in d0): 1: nobody but the Mac OS's own error message would take it. In the start that
+ * message asks for a restart, on a screen not shown: the Mac OS ends here. An extension that looks for hardware has a handler of its own for the bus error (vectors: as they were at the first file) */
+int ext_error(u32 vec)
+{
+	if (up || !vectors[0]) return 0;
+	if (vec == 10) return mp_regs[0] - 1 < 28;
+	return vec - 2 < 4 && L(mp_low + vec * 4) == vectors[vec - 2];
+}
+/* gate $A0: the answer to _HGetFileInfo: r8 the parameter block, r0 the result (Inside Macintosh: Files, "File Manager Parameter Block": ioNamePtr 18, ioFDirIndex 28, ioFlFndrInfo 32) */
 void ext_gate(struct gate *g)
 {
 	u32 pb = g->r[8], type = ML(pb + 32), nm = ML(pb + 18); struct ext *e; s32 i; u8 name[32]; char l[64];
+	if (g->op & 15) mac_end(E_ERROR, ext_dead);
 	g->pc = ext_back;
-	if (up || off) return;
+	/* its start code alone: a2 is 0, in its first pass, for writing systems alone, 'scri'; an extension that looks through the folders is not answered otherwise */
+	if (!vectors[0]) for (i = 0; i < 4; i++) vectors[i] = L(mp_low + 8 + i * 4);
+	if (up || off || (g->r[10] && g->r[10] != 0x73637269)) return;
 	if (g->r[0] & 0xFFFF) {                                       /* the end of a folder */
 		if (m.state == 1) { m.state = 2; host_call(mark, 0); }
 		return;
 	}
-	if (!nm || !ext_loads(type, MW(pb + 40)) || (g->r[10] == 0x73637269 && type != 0x73637269)) return;      /* the first pass is for writing systems alone: a2 'scri' */
+	if (!nm || !ext_loads(type, MW(pb + 40)) || (g->r[10] && type != g->r[10])) return;
 	for (i = 0; i < 32; i++) name[i] = i <= MB(nm) ? MB(nm + i) : 0;
 	if (name[0] > 31) name[0] = 31;
 	mac_name_to_latin(name + 1, name[0], l, sizeof l);
@@ -117,6 +129,7 @@ static void ext_close(void)
 		if (m.state && !up && bad) blame(); else if (m.state) { m.state = 0; mark(0); }
 		dos(-36, fh, 0, 0); fh = 0;
 	}
+	if (list && (n_list = ext_look(blocks, 0, settings_now(), list, EXTS)) >= 0) ext_save(list, n_list, disk_base(0));      /* with what an installer has put there */
 	if (list) FreeMem(list, EXTS * sizeof *list);
 	list = 0;
 }

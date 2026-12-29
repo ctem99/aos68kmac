@@ -350,6 +350,12 @@ void trap_c(u32 vec, struct frame *f)
 		}
 		if (berr_n++ < 2) mlog("fault at %x: pc %x ssw %x; d0 %x d1 %x a0 %x a1 %x a2 %x a4 %x sp %x\n", L((u32)f + 0x14), f->pc, W((u32)f + 12), R[0], R[1], R[8], R[9], R[10], R[12], SP);
 	}
+	if (mp_ext && !mp_host && (vec != 10 || W(ha(f->pc)) == 0xA9C9) && ext_error(vec)) {      /* extensions.c */
+		mlog("an error in the Mac OS's start: vector %d at %x\n", vec, f->pc);
+		if (vec == 10) vec = R[0] + 1;
+		ext_dead = vec - 1; f->pc = (u32)mp_dead;
+		goto out;
+	}
 	reflect(f, vec);
 	return;
 	/* not into what an access fault's frame holds back, a MOVEM begun or an exception due (UM 8.4.6.7): RTE goes on with that */

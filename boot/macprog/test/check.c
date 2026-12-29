@@ -5,7 +5,7 @@
  * Each case is one line, in the file before the next one begins: name, ok or FAILED with the checks that failed (bits), values, the last access fault's SSW and
  * write-back status words. The code of a case runs in user mode with the task's map: it writes only the Mac's memory (struct sh, the stack, low memory). */
 #include "../macprog.h"
-volatile u8 mp_ext; u32 ext_back; u16 mp_finfo[2];                  /* extensions.c, drivers.S */
+volatile u8 mp_ext; u32 ext_back; u32 ext_dead; u16 mp_finfo[2], mp_dead[1]; int ext_error(u32 v) { return 0; }                  /* extensions.c, drivers.S */
 void *SysBase, *DOSBase, *IntuitionBase, *GfxBase;
 u32 ram_base, ram_size, ram_blocks, fb_base, fb_bpr, fb_h, pic_tab[PIC_TABS], pic_tab_p[PIC_TABS];
 volatile u32 host_ticks;

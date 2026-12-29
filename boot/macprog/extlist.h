@@ -13,6 +13,11 @@ struct ext {
 enum { EXT_STANDARD, EXT_USER, EXT_STOPPED };                    /* off or on by its standard; by the user; off since it has stopped a start of the Mac OS */
 /* the files in the order in which the Mac OS takes them; blocks reads n blocks of 512 bytes from the start of the HFS volume, 0: read. Their number, -1: the volume cannot be read. One caller at a time */
 s32 ext_list(int (*blocks)(void *u, u32 block, u32 n, void *to), void *u, const struct settings *s, struct ext *list, u32 max);
+/* the same out of the volume itself: with what OpenMacProgram's blocks are, the Mac volume and what the Mac OS has changed on it (disk.c). It leaves its list in EXT_SAVED, which is good as long as
+ * the volume below is the same (base: jr_sum of its master directory block); ext_list takes that one, so that an extension installed by a Mac installer is in it */
+s32 ext_look(int (*blocks)(void *u, u32 block, u32 n, void *to), void *u, const struct settings *s, struct ext *list, u32 max);
+void ext_save(const struct ext *list, s32 n, u32 base);
+#define EXT_SAVED "SYS:Macintosh/Changes-List"                   /* by its name one of those that OpenMacProgram DISCARDCHANGES deletes (disk.c) */
 int ext_set(struct settings *s, struct ext *e, int on);          /* 1 on, 0 off, -1 its standard. 0: no room */
 void ext_text(const struct ext *e, char *kind, char *state);      /* in words, 32 and 64 bytes */
 int ext_loads(u32 type, u32 flags);                              /* a file of this type and with these Finder flags is opened by the Mac OS's start */

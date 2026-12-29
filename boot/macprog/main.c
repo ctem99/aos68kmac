@@ -266,9 +266,10 @@ int mp_main(const char *arg, u32 len)
 	lflush();
 	if (!a.secs) {
 		if (no && *no) say("The Macintosh program cannot be opened.\n\n%s%s", (u32)"", no);
-		if (over.how == E_ERROR) say("The Macintosh system has stopped: system error %ld.\n%s\n\nWhat was not saved is lost.", over.n, error_name(over.n));
 		if (ext_told()) say("%s%s", (u32)ext_told(), "");
-		if (over.how == E_FAULT) say("The Macintosh system has stopped%s:\n%s.\n\nWhat was not saved is lost.", (u32)"", over.why);
+		else if (over.how == E_ERROR) say("The Macintosh system has stopped: system error %ld.\n%s\n\nWhat was not saved is lost.", over.n, error_name(over.n));
+		if (over.how == E_RESTART) say("A Macintosh program has restarted the Mac OS.%s\n%s", (u32)"", "It starts again with the next Macintosh program that is opened.");
+		else if (over.how == E_FAULT) say("The Macintosh system has stopped%s:\n%s.\n\nWhat was not saved is lost.", (u32)"", over.why);
 	}
 libs:	mlog("program ended; free memory %d, before %d\n", exec(-216, 0, 0, 0, 0), avail); lflush();
 	if (GfxBase) exec(-414, 0, 0, 0, (u32)GfxBase);

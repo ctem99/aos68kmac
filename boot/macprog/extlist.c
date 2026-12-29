@@ -6,6 +6,8 @@
 #include "macprog.h"
 #include "settings.h"
 #include "extlist.h"
+#define JD(o, a, b, c) dos(o, a, b, c)
+#include "journal.h"
 void mac_name_to_latin(const u8 *s, int n, char *out, int max);     /* ../macfs/charset.c */
 #define T4(a, b, c, d) ((u32)(a) << 24 | (b) << 16 | (c) << 8 | (d))
 
@@ -22,7 +24,7 @@ int ext_loads(u32 type, u32 flags) { return !(flags & 0x4080) && kind_of(type) >
 
 /* ---- the volume */
 static int (*rd)(void *u, u32 block, u32 n, void *to); static void *rd_u;
-static u8 vol[512], node[512], over[512]; static u32 per;
+static u8 vol[512] __attribute__((aligned(4))), node[512], over[512]; static u32 per;
 #define EXT(e, i) W((u32)(e) + (i) * 2)
 #define U2(p) ((u32)(p)[0] << 8 | (p)[1])
 #define U4(p) (U2(p) << 16 | U2((p) + 2))
@@ -127,24 +129,28 @@ int ext_marks(struct ext_mark *m)
 }
 static struct { struct ext *e; const struct settings *s; u32 n, max; u8 place; } ls;
 static struct ext_mark marks;
+static void state(struct ext *e)
+{
+	char l[64]; u32 i;
+	e->standard = 1; e->on = 1; e->why = EXT_STANDARD;
+	mac_name_to_latin(e->name + 1, e->name[0], l, sizeof l);
+	if (!settings_has(ls.s, LINE_EXT_OFF, l)) return;
+	e->on = 0; e->why = EXT_USER;
+	for (i = 0; i < marks.n; i++) if (same(marks.stopped[i], e->name)) e->why = EXT_STOPPED;
+}
 static int file_seen(const u8 *nm, const u8 *d, void *a)
 {
-	struct ext *e = ls.e + ls.n; char l[64]; u32 i; (void)a;
+	struct ext *e = ls.e + ls.n; u32 i; (void)a;
 	if (d[0] != 2 || !ext_loads(U4(d + 4), U2(d + 12))) return 0;
 	if (ls.n == ls.max) return 1;
 	for (i = 0; i < 32; i++) e->name[i] = i <= nm[0] ? nm[i] : 0;
 	if (e->name[0] > 31) e->name[0] = 31;
 	e->type = U4(d + 4); e->creator = U4(d + 8); e->size = U4(d + 26) + U4(d + 36); e->place = ls.place;
-	e->standard = 1; e->on = 1; e->why = EXT_STANDARD;
-	mac_name_to_latin(e->name + 1, e->name[0], l, sizeof l);
-	if (settings_has(ls.s, LINE_EXT_OFF, l)) {
-		e->on = 0; e->why = EXT_USER;
-		for (i = 0; i < marks.n; i++) if (same(marks.stopped[i], e->name)) e->why = EXT_STOPPED;
-	}
+	state(e);
 	ls.n++;
 	return 0;
 }
-s32 ext_list(int (*blocks)(void *u, u32 block, u32 n, void *to), void *u, const struct settings *s, struct ext *list, u32 max)
+s32 ext_look(int (*blocks)(void *u, u32 block, u32 n, void *to), void *u, const struct settings *s, struct ext *list, u32 max)
 {
 	static u8 nm[2][32]; struct want w; u32 dir, i;
 	rd = blocks; rd_u = u; ls.e = list; ls.s = s; ls.n = 0; ls.max = max;
@@ -157,6 +163,26 @@ s32 ext_list(int (*blocks)(void *u, u32 block, u32 n, void *to), void *u, const 
 		if (walk(w.dir, file_seen, 0) < 0) return -1;
 	}
 	return ls.n;
+}
+struct saved { u32 magic, base, n, size; };
+void ext_save(const struct ext *list, s32 n, u32 base)
+{
+	struct saved h = { EXT_MAGIC, base, n, sizeof *list }; u32 fh = dos(-30, (u32)EXT_SAVED, 1006, 0), l = n * sizeof *list; int ok;      /* Open, Write, Close, DeleteFile */
+	if (!fh) return;
+	ok = dos(-48, fh, (u32)&h, sizeof h) == sizeof h && dos(-48, fh, (u32)list, l) == l;
+	if (!dos(-36, fh, 0, 0) || !ok) dos(-72, (u32)EXT_SAVED, 0, 0);
+}
+s32 ext_list(int (*blocks)(void *u, u32 block, u32 n, void *to), void *u, const struct settings *s, struct ext *list, u32 max)
+{
+	struct saved h; u32 fh, i, l;
+	if (blocks(u, 2, 1, vol)) return -1;
+	if ((fh = dos(-30, (u32)EXT_SAVED, 1005, 0))) {
+		l = dos(-42, fh, (u32)&h, sizeof h) == sizeof h && h.magic == EXT_MAGIC && h.size == sizeof *list && h.n <= max && h.base == jr_sum((u32 *)vol, 128) ? h.n * sizeof *list : 0;
+		i = l && dos(-42, fh, (u32)list, l) == l;
+		dos(-36, fh, 0, 0);
+		if (i) { ext_marks(&marks); ls.s = s; for (i = 0; i < h.n; i++) state(&list[i]); return h.n; }
+	}
+	return ext_look(blocks, u, s, list, max);
 }
 int ext_set(struct settings *s, struct ext *e, int on)
 {

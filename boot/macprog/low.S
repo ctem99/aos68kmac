@@ -289,6 +289,8 @@ mp_trap:
 	beq.s	4f
 	cmp.w	#0xA20C, %d0			/* HGetFileInfo, at the start: trap.c, extensions.c */
 	beq.s	7f
+	cmp.w	#0xA9C9, %d0			/* SysError */
+	beq.s	7f
 	cmp.w	#0xA974, %d0			/* Button */
 	beq.s	4f
 	cmp.w	#0xA973, %d0			/* StillDown */
