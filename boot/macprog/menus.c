@@ -9,7 +9,7 @@
  * | 4 times a second while one of the windows is active | the strip is compared with the Mac's menus, so that the ways without MENUVERIFY show them as they are |
  *
  * The names stand in the screen's bar while a window of the program is active: they are the windows' screen title, and the strip's menus are laid out where the names stand in it. The left button on a name is made the menu
- * button for that press (an input handler before Intuition's).
+ * button for that press (an input handler before Intuition's). Where another program writes over the bar, which is seen in its pixels, a window of ours lies over its left part and has the names.
  *
  * Inside Macintosh: Macintosh Toolbox Essentials, chapter 3: MenuInfo (menuID 0, menuProc 6, enableFlags 10, title 14, then the items: text, icon, key, mark, style), "The Menu List". Left out: the Help and the
  * application menu (-16490, -16489) and the keyboard menu (-16491). */
@@ -19,6 +19,9 @@
 #include <intuition/intuitionbase.h>
 #include <intuition/screens.h>
 #include <exec/interrupts.h>
+#include <graphics/gfxbase.h>
+#include <graphics/rastport.h>
+#include <graphics/text.h>
 #include <libraries/gadtools.h>
 #include "macprog.h"
 #include "settings.h"
@@ -29,7 +32,7 @@ void mac_name_to_latin(const u8 *s, int n, char *out, int max);
 static void *GadTools; static u32 vi; static struct Screen *scr;
 #define STRIPS 16
 #define MAXN   700                        /* titles, items and items below them, of one process */
-static struct strip { u32 zone, list, sum, marks; struct Menu *m; struct NewMenu *nm; char bar[160], name[34]; u8 names; } strips[STRIPS];       /* marks: menus (by their place) that had a marked item */
+static struct strip { u32 zone, list, sum, marks; struct Menu *m; struct NewMenu *nm; char bar[160], name[34]; u8 names, full; } strips[STRIPS];       /* marks: menus (by their place) that had a marked item */
 #define ROOM(n) ((n) * (sizeof(struct NewMenu) + 40))
 static struct Window *act; static struct strip *act_s;
 enum { M_IDLE, M_ASKED, M_REDO, M_OPEN, M_PICKED };
@@ -41,7 +44,7 @@ extern u16 mp_menus[], mt_SystemMenu[];
 static const u16 patched[] = { 0xA93D, 0xA80B }; static u32 old[2];
 volatile u8 popup;                        /* PopUpMenuSelect runs: what it draws outside the windows is shown (windows.c) */
 static struct strip *strip_of(u32 zone, int make);
-void menus_idle(void) { struct strip *s = strip_of(ML(0x2AA), 0); if (s) s->names = !setting_here(SET_MENUS); tool_patch(patched, 2, mp_menus, old); }
+void menus_idle(void) { struct strip *s = strip_of(ML(0x2AA), 0); if (s) { u8 f = setting_here(SET_NAME); s->names = !setting_here(SET_MENUS); if (f != s->full) s->full = f, s->sum++; } tool_patch(patched, 2, mp_menus, old); }
 void menus_gate(struct gate *g)
 {
 	u32 sp = g->r[15], r, i;
@@ -97,13 +100,29 @@ static u32 sum(u32 list, u32 *marks)
 }
 static char *prog;
 static struct NewMenu *np; static char *tp; static u32 nn;
+/* the program's name for the bar: whole, or of 14 characters at most: without a version number at its end, then cut behind a word if 6 are left, "..." among them */
+#define NAME_MAX 14
+static u8 full;
+static void short_name(char *t)
+{
+	u32 n, i, k;
+	for (n = 0; prog[n] && n < 35; n++) t[n] = prog[n];
+	t[n] = 0;
+	if (full) return;
+	for (i = n; i && ((t[i - 1] >= '0' && t[i - 1] <= '9') || t[i - 1] == '.' || t[i - 1] == '-' || t[i - 1] == 'v' || t[i - 1] == 'V'); i--) ;
+	if (i < n && i > 1 && (t[i - 1] == ' ' || (t[i] >= '0' && t[i] <= '9' && t[i - 1] == '.') || t[i] == '-')) { for (n = i; n && (t[n - 1] == ' ' || t[n - 1] == '.'); n--) ; t[n] = 0; }
+	if (n <= NAME_MAX) return;
+	for (k = NAME_MAX - 3; k >= 6 && t[k] != ' '; k--) ;
+	if (k < 6) k = NAME_MAX - 3;
+	t[k] = t[k + 1] = t[k + 2] = '.'; t[k + 3] = 0;
+}
 static void entry(u32 type, const u8 *t, u32 key, u32 flags, u32 data)
 {
 	struct NewMenu *q = np + nn;
 	if (nn >= MAXN - 1) return;
 	q->nm_Type = type; q->nm_UserData = (APTR)data; q->nm_Flags = flags; q->nm_CommKey = 0; q->nm_MutualExclude = 0;
 	if (!t) q->nm_Label = NM_BARLABEL;
-	else if (t[0] == 1 && t[1] == 0x14) q->nm_Label = prog;          /* the Apple menu: the program's name */
+	else if (t[0] == 1 && t[1] == 0x14) { short_name(tp); q->nm_Label = tp; }          /* the Apple menu: the program's name */
 	else {                                    /* the ellipsis, $C9, has no character of its own on the Amiga */
 		u8 b[40]; u32 i, n = 0;
 		for (i = 1; i <= t[0] && n < 33; i++) if (t[i] == 0xC9) b[n++] = '.', b[n++] = '.', b[n++] = '.'; else b[n++] = t[i];
@@ -129,25 +148,97 @@ static void items(u32 list, u32 m, u32 type, u32 markable)
 #define BAR_X 0                           /* a menu's LeftEdge from its name's place in the screen's title */
 #endif
 /* the names as one text for the bar, each menu at its name's place. Names that do not fit are cut to the length at which all do */
+static u32 len(const char *t) { u32 n = 0; while (t[n]) n++; return n; }
+static void bar_set(struct strip *s, struct Window *a);
 static u32 text_len(const char *t, u32 n) { return lc(GfxBase, -54, n, 0, 0, 0, (u32)t, (u32)&scr->RastPort, 0, 0) & 0xFFFF; }       /* TextLength */
 static void bar_make(struct strip *s)
 {
-	struct Menu *m; u32 max, n, i, gap, room = scr->Width - 40;
+	struct Menu *m; u32 max, first = 32, n, i, gap, room = scr->Width - 40;
 	gap = text_len(" ", 1); gap = gap ? (15 + gap) / gap : 2;                /* 16 pixels between two names */
-	for (max = 32; ; gap = 1, max -= 2) {
+	for (max = 32; ; gap = 1, first > 6 ? (first -= 2) : (max -= 2)) {        /* the program's name gives way before the others */
 		for (n = 0, m = s->m; m; m = m->NextMenu) {
+			u32 max_ = max; if (m == s->m && first < max) max = first;
 			for (i = 0; m->MenuName[i] && i < max && n < sizeof s->bar - 3; i++) s->bar[n++] = m->MenuName[i];
+			max = max_;
 			if (m->NextMenu) for (i = 0; i < gap && n < sizeof s->bar - 1; i++) s->bar[n++] = ' ';
 		}
 		s->bar[n] = 0;
 		if (max <= 4 || (n < sizeof s->bar - 3 && text_len(s->bar, n) <= room)) break;
 	}
 	for (n = 0, m = s->m; m; m = m->NextMenu) {
-		for (i = 0; m->MenuName[i] && i < max; i++) ;
+		for (i = 0; m->MenuName[i] && i < (m == s->m && first < max ? first : max); i++) ;
 		m->LeftEdge = text_len(s->bar, n) + BAR_X; m->Width = text_len(s->bar + n, i) + 4;
 		if (m->MenuName[i]) ((char *)m->MenuName)[i] = 0;
 		n += i + gap;
 	}
+}
+/* Do the names stand in the bar? Some of its pixels are compared with the names' own form: those of the letters have one colour, those between them another */
+#define SPOTS 40
+static struct { s16 x, y; } spot[2][SPOTS]; static u32 spots[2]; static struct Window *over; static u8 cover, bad; static u32 bar_w;
+static void spots_make(struct strip *s)
+{
+	struct BitMap *b; struct RastPort r_; u32 rp = (u32)&r_, w = (text_len(s->bar, len(s->bar)) + 31) & ~31u, h = scr->Font->ta_YSize, x, y, n, k, c[2], step[2]; const u8 *p;
+	spots[0] = spots[1] = 0; bar_w = text_len(s->bar, len(s->bar));
+	if (!(b = (void *)lc(GfxBase, -918, w, h, 1, 1, 0, 0, 0, 0))) return;               /* AllocBitMap */
+	lc(GfxBase, -198, 0, 0, 0, 0, 0, rp, 0, 0); r_.BitMap = b;      /* InitRastPort */
+	lc(GfxBase, -66, 0, 0, 0, 0, (u32)scr->RastPort.Font, rp, 0, 0);               /* SetFont */
+	lc(GfxBase, -342, 1, 0, 0, 0, 0, rp, 0, 0); lc(GfxBase, -240, 0, scr->RastPort.Font->tf_Baseline, 0, 0, 0, rp, 0, 0);      /* SetAPen, Move */
+	lc(GfxBase, -60, len(s->bar), 0, 0, 0, (u32)s->bar, rp, 0, 0); lc(GfxBase, -228, 0, 0, 0, 0, 0, 0, 0, 0);        /* Text, WaitBlit */
+	for (k = 0; k < 2; k++) {
+		c[0] = c[1] = 0; if (!k) step[0] = step[1] = 1;
+		for (y = 0; y < h; y++) for (p = b->Planes[0] + y * b->BytesPerRow, x = 0; x < bar_w; x++) {
+			n = p[x >> 3] >> (7 - (x & 7)) & 1;
+			if (k && c[n] % step[n] == 0 && spots[n] < SPOTS) { spot[n][spots[n]].x = x; spot[n][spots[n]].y = y; spots[n]++; }
+			c[n]++;
+		}
+		step[0] = c[0] / SPOTS + 1; step[1] = c[1] / SPOTS + 1;
+	}
+	lc(GfxBase, -924, 0, 0, 0, 0, (u32)b, 0, 0, 0);
+}
+static int bar_there(void)
+{
+	u32 k, i, j, c[2] = { 0, 0 }, v[SPOTS]; struct Window *w;
+	for (w = scr->FirstWindow; w; w = w->NextWindow) if (w != over && !(w->Flags & WFLG_BACKDROP) && w->TopEdge <= scr->BarHeight && w->LeftEdge < (s32)bar_w + 8) return 1;      /* another window over it: nothing to be seen */
+	for (k = 0; k < 2; k++) {
+		u32 most = 0;
+		for (i = 0; i < spots[k]; i++) v[i] = lc(GfxBase, -318, spot[k][i].x + scr->BarHBorder, spot[k][i].y + scr->BarVBorder, 0, 0, 0, (u32)&scr->RastPort, 0, 0);       /* ReadPixel */
+		for (i = 0; i < spots[k]; i++) { u32 n = 0; for (j = 0; j < spots[k]; j++) if (v[j] == v[i]) n++; if (n > most) most = n, c[k] = v[i]; }
+		if (most * 4 < spots[k] * 3) return 0;
+	}
+	return !spots[1] || c[0] != c[1];
+}
+static void over_draw(void)
+{
+	struct DrawInfo *di; u32 d = 1, b = 2, rp;
+	if (!over || !act_s) return;
+	if ((di = (void *)intui(-690, 0, 0, (u32)scr, 0))) { if (di->dri_NumPens > BARBLOCKPEN) d = di->dri_Pens[BARDETAILPEN], b = di->dri_Pens[BARBLOCKPEN]; intui(-696, 0, 0, (u32)scr, (u32)di); }       /* GetScreenDrawInfo */
+	rp = (u32)over->RPort;
+	lc(GfxBase, -342, b, 0, 0, 0, 0, rp, 0, 0); lc(GfxBase, -306, 0, 0, over->Width - 1, over->Height - 1, 0, rp, 0, 0);           /* SetAPen, RectFill */
+	lc(GfxBase, -66, 0, 0, 0, 0, (u32)scr->RastPort.Font, rp, 0, 0); lc(GfxBase, -354, 0, 0, 0, 0, 0, rp, 0, 0);       /* SetFont, SetDrMd JAM1 */
+	lc(GfxBase, -342, d, 0, 0, 0, 0, rp, 0, 0); lc(GfxBase, -240, scr->BarHBorder, scr->BarVBorder + scr->RastPort.Font->tf_Baseline, 0, 0, 0, rp, 0, 0);
+	lc(GfxBase, -60, len(act_s->bar), 0, 0, 0, (u32)act_s->bar, rp, 0, 0);
+}
+static void over_close(void) { if (over) intui(-72, 0, 0, (u32)over, 0); over = 0; }
+/* the way over the bar: a window without a frame, never the active one, since every press of the left button in it is made the menu button */
+static void over_open(void)
+{
+	struct Window *w; s32 max = scr->Width - 40, width = bar_w + 2 * scr->BarHBorder;
+	for (w = scr->FirstWindow; w; w = w->NextWindow) if (!(w->Flags & WFLG_BACKDROP) && w->TopEdge < scr->BarHeight && w->LeftEdge > 0 && w->LeftEdge < max) max = w->LeftEdge;       /* a clock */
+	if (width > max) width = max;
+	{ struct TagItem t[] = { { WA_PubScreen, (u32)scr }, { WA_Left, 0 }, { WA_Top, 0 }, { WA_Width, width }, { WA_Height, scr->BarHeight }, { WA_Borderless, 1 }, { WA_Activate, 0 }, { WA_NoCareRefresh, 1 }, { WA_RMBTrap, 0 }, { TAG_DONE, 0 } };
+	  over = (void *)intui(-606, 0, 0, 0, (u32)t); }
+	over_draw();
+}
+static void bar_look(u32 n)
+{
+	static u32 since;
+	if (!act_s || !act_s->m || !act_s->names) { over_close(); since = n; return; }
+	if (cover) { if (!over) { over_open(); since = n; } else if (n - since >= 8) { since = n; if (!bar_there()) over_draw(); } return; }
+	if (n - since < 15) return;
+	since = n;
+	if (n % 600 < 15) bad = 0;
+	if (bar_there()) return;
+	if (++bad > 2) { cover = 1; mlog("menus: another program writes over the bar\n"); } else bar_set(act_s, act);
 }
 static void strip_free(struct strip *s)
 {
@@ -158,7 +249,7 @@ static void strip_free(struct strip *s)
 static int strip_make(struct strip *s)
 {
 	u32 k, m; static struct TagItem t[] = { { GTMN_NewLookMenus, 1 }, { TAG_DONE, 0 } };
-	s->sum = sum(s->list, &s->marks); prog = s->name;
+	s->sum = sum(s->list, &s->marks); prog = s->name; full = s->full;
 	if (!(np = s->nm = (void *)AllocMem(ROOM(MAXN), 0x10000))) return 0;
 	tp = (char *)(np + MAXN); nn = 0;
 	for (k = 0; (m = menu_at(s->list, 0, k)); k++) if (shown(m)) { entry(NM_TITLE, (u8 *)m + 14, 0, L(m + 10) & 1 ? 0 : NM_MENUDISABLED, (u32)W(m) << 16); items(s->list, m, NM_ITEM, s->marks >> (k & 31) & 1); }
@@ -229,7 +320,7 @@ static void fresh_strip(struct strip *s)
 {
 	u32 marks = s->marks;
 	if (!s->list) return;
-	if (!s->m || sum(s->list, &marks) != s->sum) { each(s, 0); strip_free(s); if (strip_make(s)) each(s, 1); }
+	if (!s->m || sum(s->list, &marks) != s->sum) { each(s, 0); strip_free(s); if (strip_make(s)) { each(s, 1); if (s == act_s) { spots_make(s); over_close(); } } }
 	else if (strip_flags(s, 0)) { each(s, 0); strip_flags(s, 1); each(s, 1); }
 }
 void menus_window(struct Window *a, u32 zone, int on)
@@ -245,7 +336,8 @@ void menus_active(struct Window *a, u32 zone, int menus)
 {
 	if (act && act != a) verify(act, 0);
 	act = a; act_s = a && menus ? strip_of(zone, 0) : 0; primed = 0;
-	if (act_s) { fresh_strip(act_s); verify(a, 1); }
+	if (act_s) { fresh_strip(act_s); verify(a, 1); if (act_s->m) spots_make(act_s); }
+	if (over) over_close();
 }
 static int input_open(void);
 /* the button's event once more */
@@ -296,7 +388,7 @@ int menus_tick(u32 n)
 	else if (st == M_PICKED) {
 		if (waits) { m = act_s ? menu_by(act_s->list, (s16)(pick >> 16)) : 0; give(m && enabled(m, pick & 0xFFFF) ? pick : 0); }
 		else if (!--timer) { mlog("menus: choice not taken\n"); st = M_IDLE; }
-	} else if (st == M_IDLE && act_s && n % 15 == 0) fresh_strip(act_s);
+	} else if (st == M_IDLE) { if (act_s && n % 15 == 0) fresh_strip(act_s); bar_look(n); }
 	return held != 0;
 }
 /* The left button on a name in the bar is the menu button for that press. An input handler, before Intuition's (50) and before those of menu programs; in input.device's task, in which Intuition's own work is done too */
@@ -306,21 +398,35 @@ static int on_name(void)
 {
 	struct IntuitionBase *ib = IntuitionBase; struct Window *w; struct Menu *m; s32 x = scr->MouseX, y = scr->MouseY;
 	if (!act_s || !act_s->m || !act_s->names || ib->ActiveWindow != act || ib->FirstScreen != scr || !act->MenuStrip || y < 0 || y > scr->BarHeight) return 0;
-	for (w = scr->FirstWindow; w; w = w->NextWindow) if (!(w->Flags & WFLG_BACKDROP) && x >= w->LeftEdge && x < w->LeftEdge + w->Width && y >= w->TopEdge && y < w->TopEdge + w->Height) return 0;      /* a window over the bar */
+	for (w = scr->FirstWindow; w; w = w->NextWindow) if (!(w->Flags & WFLG_BACKDROP) && w != over && x >= w->LeftEdge && x < w->LeftEdge + w->Width && y >= w->TopEdge && y < w->TopEdge + w->Height) return 0;      /* a window over the bar */
+	if (over && x < over->Width) return 1;
 	x -= scr->BarHBorder;
 	for (m = act_s->m; m; m = m->NextMenu) if (x >= m->LeftEdge - 4 && x < m->LeftEdge + m->Width) return 1;
 	return 0;
 }
+/* As on a Mac, whatever the menu button itself does under a menu program: pressed on a name, dragged to an item and released there it chooses; released on the name it leaves the menu open, and the next click chooses or closes.
+ * For the others the menu button is held all the time (turned 1: the left button is down, 2: up, the menu open, 3: down again). The choice is a click on the item with the menu button held, which Intuition has for choosing several
+ * items, then the menu button's release */
 struct InputEvent *menus_input(struct InputEvent *first)
 {
-	struct InputEvent *e;
+	struct InputEvent *e; static struct InputEvent more[2];
 	for (e = first; e; e = e->ie_NextEvent) {
 		if (e->ie_Class != IECLASS_RAWMOUSE) continue;
-		if (e->ie_Code == IECODE_LBUTTON && !turned && on_name()) turned = 1;
-		if (!turned) continue;
-		if (e->ie_Code == IECODE_LBUTTON) e->ie_Code = IECODE_RBUTTON;
-		else if (e->ie_Code == (IECODE_LBUTTON | IECODE_UP_PREFIX)) { e->ie_Code = IECODE_RBUTTON | IECODE_UP_PREFIX; turned = 0; e->ie_Qualifier &= ~IEQUALIFIER_LEFTBUTTON; continue; }
-		if (e->ie_Qualifier & IEQUALIFIER_LEFTBUTTON) e->ie_Qualifier = (e->ie_Qualifier & ~IEQUALIFIER_LEFTBUTTON) | IEQUALIFIER_RBUTTON;
+		if (e->ie_Code == IECODE_LBUTTON && !turned && on_name()) { turned = 1; e->ie_Code = IECODE_RBUTTON; }
+		else if (!turned) continue;
+		else if (e->ie_Code == IECODE_LBUTTON) { turned = 3; e->ie_Class = IECLASS_NULL; }
+		else if (e->ie_Code == (IECODE_LBUTTON | IECODE_UP_PREFIX)) {
+			if (turned == 1 && on_name()) { turned = 2; e->ie_Class = IECLASS_NULL; }
+			else {
+				turned = 0; more[1] = *e; more[1].ie_Code = IECODE_RBUTTON | IECODE_UP_PREFIX; more[1].ie_Qualifier &= ~(IEQUALIFIER_LEFTBUTTON | IEQUALIFIER_RBUTTON); more[1].ie_X = more[1].ie_Y = 0;
+				e->ie_Code = IECODE_LBUTTON; e->ie_Qualifier |= IEQUALIFIER_LEFTBUTTON | IEQUALIFIER_RBUTTON;
+				more[0] = *e; more[0].ie_Code = IECODE_LBUTTON | IECODE_UP_PREFIX; more[0].ie_Qualifier &= ~IEQUALIFIER_LEFTBUTTON; more[0].ie_X = more[0].ie_Y = 0;
+				more[0].ie_NextEvent = &more[1]; e->ie_NextEvent = &more[0];
+				break;                    /* what comes behind it in this chain stands behind more[1] */
+			}
+			continue;
+		} else if (e->ie_Code == (IECODE_RBUTTON | IECODE_UP_PREFIX)) { turned = 0; continue; }
+		e->ie_Qualifier = (e->ie_Qualifier & ~IEQUALIFIER_LEFTBUTTON) | IEQUALIFIER_RBUTTON;
 	}
 	return first;
 }
@@ -345,6 +451,7 @@ void menus_close(void)
 	for (i = 0; i < STRIPS; i++) { strip_free(&strips[i]); strips[i].zone = 0; }
 	if (io_used) exec(-474, 0, 0, 0, (u32)io);
 	if (hand_on) handler(10);
+	over_close(); cover = bad = 0;
 	hand_on = 0;
 	if (io_open) exec(-450, 0, 0, 0, (u32)io);
 	if (io) exec(-660, 0, 0, (u32)io, 0);

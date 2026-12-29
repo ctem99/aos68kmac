@@ -14,6 +14,7 @@ const struct set_def set_defs[SETTINGS] = {
 	[SET_DEPTH]      = { "SCREENDEPTH", "AUTOMATIC 1 2 4 8", 0, T | S },
 	[SET_FRAMES]     = { "FRAMES", am, 0, T | P },
 	[SET_MENUS]      = { "MENUS", "BAR BUTTON", 0, T | P },
+	[SET_NAME]       = { "NAME", "SHORT FULL", 0, T | P },
 	[SET_REQUESTER]  = { "FILEREQUESTER", am, 0, P },
 	[SET_ALERTS]     = { "ALERTS", am, 0, P },
 	[SET_CONTROLS]   = { "CONTROLS", am, 0, P },

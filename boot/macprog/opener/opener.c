@@ -278,6 +278,7 @@ void opener(void)
 	for (;;) {
 		WaitNextEvent(-1, &ev, 15, 0);
 		if (ev.what == 23) AEProcessAppleEvent(&ev);                /* kHighLevelEvent */
+		if (ev.what == 15 && ev.message >> 24 == 1 && ev.message & 1 && processes(is_psn, &last, &f)) gate_amiga(0, 0, 0);      /* resumed while the last program lives */
 		requests();
 		alive();
 		n = processes(0, 0, &any);

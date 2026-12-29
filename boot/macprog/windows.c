@@ -410,7 +410,7 @@ static void open_window(struct mw *m)
 	place(m, b); title_new(m);
 	z[0] = 0; z[1] = bt; z[2] = scr->Width; z[3] = scr->Height - bt;
 	struct TagItem t[] = { { WA_PubScreen, (u32)scr }, { WA_Left, b[0] }, { WA_Top, b[1] }, { WA_Width, b[2] }, { WA_Height, b[3] }, { WA_SimpleRefresh, 1 }, { WA_ReportMouse, 1 }, { WA_NewLookMenus, 1 },
-		{ WA_BackFill, 1 /* LAYERS_NOBACKFILL */ }, { WA_ScreenTitle, (u32)prog }, { WA_RMBTrap, 0 }, { WA_Activate, 0 }, { m->framed ? TAG_IGNORE : WA_Borderless, 1 },
+		{ WA_BackFill, 1 /* LAYERS_NOBACKFILL */ }, { WA_ScreenTitle, (u32)prog }, { WA_NotifyDepth, 1 }, { WA_Activate, 0 }, { m->framed ? TAG_IGNORE : WA_Borderless, 1 },
 		{ m->title_bar ? TAG_MORE : TAG_DONE, 0 } };
 	struct TagItem f[] = { { WA_Title, (u32)m->shown }, { WA_DragBar, 1 }, { WA_DepthGadget, 1 }, { WA_CloseGadget, m->close }, { WA_SizeGadget, m->grow }, { WA_SizeBBottom, 1 }, { WA_MinWidth, 80 }, { WA_MinHeight, 50 },
 		{ WA_MaxWidth, 0xFFFF }, { WA_MaxHeight, 0xFFFF }, { m->zoom ? WA_Zoom : TAG_IGNORE, (u32)z }, { TAG_DONE, 0 } };

@@ -154,3 +154,4 @@ ae_entry:
 	GATE	gate_end, 6
 	GATE	gate_alive, 7
 	GATE	gate_def, 8
+	GATE	gate_amiga, 9

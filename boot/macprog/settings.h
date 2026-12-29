@@ -23,6 +23,7 @@ enum {
 	SET_DEPTH,       /* AUTOMATIC 1 2 4 8: its bits a pixel (screen.c) */
 	SET_FRAMES,      /* AMIGA MACINTOSH: window frame, close, zoom, size (windows.c) */
 	SET_MENUS,       /* BAR BUTTON: in AmigaOS' bar, the names always there and opened by the left button too, or by the menu button alone (menus.c) */
+	SET_NAME,        /* SHORT FULL: the program's name in the bar: 14 characters at most without its version, or whole (menus.c) */
 	SET_REQUESTER,   /* AMIGA MACINTOSH: open and save (drives) */
 	SET_ALERTS,      /* AMIGA MACINTOSH (elements) */
 	SET_CONTROLS,    /* AMIGA MACINTOSH: buttons, check boxes, radio buttons, scroll bars, pop-up menus (elements) */

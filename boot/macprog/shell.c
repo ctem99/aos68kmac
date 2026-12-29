@@ -19,7 +19,7 @@ static struct hand { struct Message m; u32 n, late; struct item *it; } hand;
 static struct MsgPort *port, *back;
 static volatile u8 up, at, ready, opened, closing, shown;    /* how often the application has come up; it is at a request; its start is done; a program was launched; the end has begun; the screen is in front */
 static volatile u32 idle;
-static u8 active;
+static u8 active; static volatile u8 amiga; static u32 dir_; static char fname[32];      /* the user has chosen the opener's entry; the Finder's folder and name */
 
 /* ---- the files */
 static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
@@ -141,6 +141,7 @@ static const char *lay(void)
 		if (!(n = L(node)) || !cat_node(n)) return no;
 	}
 found:	if (L(p + 40) < LEN) return no;
+	dir_ = dir; for (i = 0; i <= r[6] && i < 32; i++) fname[i] = r[6 + i];
 	for (i = 0; i < LEN / 512; i++) if (!(lay_at[i] = where(p + 86, L(p + 20), 0xFF, i))) return no;
 	lay_n = i;
 	mlog("shell: the Finder's place at block %d, %d blocks\n", lay_at[0], lay_n);
@@ -189,13 +190,28 @@ static void result(s32 e, u32 nm, u32 room)
 	mlog("shell: %s: %d (%d, %d, %d)\n", s->name, e, s->want, s->least, s->free);
 	say_in++;
 }
+/* The Mac's application menu lists the opener under the name of the file in whose place it stands: its process gets the name of what is on that side. The name stands behind the file's volume and folder (an FSSpec) in the
+ * Process Manager's memory, in the system heap (SysZone, $2A6). The flag for a program without a menu, onlyBackground, is no way: the System's icons for that menu are then one short, and the program in front ends with a bus error */
+static void name_opener(void)
+{
+	static const u8 to[] = "\7AmigaOS"; u32 a = ML(0x2A6), e, i, n = 0;
+	if (win_on || a - ram_base >= ram_size || (e = ML(a)) - ram_base >= ram_size) return;
+	for (; a + 40 < e; a += 2) {
+		if (L(a) != dir_) continue;
+		for (i = 0; i <= (u8)fname[0] && B(a + 4 + i) == (u8)fname[i]; i++) ;
+		if (i <= (u8)fname[0]) continue;
+		for (i = 0; i < 8; i++) B(a + 4 + i) = to[i];
+		n++;
+	}
+	mlog("shell: the opener's name at %d places\n", n);
+}
 void shell_gate(struct gate *g)
 {
 	u32 *r = g->r; char b[64];
 	switch (g->op & 15) {
 	case 0:
 		if (at) result(LOST, 0, 0);               /* started again by the Mac OS, after an error of its own in the middle of a request */
-		if (up++) mlog("shell: the opener is up again\n"); else ready = 1;
+		if (up++) mlog("shell: the opener is up again\n"); else { ready = 1; name_opener(); }
 		if (up > 5) mac_stop("The program in the Finder's place ends again and again");
 		break;
 	case 1: r[0] = next((struct request *)r[8]); break;
@@ -205,6 +221,7 @@ void shell_gate(struct gate *g)
 	case 5: idle++; break;
 	case 6: mac_end(E_QUIT, 0);
 	case 7: windows_alive(r[8], r[0], r[9]); break;
+	case 9: amiga = 1; break;
 	case 8: windows_def(r[0], r[8]); break;
 	default: mac_stop("a gate word without a meaning");
 	}
@@ -248,6 +265,7 @@ static const char *reason(struct say *s, u32 *a)
 }
 static void shell_tick(u32 n)
 {
+	if (amiga) { amiga = 0; if (mac_window) lc(IntuitionBase, -246, 0, 0, 0, 0, (u32)mac_window->WScreen, 0, 0, 0); }        /* ScreenToBack */
 	static u32 a[3], since; struct hand *h; u32 i;
 	if (!active) { if (n == 1) show(); return; }
 	if (!ready) {                              /* the Shift key held while the Mac OS starts: no extensions (Operating System Utilities, "Start Manager") */
