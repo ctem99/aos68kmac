@@ -3,7 +3,7 @@
  * VIA1's second page ($50F01000: timer 2, the interrupts' flags and enables; Guide to the Macintosh Family Hardware, "The VIA1 and VIA2 chips") is closed in the
  * Mac task's map. An access to it comes to chip_fault: a register's value is put into its cell, the page opened for that one instruction (traced), and closed by
  * chip_step, which takes a written value out of the cell. So the ROM's Time Manager, the System's changes to it and Microseconds run as they are. Timer 2 counts by
- * AmigaOS's E clock; its end is a request to timer.device, made by the host process (gate $04), which puts the Mac's interrupt in (trap.c). The other registers
+ * AmigaOS's E clock; its end is a request to timer.device, which wakes the host process, and with that the Mac's interrupt goes in (trap.c). The other registers
  * and chips are cells of RAM.
  *
  * Sound: the sound chip is the Quadra 800's (version $B0). Its interrupt says that half of a FIFO, 512 samples, has been played; it comes here at that pace, the
@@ -31,27 +31,35 @@ static u32 e_hz, e_via, e_half, asc_at;   /* the E clock: its rate, VIA ticks in
 static u32 pte;                           /* the page's descriptor when it is open */
 volatile u8 chip_open;                    /* 1, 2: open for one instruction, to read, to write */
 static u32 open_at;
-static u8 arm;
 u32 chip_n[4];                            /* for the log: accesses, ends of timer 2, sound interrupts, requests */
 static void *TimerBase;
 
 static u32 eclock(void) { struct EClockVal e; lc(TimerBase, -60, 0, 0, 0, 0, (u32)&e, 0, 0, 0); return e.ev_lo; }      /* ReadEClock */
-static u32 t2_ran(void) { return (unsigned long long)(eclock() - V.t0) * e_via >> 16; }
+/* The time of the accesses to VIA1. The Time Manager reads timer 2, works and sets it again, all interrupts masked, and takes the time in between for a few
+ * microseconds; with an exception for each access it is a hundred times that and would be lost each time. So the clock stands still for a stretch between two
+ * privileged instructions (trap_n[0]) with interrupts masked, for 64 accesses at most: a loop that waits for the timer goes on */
+static u32 clk, clk_n, clk_at;
+extern u32 trap_n[8];                     /* trap.c */
+static u32 fresh(void) { clk_n = 0; return clk = eclock(); }
+static u32 t2_ran(void) { return (unsigned long long)(clk - V.t0) * e_via >> 16; }
 static u32 flags(void)
 {
 	if (V.on && t2_ran() > V.t2) { V.on = 0; V.ifr |= T2; V.given &= ~T2; chip_n[1]++; }
 	return V.ifr;
 }
+static u32 taken, busy;                   /* when timer 2's last interrupt went in; how long its handler ran */
 /* the level of the interrupt that is due, 0: none. A flag that a handler leaves standing is given once */
 u32 irq_level(void)
 {
 	if (V.asc && !(B(io_cells + ASC + 0xF29) & 1)) return 2;
 	return V.ifr & V.ier & ~V.given & 0x7F ? 1 : 0;
 }
-static void irq_look(void) { mp_pend = mp_go && irq_level(); }
+static u8 arm;                            /* timer 2 has been set: clock_ask is due when the Mac's code lets interrupts in (trap.c) */
+static void irq_look(void) { mp_pend = mp_go && (irq_level() || arm); }
 /* the Mac's code goes to its handler of this level now */
 void irq_taken(u32 level)
 {
+	if (level == 1 && V.ifr & T2 & ~V.given) taken = fresh() | 1;
 	if (level == 1) V.given |= V.ifr & V.ier;
 	else {                                 /* VIA2's flag of the sound chip (CB1), at both places where this ROM's machines have it */
 		V.asc = 0; chip_n[2]++;
@@ -76,7 +84,7 @@ static void via_write(u32 reg, u32 v)
 {
 	switch (reg) {
 	case 8: V.latch = v; return;
-	case 9: V.t2 = v << 8 | V.latch; V.t0 = eclock(); V.on = 1; via_ack(T2); arm = 1; return;
+	case 9: V.t2 = v << 8 | V.latch; V.t0 = clk; V.on = 1; arm = 1; via_ack(T2); return;
 	case 13: flags(); via_ack(v & 0x7F); return;
 	case 14: if (v & 0x80) V.ier |= v & 0x7F; else V.ier &= ~v; irq_look(); return;
 	}
@@ -91,9 +99,49 @@ static void page(u32 d)
 			: : "a" (phys((u32)(p + i))), "a" (IO_AT + i * 4096) : "d0", "d1", "memory");
 	}
 }
+/* the last piece of the ROM's Time Manager, the only one that sets the timer (ROM $B086; gate $7105 in its place, taken in trap.c without leaving supervisor mode): d2 the time in
+ * units of 16 ticks, a2 the Time Manager's variables: 8 the time so far, 12 how late it is. The Mac's code goes on at the address given back: the status register out of d3, RTS */
+u32 clock_set(void)
+{
+	u32 a2 = mp_regs[10], n = mp_regs[2] & 0xFFFF;
+	if (!n) { n = 2; ML(a2 + 12) += 2; }
+	ML(a2 + 8) += n;
+	V.latch = n << 4; via_write(9, n >> 4);
+	return ROM_AT + 0xB0A8;
+}
 static u32 page_shut(u32 x) { (void)x; page(0); return 0; }
-static int armed(void) { int a = arm; arm = 0; return a ? 2 : 1; }
-/* an access fault with its frame at f, supervisor mode. 0: not one of these; 1: done; 2: done, and the end of timer 2 is to be asked for (gate $04).
+/* the instructions by which the Mac's Time Manager and its handlers reach the registers, with the address in (An) or d16(An): MOVE.B to and from a data register, MOVE.B #,
+ * SUB.B, AND.B to a data register, BTST #. Carried out here they cost one exception instead of two. 0: another one */
+static int known(u32 f, u32 reg, u32 w)
+{
+	u32 pc = L(f + 2), op = MW(pc), dn = op >> 9 & 7, ea = op & 0x3F, v, d, r, cc;
+	u16 *sr = (u16 *)f;
+	if (w) {
+		u32 m = op >> 6 & 7;
+		if (op >> 12 != 1 || (m != 2 && m != 5) || (ea > 7 && ea != 0x3C)) return 0;
+		v = ea > 7 ? MW(pc + 2) : mp_regs[ea];
+		L(f + 2) = pc + 2 + (ea > 7 ? 2 : 0) + (m == 5 ? 2 : 0);
+		*sr = (*sr & ~15) | ((v & 0x80) >> 4) | (!(v & 0xFF)) << 2;
+		via_write(reg, v & 0xFF);
+		return 1;
+	}
+	if (ea >> 3 != 2 && ea >> 3 != 5) return 0;
+	if ((op & 0xFFC0) != 0x0800 && (op & 0xF1C0) != 0x1000 && (op & 0xF1C0) != 0x9000 && (op & 0xF1C0) != 0xC000) return 0;
+	v = via_read(reg, 0); pc += ea >> 3 == 5 ? 4 : 2;
+	if (op >> 12 == 0) {
+		L(f + 2) = pc + 2;
+		*sr = (*sr & ~4) | (v >> (MW(L(f + 2) - (ea >> 3 == 5 ? 4 : 2)) & 7) & 1 ? 0 : 4);
+		return 1;
+	}
+	d = mp_regs[dn] & 0xFF; r = op >> 12 == 1 ? v : op >> 12 == 9 ? (d - v) & 0xFF : d & v;
+	cc = r >> 4 & 8; if (!r) cc |= 4;
+	if (op >> 12 == 9) cc |= ((d ^ v) & (d ^ r)) >> 6 & 2, cc |= d < v ? 0x11 : 0;
+	*sr = (*sr & (op >> 12 == 9 ? ~31 : ~15)) | cc;
+	mp_regs[dn] = (mp_regs[dn] & ~0xFFu) | r;
+	L(f + 2) = pc;
+	return 1;
+}
+/* an access fault with its frame at f, supervisor mode. 0: not one of these.
  * Write-backs of the 68040: M68040 User's Manual 8.4.6.3 to 8.4.6.5 */
 int chip_fault(u32 f)
 {
@@ -101,13 +149,15 @@ int chip_fault(u32 f)
 	u32 a = L(f + 0x14), o = (a - IO_AT) & 0x1FFFF, i, n = 0, w = !(W(f + 12) & 0x100);
 	if (a - IO_AT >= IO_SIZE || o >> 12 != 1) return 0;
 	chip_n[0]++;
+	if ((mp_srh & 7) != 7 || clk_at != trap_n[0] || ++clk_n > 64) { fresh(); clk_at = trap_n[0]; }
 	if (w) for (i = 0; i < 3; i++) {
 		u32 s = W(f + so[i]), b = L(f + ao[i]), d = L(f + dt[i]);
 		if (!(s & 0x80) || b - IO_AT >= IO_SIZE || ((b - IO_AT) & 0x1F000) != 0x1000) continue;
 		via_write((b & 0x1FFF) >> 9, i ? d & 0xFF : d >> (24 - (b & 3) * 8) & 0xFF);
 		W(f + so[i]) = s & ~0x80; n++;
 	}
-	if (n) return armed();
+	if (n) return 1;
+	if (known(f, o >> 9, w)) return 1;
 	/* the instruction begins again, on the cell */
 	B(io_cells + o) = via_read(o >> 9, w);
 	open_at = o; chip_open = w ? 2 : 1;
@@ -122,31 +172,52 @@ int chip_step(void)
 	if (!w) return 0;
 	chip_open = 0; page(0);
 	if (w == 2) via_write(open_at >> 9, B(io_cells + open_at));
-	return armed();
+	return 1;
 }
 
-/* ---- the end of timer 2 by timer.device, host process */
+/* ---- the end of timer 2 by timer.device. The requests go out in supervisor mode (BeginIO of timer.device may be called from interrupts), once the Mac's code lets
+ * interrupts in again: its Time Manager sets the timer several times in a row, and the program goes on for the time of a request at least, however many tasks are late.
+ * One that ends earlier than the one before is another request; the other's end finds nothing */
+#define REQS 4
 static struct MsgPort *port;
-static struct timerequest *req;
-static u8 asked;
+static struct timerequest *req[REQS];
+static u8 asked[REQS];
+static u32 ends[REQS];
 u32 clock_sig;                            /* main.c waits for it too, and calls clock_due */
-static void take_back(void) { if (asked) { exec(-480, 0, 0, 0, (u32)req); exec(-474, 0, 0, 0, (u32)req); asked = 0; } }      /* AbortIO, WaitIO */
-static s32 ask(u32 *a)
+void clock_ask(void)
 {
-	u32 ran = t2_ran();
-	(void)a;
-	take_back();
-	if (!V.on) return 0;
-	req->tr_node.io_Command = TR_ADDREQUEST; req->tr_time.tv_secs = 0;
-	req->tr_time.tv_micro = ran > V.t2 ? 1 : (V.t2 - ran + 1) * 1277u / 1000 + 1;                         /* 1000000 / VIA_HZ us */
-	exec(-462, 0, 0, 0, (u32)req); asked = 1; chip_n[3]++;                                             /* SendIO */
-	return 0;
+	u32 t, left, i, k = REQS;
+	if (!arm) return;
+	arm = 0;
+	if (!V.on || !clock_sig) return;
+	t = fresh(); left = t2_ran(); left = left > V.t2 ? 0 : V.t2 - left;
+	if (taken) { busy = t - taken; taken = 0; }
+	left = ((left + 1) * 59349u >> 16) * (e_hz / 100) / 7094 + 1;                /* in the E clock: 59349 / 65536 is 709400 / VIA_HZ */
+	if (left < busy) left = busy;                         /* tasks that take longer than their period leave the program half of the time */
+	for (i = 0; i < REQS; i++) if (asked[i]) { if ((s32)(ends[i] - t - left) <= 20) return; } else k = i;
+	if (k == REQS) return;                                /* the first of them to end asks again (clock_due) */
+	ends[k] = t + left; asked[k] = 1; chip_n[3]++;
+	req[k]->tr_node.io_Command = TR_ADDREQUEST; req[k]->tr_time.tv_secs = 0; req[k]->tr_time.tv_micro = left * 1000 / (e_hz / 1000);
+	req[k]->tr_node.io_Flags = 0;
+	lc(req[k]->tr_node.io_Device, -30, 0, 0, 0, 0, 0, (u32)req[k], 0, 0);
 }
+static u32 ask(u32 x) { (void)x; clock_ask(); return 0; }
+/* host process: a request has ended, or a tick */
 void clock_due(void)
 {
-	if (asked && exec(-468, 0, 0, 0, (u32)req)) { exec(-474, 0, 0, 0, (u32)req); asked = 0; }          /* CheckIO, WaitIO */
-	flags(); irq_look();
-	if (V.on && !asked) ask(0);
+	u32 i;
+	for (i = 0; i < REQS; i++) if (asked[i] && exec(-468, 0, 0, 0, (u32)req[i])) { exec(-474, 0, 0, 0, (u32)req[i]); asked[i] = 0; }      /* CheckIO, WaitIO */
+	fresh(); flags(); irq_look();
+	if (V.on && !arm) { arm = 1; super(ask, 0); }
+}
+
+/* the vertical blank of the Mac's: 60.15 Hz (Inside Macintosh: Processes, "Vertical Retrace Manager") */
+u32 clock_next(void)
+{
+	static u32 at; u32 t = eclock(), p = e_hz * 1000u / 60150u;
+	if (!at || t - at > p * 8) at = t;     /* long held up: from here on */
+	at += p;
+	return (s32)(at - t) > 0 ? (at - t) * 1000u / (e_hz / 1000) : 1;
 }
 
 /* ---- the date and parameter RAM */
@@ -206,11 +277,13 @@ static void clock(u32 *r)
 /* ---- the part */
 static const char *clock_open(const struct args *a)
 {
-	struct EClockVal e;
+	struct EClockVal e; u32 i, k;
 	(void)a;
-	if (!(port = (void *)exec(-666, 0, 0, 0, 0)) || !(req = (void *)exec(-654, sizeof *req, 0, (u32)port, 0))) return "Not enough memory.";
-	if (lc(SysBase, -444, 0, 0, 0, 0, (u32)"timer.device", (u32)req, 0, 0)) return "timer.device did not open.";
-	TimerBase = req->tr_node.io_Device; clock_sig = 1u << port->mp_SigBit;
+	if (!(port = (void *)exec(-666, 0, 0, 0, 0))) return "Not enough memory.";
+	for (i = 0; i < REQS; i++) if (!(req[i] = (void *)exec(-654, sizeof **req, 0, (u32)port, 0))) return "Not enough memory.";
+	if (lc(SysBase, -444, 0, 0, 0, 0, (u32)"timer.device", (u32)req[0], 0, 0)) return "timer.device did not open.";
+	for (i = 1; i < REQS; i++) for (k = 0; k < sizeof **req; k++) ((u8 *)req[i])[k] = ((u8 *)req[0])[k];
+	TimerBase = req[0]->tr_node.io_Device; clock_sig = 1u << port->mp_SigBit;
 	e_hz = lc(TimerBase, -60, 0, 0, 0, 0, (u32)&e, 0, 0, 0);
 	e_via = ((unsigned long long)VIA_HZ << 16) / e_hz;
 	e_half = e_hz * 1508u >> 16;           /* 512 samples at 22254.5454 Hz (Inside Macintosh: Sound, rate22khz): 1508 / 65536 s */
@@ -220,8 +293,9 @@ static const char *clock_open(const struct args *a)
 static const char *clock_start(void)
 {
 	mac_time = now();
-	V.ier = V.ifr = V.on = V.given = V.asc = 0; V.t2 = V.latch = 0; V.t0 = eclock();
+	V.ier = V.ifr = V.on = V.given = V.asc = 0; V.t2 = V.latch = 0; V.t0 = fresh();
 	B(io_cells + ASC + 0x800) = 0xB0;      /* the version (docs/macintosh/Enhanced_Apple_Sound_Chip_EASC.html) */
+	B(io_cells + ASC + 0x804) = 0x0F;      /* both FIFOs: half of it is free, no longer filled than that: what the handler asks, and what ends a loop that fills one */
 	B(io_cells + ASC + 0xF09) = B(io_cells + ASC + 0xF29) = 1;       /* its interrupts are off */
 	pte = io_pt[1]; super(page_shut, 0);
 	return 0;
@@ -247,9 +321,11 @@ static void clock_tick(u32 n)
 }
 static void clock_close(void)
 {
+	u32 i;
 	if (pram_at) pram_file(1);
-	if (TimerBase) { take_back(); exec(-450, 0, 0, 0, (u32)req); }
-	if (req) exec(-660, 0, 0, (u32)req, 0);
+	for (i = 0; i < REQS; i++) if (asked[i]) { exec(-480, 0, 0, 0, (u32)req[i]); exec(-474, 0, 0, 0, (u32)req[i]); }      /* AbortIO, WaitIO */
+	if (TimerBase) exec(-450, 0, 0, 0, (u32)req[0]);
+	for (i = 0; i < REQS; i++) if (req[i]) exec(-660, 0, 0, (u32)req[i], 0);
 	if (port) exec(-672, 0, 0, (u32)port, 0);
 }
 void clock_gate(struct gate *g)
@@ -257,7 +333,6 @@ void clock_gate(struct gate *g)
 	switch (g->op & 15) {
 	case 2: clock(g->r); break;
 	case 3: g->r[0] = -43; break;          /* the open of .Sound */
-	case 4: host_call(ask, 0); break;
 	default: mac_stop("a gate word without a meaning");
 	}
 }

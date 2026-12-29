@@ -133,8 +133,11 @@ struct gate { u32 r[16]; u16 sr, op; u32 pc; };
 /* clock.c: the interrupts of VIA1 and of the sound chip, VIA1's timer; trap.c, main.c, adb.c */
 extern u32 clock_sig;                                    /* the host process waits for it as well: clock_due */
 void clock_due(void);
+u32 clock_next(void);                                    /* microseconds to the next vertical blank: 60.15 a second, none lost by a late waking */
 extern volatile u8 chip_open;                            /* a chip's page is open for one instruction: no interrupt now */
-int chip_fault(u32 frame), chip_step(void);              /* an access fault, a trace: 0 not of the chips, 1 done, 2 done and gate $7104 is due */
+int chip_fault(u32 frame), chip_step(void);              /* an access fault, a trace: 0: not of the chips */
+void clock_ask(void);                                    /* supervisor mode, the Mac's code lets interrupts in: the timer's end, when it has been set */
+u32 clock_set(void);                                     /* supervisor mode, the word $7105; the address to go on at */
 u32 irq_level(void);                                     /* of the interrupt that is due; 0: none */
 void irq_taken(u32 level), via_ack(u32 bits);
 

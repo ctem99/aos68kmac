@@ -81,7 +81,7 @@ static struct MsgPort *port;
 static struct timerequest *tr;
 static u32 mem, memsz, timer;
 static u32 bit(u32 m) { u32 n = 0; while (m >>= 1) n++; return n; }
-static void tick(void) { tr->tr_node.io_Command = TR_ADDREQUEST; tr->tr_time.tv_secs = 0; tr->tr_time.tv_micro = 16667; exec(-462, 0, 0, 0, (u32)tr); }
+static void tick(void) { tr->tr_node.io_Command = TR_ADDREQUEST; tr->tr_time.tv_secs = 0; tr->tr_time.tv_micro = clock_next(); exec(-462, 0, 0, 0, (u32)tr); }
 #ifdef SHARE
 /* make CDEF=-DSHARE: a counting task below the Mac task's priority: what it reaches in two seconds beside it, against alone, is what the Mac leaves over */
 static volatile u32 cnt; static u8 ct[92] __attribute__((aligned(4))); static u32 cstk[512];

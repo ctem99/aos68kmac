@@ -53,7 +53,7 @@ static void stop(struct frame *f) { mp_host = 1; SP = mp_hsp; f->pc = (u32)gate_
 static void interrupt(struct frame *f)
 {
 	u32 lv = irq_level();
-	mp_pend = 0;
+	mp_pend = 0; clock_ask();
 	if (!lv) return;
 	trap_n[3]++;
 	if (!push(macsr(f), f->pc, 0x60 + lv * 4)) { stop(f); return; }
@@ -180,6 +180,7 @@ void trap_c(u32 vec, struct frame *f)
 			mp_hsp = jump[jn].hsp; SP = jump[jn].usp; f->pc = jump[jn].pc; mp_host = 1; map_load(&mp_sys);
 			return;
 		}
+		if (op == 0x7105 && !mp_host) { f->pc = clock_set(); goto out; }      /* clock.c: no gate, for its cost */
 		if ((op & 0xFF00) == 0x7100 && !mp_host) {     /* a gate: gate_c on this program's stack, with the system's map */
 			gate(f, op);
 			return;
@@ -188,11 +189,9 @@ void trap_c(u32 vec, struct frame *f)
 	if (mp_host) {                                          /* a fault of this program's own */
 		mlog("trap %d in a gate at %x\n", vec, f->pc); trap_last[5] = f->pc; f->pc = (u32)gate_dead; return;
 	}
-	if ((vec == 2 && (op = chip_fault((u32)f))) || (vec == 9 && (op = chip_step()))) {       /* clock.c: VIA1's timer and interrupts */
+	if ((vec == 2 && chip_fault((u32)f)) || (vec == 9 && chip_step())) {       /* clock.c: VIA1's timer and interrupts */
 		if (vec == 9) f->sr &= 0x3FFF;
-		if (op == 1) goto out;
-		f->pc -= 2; gate(f, 0x7104);
-		return;
+		goto out;
 	}
 	if (vec != 10 && trap_n[2]++ < 5) mlog("vector %d at %x, word %x, to %x; d0 %x a0 %x sp %x\n", vec, f->pc, W(ha(f->pc)), ML(vec * 4), R[0], R[8], SP);
 	if (vec != 10) { trap_last[0] = vec; trap_last[1] = f->pc; trap_last[2] = op ? op : W(ha(f->pc)); trap_last[3] = f->fv; trap_last[4] = SP; }
