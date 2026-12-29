@@ -56,6 +56,7 @@ Extent of each function: README.md "Functions".
 | `drive` | hard drive with several partitions, as an image file or on an attached drive | boot/docs/install.md "Installation on the host" |
 | `cd` | installer CD | boot/docs/install.md "Install CD" |
 | `copy` | block copy of a disk or an image | wrapper/README.md "Copy" |
+| `report` | fault report of a startup disk, without personal data | wrapper/README.md "Fault report" |
 | `qemu` | qemu command for an image or an installer CD | wrapper/README.md "qemu" |
 | `list`, `export` | Kickstarts of a file, their modules; one Kickstart as a file | wrapper/README.md "Kickstart export" |
 | `edit` | changed Kickstart | wrapper/README.md "Kickstart editor" |

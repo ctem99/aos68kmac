@@ -1,4 +1,4 @@
-# Diagnostics: hardware probe, machine reports, Full Check, hardware test, status overlay, RAM log, network console
+# Diagnostics: hardware probe, machine reports, fault report, Full Check, hardware test, status overlay, RAM log, events, network console
 
 Index: ../README.md.
 
@@ -63,6 +63,7 @@ Probe sets:
 | `SOFTWARE` | resident modules (address, version, priority, owner), trap and exception code of every task, the CPU vectors through the vector layer (CPU table and Amiga table, owner of each slot), memory lists with free-chunk sizes, the crash report log | none |
 | `REPORTS` | the report table and the Macintosh profile, diagnostics and crash report files of the startup disk, copied into S:Probe (text with LF line ends) | none |
 | `SNAPSHOT` | levels 1 and 2 as recorded on the startup disk, then SYSTEM, SOFTWARE, CART, CPU, REGS ALL, TIMERS, ADB, SCSI, DAYNA and FLOPPY (no motor); also written to Snapshot.txt on the HFS partition ("Machine reports") | Snapshot.txt on the startup disk |
+| `FAULT` | the fault report for testers ("Fault report"): shown whole, a page at a time; after an answer written to S:Probe/Fault report.txt and to the HFS partition, with `TO=<file>` to that file only. Output to a file or NIL: written without an answer | none |
 | `PROFILE [ALWAYS\|KEY] [WRITE]` | collection of the Macintosh profile by stage 2: at every Mac startup (`ALWAYS`) or with P held (`KEY`) | `WRITE`: the report table's flag |
 | `VALIDATE [WRITE] [KEYS=n] [POWEROFF] [PENDING]` | the Full Check's AmigaOS part ("Full check"): one PASS / FAIL / CHECK line per item with the measured value and the expected range, into S:Probe/Validate.txt and slot 1 of Full check.txt; the Macintosh part appended as recorded | `WRITE`: the scratch area; `POWEROFF`: switches the Mac off |
 | `SPEED [TICK] [WRITES] [RENDER] [MACCARD] [SCSI] [PAULA] [WORKBENCH] [VBR0] [FORMS] [BLITTER] [CPU] [MACMODE] [UNIT=id] [ICON=x,y] [WRITE] [FORCE]` | the costs of the cartridge's chip set emulation and of the Mac drivers, the write forms, the blitter, exceptions, flushes and VIA accesses ("Speed set"), into S:Probe/Speed.txt | screens and windows opened and closed; Paula level set per measurement and restored; caches off for some measurements and restored; the write forms' cells and page 0's vectors 252-255 written and restored; `WRITE`: SCSI writes to unit `UNIT=`; `FORCE`: the write forms without a run on a real 68040; VBR 0 last |
@@ -415,15 +416,19 @@ Crash capture, events:
 | Access fault given up by the cartridge's fault-loop guard (cart/chip.c acc_fault_c) | the same fault 16 times in a row without its instruction completing; recorded whatever handles it, with a "Fault loop" line |
 | Interrupt stack overflow found by the VIA1 tick (cart/vbr.c istack_check) | the canary at the bottom of the cartridge's interrupt stack written over; an "Interrupt stack overflow" event without registers, once per 2 s |
 
-Files: nine, contiguous, of fixed length, reserved by mkimage.py. Their table is in the block before the boot settings block (report.h):
+Files: nine, and the fault report ("Fault report" below), contiguous, of fixed length, reserved by mkimage.py. Their table is in the block before the boot
+settings block (report.h):
 
 | Field | Contents |
 |---|---|
-| Magic, version | `RPTT`, 2 |
+| Magic, version | `RPTT`, 3 |
 | Flags | bit 0: Macintosh profile at every startup; bit 1: Full Check at the next startup |
 | Scratch area | 1024 blocks of the AOS31_Payload partition, written only by the write tests of VALIDATE WRITE and the hardware test |
 | Lengths | of the header and of an entry, in bytes |
 | Per file | first block, block count, slots, kind, name |
+| Fault report, from version 3 | first block, block count; no entry of its own, as the block has room for nine |
+| Build, from version 3 | 64 bits of the SHA-256 sum of the compiled parts (mkimage.py build_sum); the same with every Kickstart. The build prints it with the image |
+| Payload, from version 3 | first block |
 
 No writer changes a file's length, so its blocks stay where the table says, and the cartridge and HWProbe write them by block.
 
@@ -474,9 +479,12 @@ Level 2, crash capture.
 | Code | |
 | Stack | |
 | Machine | VBR, CACR, TC, the Amiga table's handler |
-| RAM log | tail |
+| Places | the PC, the access address, the registers and the addresses on the stack (4 KB from the stack pointer, 40 at most) as places: an offset in the cartridge ("port"), Kickstart, a segment of the program (by its number and size), the task's stack or structure; a chip register; a number below 4096 either side of 0. Any other value: "RAM" or "no RAM", with "odd address" |
+| RAM log | tail; development builds |
+| Events | the last 48 ("Events" below); RELEASE=1 builds |
 
-Records: `HEAD`, `FRAM`, `TASK`, `REGS`, `CODE` (PC ± 256), `STAK` (4 KB), `BLOG`. An entry goes into the next of 8 slots; entry numbers count up, the
+Records: `HEAD`, `FRAM`, `TASK`, `REGS`, `CODE` (PC ± 256), `STAK` (4 KB), `BLOG` or `EVNT` (the whole ring: per event a long with the time in 1/50 s << 8 and
+the number, and the value). An entry goes into the next of 8 slots; entry numbers count up, the
 oldest slot is reused.
 
 | State of macscsi.device's semaphore | Writing of the entry |
@@ -506,7 +514,7 @@ docs/bootmenu.md; it reads the cartridge's cells through the call table).
 Shown on the page: each part as Working, Defective or Not Present; the report as Saved or Not Saved. Records: `HWIN`, `RTGI`, `CPU `, `VIA1`, `VIA2`,
 `MEML`, `RAMT`, `TIME`, `INQ `, `RESM`, `DXCE`, `BLOG` (the whole ring).
 
-Level 3, HWProbe: `SOFTWARE`, `REPORTS`, `SNAPSHOT`, `PROFILE` ("Hardware probe" above).
+Level 3, HWProbe: `SOFTWARE`, `REPORTS`, `SNAPSHOT`, `PROFILE`, `FAULT` ("Hardware probe" above).
 
 Reading of the files:
 
@@ -548,6 +556,40 @@ streams. qemu's SWIM has register sets only: every capture is empty.
 Under qemu the Macintosh profile, the crash capture, the diagnostic run, the snapshot, both Full Check parts and the hardware test run as on the Mac (tests
 profile, crash, diag, snapshot, fullcheck, validate, hwtest). The VIA1 tick runs slower than 3917 Hz there. Further differences: "Hardware probe" (last
 paragraph before "MIDI clock") and "Hardware test" (qemu).
+
+## Fault report
+
+One text file for publication with the description of a fault: no names, serial numbers, network addresses, parameter RAM or memory contents. Made from the
+reports on the startup disk, which stay as they are.
+
+| Way | Maker | Shown | Written to |
+|---|---|---|---|
+| `HWProbe FAULT` | reportfile.c in bench/hwprobe/snap.c cmd_fault | in the Shell, a page at a time | S:Probe/Fault report.txt; Fault report.txt on the HFS partition |
+| Early Startup Control ▸ Hardware Diagnostic... ▸ Fault Report... | reportfile.c in the menu's module (cart/diagrun.c fault_make, fault_save) | in a list | Fault report.txt on the HFS partition, by Save |
+| `wrapper.py report <disk or image>` | reportfile.py | on the standard output | the file of `--to` |
+
+| Subject | Data |
+|---|---|
+| List of what may be in the file | reportfile.txt. reportfile.py reads it, and writes it as tables for reportfile.c (out/reportfile.inc) |
+| Rule | a line of an original report is in the file when a form of the list matches the whole line. A line or field that is new in a report is left out until the list has a form for it; "Lines left out" counts them per source |
+| Same disk | same file by the three ways, byte for byte; on the HFS partition with CR line ends, padded with spaces |
+| Size | at most 131,072 bytes; "Not written: rest of the report (file full)" where it ends earlier |
+| Two reports of one Macintosh | no mark that joins them |
+
+Sources, and what is left out of each:
+
+| Source | In the file | Left out |
+|---|---|---|
+| Report table, payload | sum of the build, Kickstart version, size and checksum | |
+| Boot settings block | the longs of the settings, as numbers | the Wi-Fi link's peer; the file picker's record; profiles and drives records |
+| Mac profile.txt | machine, Gestalt, ROM, low memory, slots, sResources by number, video modes, ADB devices, SCSI devices | parameter RAM, clock, keys, names of sResources |
+| Diagnostics.txt | hand-off page, CPU, chips, memory, RAM test, timer, ADB, SCSI, resident modules, cells of the diagnostic table by number, summary | RAM log; the peer in the hand-off page; cells with keys, serial data or network numbers |
+| Full check.txt, Hardware test.txt | items with their status and measured value, memory banks, video modes | expected values; the Ethernet address; the Wi-Fi network; parameter RAM's marks and sum |
+| Crash report.txt | event, nesting, segment by number and offset, machine, places, events | registers, code and stack as numbers; RAM log |
+| Snapshot.txt | exec, tasks by state and stack use, libraries, devices and resources by version, memory, counters of the cartridge, read rates | everything else |
+| S:Probe, S:Boot.log, the .bin files | nothing | everything |
+
+Names in the file come from the list alone: tasks, libraries, devices and drive makers. Any other name is "other" or "-".
 
 ## Full check
 
@@ -800,7 +842,19 @@ a second. The first second after switching it on keeps the values of the last ti
 | Writer | process "Boot log", started by the RomTag "bootlog" (cart/bootlog.c, RTF_AFTERDOS, priority -125), which dos.library's boot process initialises before the startup-sequence |
 | S: missing | no requester (pr_WindowPtr -1) |
 | Script or file on the disk | none needed |
-| RELEASE=1 build | linked without the ring (cart/link.ld BLOG_RING 0; the link stops if an object names blog_buf). Crash entries and Diagnostics.txt say "Not recorded: RAM log (release build)"; its room is fast RAM (memory.md "Memory layout") |
+| RELEASE=1 build | linked without the ring (cart/link.ld BLOG_RING 0; the link stops if an object names blog_buf). Crash entries have the events in its place, Diagnostics.txt says "Not recorded: RAM log (release build)"; its room is fast RAM (memory.md "Memory layout") |
+
+## Events (RELEASE=1 builds)
+
+A ring of numbers in place of the RAM log (cart/events.h, cart/crash.c ev_put), written into the crash record.
+
+| Subject | Data |
+|---|---|
+| Event | its time in 1/50 s, its number, a value of 32 bits; no text, name or memory contents |
+| Ring | 128 events, 1,024 bytes in the cartridge |
+| Sources | exceptions given to exec, alerts, modules of the startup disk, CPU Options, VBR, floppy disks, failed SCSI commands; the messages of the RAM log named in events.h EVT_TEXTS (vecs.h puts_, compared at compile time) |
+| Numbers | events.h; their names in a fault report: reportfile.txt, list "event" |
+| Check at the build | reportfile.py stops it when a message of EVT_TEXTS is in no source |
 
 ## Network console (development builds)
 

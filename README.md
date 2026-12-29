@@ -225,7 +225,7 @@ Access: mouse button held during startup. Document: boot/docs/bootmenu.md.
 | Serial Options | debug console, default baud, MIDI Clock, Paula Serial, Wi-Fi Link Peer |
 | Kickstart Options | the built-in Kickstart or a file of Devs/Kickstarts; plain, byte-swapped, or encrypted with rom.key |
 | Profiles | up to eight named configurations; one chosen by a number key at startup |
-| Hardware Diagnostic, Full Check | "Diagnostics" below |
+| Hardware Diagnostic, Fault Report, Full Check | "Diagnostics", "Fault reports" below |
 
 Main page: Boot, Boot With No Startup-Sequence. Automatic: value set from the capability table. Entries not available on the machine: ghosted.
 
@@ -274,6 +274,27 @@ Document: boot/docs/diagnostics.md.
 
 Location of the reports: HFS partition of the startup disk.
 
+### Fault reports
+
+One text file, made from the reports on the startup disk, for publication with the description of a fault:
+https://github.com/ctem99/aos68kmac/issues.
+
+| State of the Macintosh | Way to the file |
+|---|---|
+| The Workbench starts | `HWProbe FAULT` in a Shell (extra Hardware Check). Files: S:Probe/Fault report.txt, and Fault report.txt on the volume AmigaOS |
+| The Early Startup Control opens | Hardware Diagnostic..., then Fault Report..., then Save. File: Fault report.txt on the volume AmigaOS, readable from Mac OS and by the next way |
+| Neither | the startup disk or its image file on another computer: `python3 wrapper/wrapper.py report DISK_OR_IMAGE --to FILE` (wrapper/README.md "Fault report") |
+
+| Subject | Data |
+|---|---|
+| Contents | sum of the build, Kickstart version and checksum, boot settings, Macintosh profile, Hardware Diagnostic, Full Check, hardware test, crash records, versions and counters under AmigaOS |
+| Not contained | names of volumes, files, programs, networks and users; serial numbers; Ethernet, Wi-Fi and IP addresses; parameter RAM; keys pressed; contents of memory |
+| Rule | a line comes into the file only when it is in the list boot/reportfile.txt |
+| Display | the whole file, before it is written |
+| Transmission | by the user only; the port and the tool send nothing |
+| Before the file is made | Full Check, for the measurements; the fault once more, for its crash record |
+| With the file | the program and its version, the steps to the fault, what is seen and what is expected |
+
 ## Disk images and installer CDs
 
 `wrapper/wrapper.py`: Python program for macOS, Linux and Windows. Window:
@@ -291,6 +312,7 @@ Requirements: Python 3.7 or later; window: tkinter with Tk 8.6 or later. Packed 
 | Command | Output | Document |
 |---|---|---|
 | `wrapper.py window` | the window for drives, installer CDs, copies and Kickstarts | wrapper/README.md "aos68kmac, the window" |
+| `wrapper.py report` | the fault report of a startup disk | wrapper/README.md "Fault report" |
 | `wrapper.py build` | startup image with one volume | wrapper/README.md "Use" |
 | `wrapper.py drive` | hard drive with several partitions, as an image file or on an attached drive | boot/docs/install.md "Installation on the host" |
 | `wrapper.py cd` | installer CD | boot/docs/install.md "Install CD" |
