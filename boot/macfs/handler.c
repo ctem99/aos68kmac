@@ -381,7 +381,7 @@ static void bstr_get(u32 bptr, char *out, int max)
 static void *open_dev(const char *name, u32 un, u32 flags, struct MsgPort *p, u32 size)
 {
 	struct IORequest *r = CreateIORequest(p, size);
-	if (r && OpenDevice(name, un, r, flags)) { DeleteIORequest(r); r = 0; }
+	if (r && !file_dev(name, (struct IOStdReq *)r) && OpenDevice(name, un, r, flags)) {       /* filedev.c: a name with a path */ DeleteIORequest(r); r = 0; }
 	return r;
 }
 
@@ -1225,7 +1225,7 @@ static int packet(struct unit *u, struct DosPacket *dp)
 		res1 = DOSTRUE;
 		break;
 	case ACTION_INHIBIT:
-		if (dp->dp_Arg1) { unmount(u); u->inhibited = 1; }
+		if (dp->dp_Arg1) { unmount(u); file_out(u->io); u->inhibited = 1; }
 		else if (u->inhibited) { u->inhibited = 0; mount(u); }
 		res1 = DOSTRUE;
 		break;

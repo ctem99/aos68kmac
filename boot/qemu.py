@@ -91,7 +91,7 @@ class Qemu:
             else: args += ['-append', 'chipram=%d' % CHIP]
         self.sockdir = tempfile.mkdtemp(prefix='aosq', dir='/tmp' if os.path.isdir('/tmp') else None)
         sock = os.path.join(self.sockdir, 'm')
-        cmd = [QEMU, '-M', 'q800', '-m', str(mem or MEM), '-display', DISPLAY, '-name', name]
+        cmd = [QEMU, '-M', 'q800', '-m', str(mem or MEM), '-display', 'cocoa,zoom-to-fit=on' if DISPLAY == 'cocoa' else DISPLAY, '-name', name]
         if bios: cmd += ['-bios', MAC_ROM]
         cmd += ['-audiodev', ('wav,id=snd0,path=' + audio_wav) if audio_wav else AUDIODEV + ',id=snd0', '-machine', 'q800,audiodev=snd0']
         cmd += (extra_serial or ['-serial', 'file:' + self.alog]) + ['-serial', 'file:' + self.blog]
