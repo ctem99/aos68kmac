@@ -111,8 +111,7 @@ static char prog_path[256], docs[DOCS_NAME], scr_name[140], *pub;
 static struct MsgPort *app; static void *app_win; static struct MsgPort meet;
 static u32 kept_size = 640u << 16 | 480, font_mode = 1;            /* what "Own" and the fonts' check mark begin with */
 #ifdef HAVE_EXT
-#define EXTS 96
-static struct ext exts[EXTS]; static s32 exts_n; static struct row erows[EXTS]; static struct List l_ext;
+static struct ext *exts; static s32 exts_n; static struct row *erows; static struct List l_ext;              /* EXTS of each */
 #endif
 
 /* ---- small things */
@@ -272,7 +271,9 @@ static void where(void)                                          /* below the vo
 static void exts_read(void)
 {
 	s32 i; char *p, kind[32], state[64], name[64];
-	list_new(&l_ext); exts_n = line_sys < 0 ? 0 : ext_list(systems_blocks, (void *)line_sys, work, exts, EXTS);
+	list_new(&l_ext);
+	if (!exts) { exts = (void *)AllocMem(EXTS * (sizeof *exts + sizeof *erows), 1); erows = (void *)(exts + EXTS); }
+	exts_n = line_sys < 0 || !exts ? 0 : ext_list(systems_blocks, (void *)line_sys, work, exts, EXTS);
 	if (exts_n < 0) exts_n = 0;
 	for (i = 0; i < exts_n; i++) {
 		mac_name_to_latin(exts[i].name + 1, exts[i].name[0], name, sizeof name); ext_text(exts + i, kind, state);
@@ -771,6 +772,9 @@ static void run(struct WBStartup *wb)
 		page_on(); loop();
 	}
 	window_close(); systems_close();
+#ifdef HAVE_EXT
+	if (exts) FreeMem(exts, EXTS * (sizeof *exts + sizeof *erows));
+#endif
 end:
 	if (rd) dos(-858, rd, 0, 0);
 	if (wb) dos(-126, was, 0, 0);
