@@ -1049,7 +1049,6 @@ static int rg_n, rg_res;
 static struct rg_run { s16 a, n, step; u8 np, bw; u16 at; u32 base[8]; } rg_r[RG_R];        /* the first one's place, their distance; at: their pixels in rg_c */
 static int rg_rn;
 static u32 rg_w[RG_N + RG_N + 8][2];            /* words that were moved, not read */
-static u32 rg_row[2][MAXW / 32 + 2];            /* a plane that is shown and not read: its word over and over */
 static u32 rg_c32[(MAXW + 512) / 4];            /* the fetched pixels, as they stand in memory */
 #define rg_c ((u8 *)rg_c32)
 static s16 rg_cl[DW_G + 2][2]; static int rg_cn;        /* the window's closed parts */
@@ -1116,18 +1115,14 @@ static void rg_fetch(int s, const u16 *r, const u32 *pt)
 		k = (t - s) & (blk - 1);
 		if (!k && (i = ((tn < te ? tn - ns : te) - t) / blk) > 0) {    /* whole blocks alike; the last before a change by its slots */
 			if (np) {
+				if (np > nf) i = 1;                     /* planes shown and not read: the same word for each block */
 				for (p = 0; p < nf; p++) {
 					b[p] = pn[p] & mask;
 					pn[p] = b[p] + (u32)(i * (2 << bw));
 					dp[p] = pn[p] - (2u << bw);
 				}
 				for (k = 0; k < ns; k++) if (sq[k] < nf) lf[sq[k]] = t + (i - 1) * blk + k;
-				for (; p < np; p++) {
-					const u32 w = *(const u16 *)dp[p] * 0x10001u;
-					u32 *const o = rg_row[p & 1];
-					for (k = 0; k <= (i << bw) >> 1; k++) o[k] = w;
-					b[p] = (u32)o;
-				}
+				for (; p < np; p++) b[p] = dp[p];
 				rg_run(8 * (t + ns) + 4, i, blk * 8, np, bw, b);
 			}
 			t += i * blk;
