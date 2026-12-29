@@ -82,7 +82,7 @@ Extra MacPrograms (install.md "Extras"). Source: ../macprog/. Icons and names of
 |---|---|---|
 | No extensions | 1.6 | 957 |
 | The 5 of the CD's System Folder | 2.5 | 1146 |
-| Some 60 | 4.3 | 1869 |
+| 54 | 4.3 | 1869 |
 
 ## Documents
 
