@@ -277,6 +277,10 @@ included:
 Size of the limit for long reads: the second start of the program is made of requests of up to 63.5 KB. With all requests above 36 KB past the cache it would
 have read 967 KB of its 1116 KB again (the recorded requests worked out on the host).
 
+Time of the guest under `-icount shift=5` with AOS_DISK_NS=1000000, each command answered after 1 ms whatever its length, one run each: from the volume's first
+request to S:User-Startup 13.1 s without the cache and 11.4 s with it; from the call that opens a program to its last disk request 0.43 s and 0.30 s at the
+first start, 0.26 s and 0.07 s at the second.
+
 Seconds on a real drive: not measured; HWProbe SPEED SCSI gives the drive's and the cache's part.
 
 ## Disk image files
