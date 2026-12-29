@@ -27,7 +27,7 @@ static struct { s32 (*volatile fn)(u32 *a); u32 *volatile a; volatile s32 err; }
 static volatile struct { u32 how, n; const char *why; } over;            /* the end: E_... */
 volatile u32 host_ticks;
 /* the order of the opening; the closing goes backwards */
-static const struct part *const parts[] = { &settings_part, &shell_part, &find_part, &disk_part, &drives_part, &requester_part, &clock_part, &screen_part, &input_part, &image_part };
+static const struct part *const parts[] = { &settings_part, &shell_part, &find_part, &disk_part, &drives_part, &clock_part, &screen_part, &input_part, &requester_part, &image_part };
 #define PARTS (sizeof parts / sizeof *parts)
 
 void *memcpy(void *d, const void *s, unsigned long n) { u8 *a = d; const u8 *b = s; while (n--) *a++ = *b++; return d; }

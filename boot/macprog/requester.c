@@ -189,8 +189,8 @@ int requester_gate(struct gate *g)
 	if (!vcb_of(job.at_ref)) { clear(); mac_trap(t_HGetVol, PB, 0); job.at_ref = MW(PB + 22); ML(0x398) = ML(PB + 48); if ((s16)MW(0x384) > -4096) job.at_ref = MW(0x384); if (!vcb_of(job.at_ref) && ML(0x352)) job.at_ref = MW(ML(0x352) + 78); }
 	where(job.at_ref, ML(0x398) ? ML(0x398) : 2, job.at_path, sizeof job.at_path);
 	{ u32 v = vcb_of(job.at_ref); for (i = 0; i < pv_n && pv[i].ref != job.at_ref; i++) ; if (i == pv_n) i = PV; if (v) { latin(v + 44, app, 32); cpy(job.app, app); } }
-	if (host_call(start, 0)) { busy = 0; return 0; }          /* no process or no asl.library: the Mac's dialog */
 	serving = 1;
+	if (host_call(start, 0)) { serving = busy = 0; return 0; }          /* no process or no asl.library: the Mac's dialog */
 	while (!job.done) {
 		if (want.what) { serve(); want.what = W_NONE; Signal(want.task, want.sig); continue; }
 		mac_trap(t_Nothing, 0, 0);                             /* the Mac's interrupts come in where its own code runs */

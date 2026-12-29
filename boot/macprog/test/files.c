@@ -40,6 +40,18 @@ void run(void)
 	d = L(48); g->vol = *(u16 *)(*(u8 **)0x352 + 78);
 	line(g, "FSID", *(u16 *)(*(u8 **)0x352 + 76), 0x616D);
 	for (i = 1; i < 12; i++) { NEW(0, 0); L(18) = (u32)g->nm; W(22) = 0; W(28) = i; if (OS(0xA207, p, 0)) break; put(g, "volume "); g->nm[1 + g->nm[0]] = 0; put(g, (char *)g->nm + 1); put(g, " "); num(g, (s16)W(22)); put(g, " free "); num(g, W(62) * (L(48) >> 9) / 2); put(g, " KB of "); num(g, W(46) * (L(48) >> 9) / 2); put(g, "\r"); }
+#ifdef SPEED    /* Ticks: 4 MB written and read in pieces of 16 KB, 1 MB read in pieces of 512, 5,000 reads of 4 bytes, the entries of the drawer C two times */
+#define NOW (*(volatile u32 *)0x16A)
+	create(g, "Speed", 2, 0x44415441); open(g, "Speed", 2, 0, 3, &r);
+	k = NOW; for (i = 0; i < 256; i++) rw(g, 1, r, g->buf, 16384, 0, 0, &act); line(g, "4 MB written by 16 KB, Ticks", NOW - k, 0);
+	k = NOW; for (i = 0; i < 256; i++) rw(g, 0, r, g->buf, 16384, 1, i * 16384, &act); line(g, "4 MB read by 16 KB, Ticks", NOW - k, 0);
+	k = NOW; for (i = 0; i < 2048; i++) rw(g, 0, r, g->buf, 512, 1, i * 512, &act); line(g, "1 MB read by 512, Ticks", NOW - k, 0);
+	k = NOW; for (i = 0; i < 5000; i++) rw(g, 0, r, g->buf, 4, 1, i * 4, &act); line(g, "5,000 reads of 4 bytes, Ticks", NOW - k, 0);
+	shut(g, r); del(g, "Speed", 2);
+	info(g, "C", 2); d = *(u32 *)(g->pb + 48);
+	for (r2 = 0; r2 < 2; r2++) { k = NOW; for (i = 1; ; i++) { NEW(0, d); L(18) = (u32)g->nm; W(28) = i; if (OS(0xA260, p, 9)) break; } line(g, "entries of C", i - 1, 0); line(g, " Ticks", NOW - k, 0); }
+	goto out;
+#endif
 #ifdef DIALOG   /* the open and save dialogs, one after the other: 1 SFGetFile with a hook of the program's own, 2 StandardGetFile for TEXT with a filter that leaves out names with a, 3 StandardPutFile, 4 SFPutFile, 5 SFGetFile for all */
 	for (k = 0; k < 74; k++) g->buf[k] = 0;
 	{	const char *w = DIALOG == 3 ? "Proposed" : "Old name"; for (i = 0; w[i]; i++) g->nm[1 + i] = w[i]; g->nm[0] = i; }
@@ -130,7 +142,7 @@ void run(void)
 	NEW(0, 0); L(32) = (u32)g->buf2; L(36) = 20; line(g, "GetVolParms", OS(0xA260, p, 0x30), 0); line(g, " count", L(40), 20);
 	for (i = 0; i < 4; i++) { line(g, "Delete", i == 0 ? del(g, "Forks 2", d2) : i == 1 ? del(g, "Inner", d) : i == 2 ? del(g, "a/b", d) : del(g, "\xA5 \xD2x\xD3", d), 0); }
 	NEW(0, 0); line(g, "FlushVol", OS(0xA013, p, 0), 0);
-#ifdef DIALOG
+#if defined DIALOG || defined SPEED
 out:
 #endif
 	put(g, "wrong: "); num(g, g->bad); put(g, "\r");
