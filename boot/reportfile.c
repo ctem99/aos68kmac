@@ -104,8 +104,8 @@ static int rf_match(const char *f, const char *s, char *o)
 		u32 v = 0;
 		for (n = 0; dig(s[n]); n++) if (n < 6) v = v * 10 + (u32)(s[n] - '0');
 		if (n < 1 || n > 5) return 0;
-		while ((*p)[1] && (v < (*p)[0] || v > (*p)[1])) p++;
-		if (!(*p)[1]) return 0;
+		while ((*p)[0] <= (*p)[1] && (v < (*p)[0] || v > (*p)[1])) p++;     /* a set ends with 1, 0 */
+		if ((*p)[0] > (*p)[1]) return 0;
 		break;
 	}
 	case RF_V:
@@ -259,6 +259,7 @@ int rf_make(struct rf *r)
 				if (m == 19 && v > last && v < best) { best = v; at = k; }
 			}
 			if (bad || best == ~0u) break;
+			if (S.r->text[S.n - 2] != '\n') put_line("");
 			left += source(f, e->lba + at * size, size, &bad);
 			last = best;
 			if (bad) break;

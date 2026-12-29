@@ -217,6 +217,7 @@ def make(disk, spec=None):
         left = 0
         for p in parts:
             blank = False
+            if slot is None and out[-1] != '': out.append('')
             for l in p.decode('latin-1').split('\r'):
                 l = l.split('\0')[0].rstrip(' ')
                 if not l: blank = True; continue
@@ -259,7 +260,7 @@ def tables(spec):
         out.append('static const char *const rf_f%d[] = {\n%s\n\t0 };' % (i, '\n'.join('\t%s,' % c(''.join(step(*s) for s in f)) for f in forms)))
     out.append('static const struct rf_file rf_files[] = { %s };' % ', '.join(
         '{ %d, %d, %s, rf_f%d }' % (k, -1 if s is None else s, c(t), i) for i, (k, s, t, _) in enumerate(spec.files)))
-    out.append('static const unsigned short rf_sets[][2] = { %s };' % ', '.join('{ %d, %d }' % p for s in sets for p in s + ((0, 0),)))
+    out.append('static const unsigned short rf_sets[][2] = { %s };' % ', '.join('{ %d, %d }' % p for s in sets for p in s + ((1, 0),)))
     first = [sum(len(s) + 1 for s in sets[:i]) for i in range(len(sets))]
     out.append('static const unsigned char rf_set0[] = { %s };' % ', '.join(str(n) for n in first))
     out.append('static const unsigned char rf_longs[] = { %s };' % ', '.join(str(n) for n in spec.settings))

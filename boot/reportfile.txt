@@ -340,11 +340,11 @@ out the Ethernet address; the parameter RAM's marks and sum; the sums of declara
 file 3 - Crash reports
 out the registers, the code and the stack as numbers (== Places == has them as places); names of tasks, commands and programs (names of the system's tasks stay); == RAM log ==
 :Crash report {d} (level 2: Kickstart extension, independent of AmigaOS DOS)
-:Exception: vector {d} ({!vector}), SR {x}, PC {.}, frame format {d}
-:Access: address {.}, SSW {x}
+:Exception: vector {d} ({!vector}), SR {x}, PC {-}, frame format {d}
+:Access: address {-}, SSW {x}
 :Fault loop: the same access fault {d} times in a row without its instruction completing; given up by the Kickstart extension
 :Interrupt stack overflow: the canary at the bottom of the Kickstart extension's interrupt stack ({x}, 64 bytes) overwritten
-:Found by the VIA1 tick at PC {.}; deepest use {d} of 16384 bytes; the bytes below the stack were written over (vbr.c)
+:Found by the VIA1 tick at PC {-}; deepest use {d} of 16384 bytes; the bytes below the stack were written over (vbr.c)
 :Alert: {x} (dead end) from {-}
 :Alert: {x} from {-}
 :Mode: supervisor
@@ -354,11 +354,11 @@ out the registers, the code and the stack as numbers (== Places == has them as p
 :Task: {.}"{task}" (process)
 :Task: {.}"{task}" (task)
 :State {d}, priority {d}
-:Trap code: {.} (exec default: dead-end alert)
-:Trap code: {.} (in the Kickstart ROM: dos.library requester)
+:Trap code: {-} (exec default: dead-end alert)
+:Trap code: {-} (in the Kickstart ROM: dos.library requester)
 :Disable nesting {d}, Forbid nesting {d}
-:PC in program "{-}", hunk {d} + {x}, segment {.} (code of another process)
-:PC in program "{-}", hunk {d} + {x}, segment {.}
+:PC in program "{-}", hunk {d} + {x}, segment {-} (code of another process)
+:PC in program "{-}", hunk {d} + {x}, segment {-}
 :PC in Kickstart module "{.}" at RomTag {x} + {x}
 :PC in the Kickstart extension at + {x}
 :PC not in a loaded segment; nearest library base below: "{lib}" {.} + {x}
