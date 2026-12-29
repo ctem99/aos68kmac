@@ -230,10 +230,10 @@ static int layer_make(u32 v)
 {
 	struct st *s = &st[v]; u32 now[3], l;
 	if (s->lost || s->taken) { s->lost = 1; return 1; }
-	if ((l = dos(-120, (u32)KEPT, 0, 0))) dos(-90, l, 0, 0);
+	l = docs_free() / 32; if (l < 2048) l = 2048; if (l > 16384) l = 16384;      /* a 32nd of what is free, 1 to 8 MB */
 	layer_name(&s->j, ".1");
 	dos(-192, (u32)now, 0, 0); s->j.gen = s->j.id ^ now[0] << 24 ^ now[1] << 13 ^ now[2]; s->j.era = 0; s->j.base = s->base; s->j.user = s->user;
-	if (jr_make(&s->j, 1024)) { s->j.fh = 0; s->lost = 1; mlog("disk: no file %s: the layer is in memory alone\n", s->j.name); return 1; }
+	if (jr_make(&s->j, l)) { s->j.fh = 0; s->lost = 1; mlog("disk: no file %s: the layer is in memory alone\n", s->j.name); return 1; }
 	return 0;
 }
 /* the fresh blocks of a volume into its file, in the order they came */
@@ -266,7 +266,7 @@ static void layer_pack(u32 v)
 {
 	struct st *s = &st[v]; struct jr n; struct ent *e; u32 i, k = 0, bad, end = s->j.at, live = 0;
 	for (i = 0; i < LH; i++) for (e = lh[i]; e; e = e->next) if (e->key >> 28 == v && e->pos) live++;
-	if (!live || end < 1024 || end < live * 2 || layer_next(s, &n, live * 2 < 1024 ? 1024 : live * 2)) return;
+	if (!live || end < s->j.size / 2 || end < live * 2 || layer_next(s, &n, live * 2 < 2048 ? 2048 : live * 2)) return;
 	n.gen++; jr_first(&n);
 	for (bad = i = 0; i < LH && !bad; i++) for (e = lh[i]; e && !bad; e = e->next) if (e->key >> 28 == v && e->pos) {
 		gb[5 + k] = e->key & 0xFFFFFFF; bad = jr_io(s->j.fh, 0, e->pos, gb + 128 + k * 128, 1);
@@ -338,7 +338,7 @@ static int point(u32 v, u32 clean)
 	if (layer_write(v, 1, clean)) { if (!s->lost) mlog("disk: %s cannot be written\n", s->j.name); s->lost = 1; return 1; }
 	s->lost = 0; s->tried = 0;
 	aged(v, 0);
-	if (s->j.at > 16384 && s->j.at > s->j.size / 4 * 3) layer_pack(v);        /* before it has to grow */
+	if (s->j.at > s->j.size / 4 * 3) layer_pack(v);        /* before it has to grow */
 	return 0;
 }
 /* too many blocks since the last point, or no memory for more */
@@ -443,14 +443,18 @@ static void others(void)
 		if (!enter(v, u >= 16)) vols[v].unit = NO_UNIT;
 	}
 }
+/* OpenMacProgram DISCARDCHANGES: the layers thrown away; those that a running Mac OS has in use stay. 0: another word */
+int disk_discard(const char *word)
+{
+	u32 i;
+	for (i = 0; "DISCARDCHANGES"[i]; i++) if ((word[i] & 0xDF) != "DISCARDCHANGES"[i]) return 0;
+	if (word[i]) return 0;
+	dos(-948, (u32)(disk_forget() ? "The changes kept for Macintosh volumes were deleted.\n" : "No changes to Macintosh volumes were deleted: there are none, or they are in use.\n"), 0, 0);
+	return 1;
+}
 static const char *disk_open(const struct args *a)
 {
 	u32 v, i;
-	/* OpenMacProgram DISCARDCHANGES: the layers thrown away; those that a running Mac OS has in use stay */
-	for (v = 0; a->files && a->files[0] && (a->files[0][v] & 0xDF) == "DISCARDCHANGES"[v]; v++) if (v == 13 && !a->files[0][14]) {
-		dos(-948, (u32)(disk_forget() ? "The changes kept for Macintosh volumes were deleted.\n" : "No changes to Macintosh volumes were deleted: there are none, or they are in use.\n"), 0, 0);
-		return "";
-	}
 	if (!(port = (void *)exec(-666, 0, 0, 0, 0)) || !(gb = (u32 *)AllocMem(JR_BUF, 1))) return "There is not enough free memory.";
 	i = exec(-216, 0, 0, 0, 0) >> 20;                        /* the Mac's own memory comes after this (main.c) */
 	for (lines = i > 24 ? 32 : i > 12 ? 16 : 8; lines >= 4 && !(line_mem = (u32 *)AllocMem(lines * LINE * 512, 1)); lines /= 2) ;
@@ -501,7 +505,7 @@ static void disk_close(void)
 	if (port) exec(-672, 0, 0, (u32)port, 0);
 	lines = 0; gb = 0; port = 0;
 }
-int disk_forget(void)
+static int disk_forget(void)
 {
 	static u32 fib[65] __attribute__((aligned(4))); u32 l = dos(-84, (u32)KEPT, -2, 0), n = 0, i, again; char name[60], *p, *f = (char *)fib + 8;
 	if (!l) return 0;

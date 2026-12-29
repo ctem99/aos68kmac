@@ -10,8 +10,9 @@
  * A group counts when its sums are right and it is followed, or is itself, a point: a state in which the Mac OS had written everything of the volume. So a
  * group half written, or one of an earlier generation behind the end, is never taken. whole: the program that wrote it has come to its end, the blocks'
  * sums need not be looked at.
- * The file never grows: a file system may link a file's last block of block numbers to the next one before that is written (seen with the Fast File
- * System), and a stop then takes the file and the volume's validation with it. A larger one is made beside it (journalw.h jr_new), era tells the later. */
+ * The file never grows. The Fast File System writes a file's last block of block numbers, with the link to the next one, before that next one: a stop
+ * just then leaves a file, and with it a volume, that the next start cannot validate. That holds for each new file of any program; so a file is made at once with room to
+ * spare, seldom, and a larger one beside it (journalw.h jr_new; era tells the later one), and what is written into it changes nothing of the filesystem's. */
 #define JR_HEAD   0x4D504A31
 #define JR_GROUP  0x4D504731
 #define JR_MAX    120

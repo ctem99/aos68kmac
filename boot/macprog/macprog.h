@@ -120,7 +120,7 @@ extern u32 rom_from;                                     /* the ROM's address */
 extern struct vol { u32 unit; const char *file; u32 off, blocks; } vols[VOLS];
 extern u32 layer_n, disk_n, disk_bytes;                  /* for the log: blocks in the layers, requests, bytes */
 int disk_read(u32 v, u32 off, u32 len, u32 to);          /* host process: bytes as the Mac OS sees them, whole blocks; 0: read */
-int disk_forget(void);                                   /* host process, no Mac OS running: the layers thrown away; how many */
+int disk_discard(const char *word);                      /* host process, no Mac OS running: the command that throws the layers away; 0: it is another word */
 struct point { u32 place, clean; };
 s32 disk_point(u32 *a), disk_saved(u32 *a);              /* by host_call, from saves.c: all is written that belongs together (struct point); a program has saved a file on place a[0] */
 u32 disk_waits(u32 place);                               /* what the Mac OS has written there since the last point, in blocks */
@@ -130,6 +130,7 @@ u32 disk_state(u32 place);                               /* DS_ */
 #define DS_OLD  4                                        /* a layer with a program's file did not fit its volume any more and was put aside */
 /* documents.c: the image Documents, 0 or its file */
 u32 docs_open(u32 *blocks);
+u32 docs_free(void);                                     /* what is free on the system's disk, in blocks of 512 bytes; makes the drawer KEPT */
 int docs_put(u32 *b, u32 n, u32 point);                  /* a group on its way into the image (journal.h) */
 int docs_apply(u32 *b);                                  /* the groups into it, after a point */
 void docs_flush(void), docs_close(void);

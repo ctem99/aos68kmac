@@ -89,6 +89,7 @@ static const char *shell_open(const struct args *a)
 {
 	char **f;
 	if (!a->files) return 0;
+	if (*a->files && disk_discard(*a->files)) return "";
 	for (f = a->files; *f; f++) add(*f);
 	if (!it_in) return "";
 	if (hand_over()) { mlog("handed over: %d\n", it_in); return ""; }
