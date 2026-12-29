@@ -109,7 +109,7 @@ Startup image on qemu with the Quadra 800 ROM:
 
     qemu-system-m68k -M q800 -m 32 -bios "<Quadra 800 ROM F1ACAD13>" \
       -device scsi-hd,scsi-id=0,drive=hd0 -drive if=none,id=hd0,file=out/HD00_512.hda,format=raw,snapshot=on \
-      -serial file:A.log -serial file:B.log -display cocoa
+      -serial file:A.log -serial file:B.log -display cocoa,zoom-to-fit=on
 
 The -kernel bench: `-kernel out/vecs.elf`, no Mac ROM, no boot settings.
 

@@ -1,0 +1,17 @@
+FileSystem     = L:MacFileSystem
+Device         = "SYS:Macintosh/Documents"
+Unit           = 0
+Flags          = 0
+Surfaces       = 1
+BlocksPerTrack = 1
+Reserved       = 0
+LowCyl         = 0
+HighCyl        = 0
+Buffers        = 5
+BufMemType     = 0
+StackSize      = 8192
+Priority       = 5
+GlobVec        = -1
+DosType        = 0x4D414300
+Control        = "HFSFIRST WRITE"
+Activate       = 1

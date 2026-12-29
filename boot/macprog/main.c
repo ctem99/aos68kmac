@@ -1,7 +1,8 @@
 /* This program's host process: a Mac OS in a task of its own beside AmigaOS's programs. The Mac's code runs on the CPU as it is, in user
  * mode (trap.c); this process does what needs AmigaOS. Here: the start, the memory, the two tasks, the tick, the end, the log; the rest is in the parts (macprog.h).
  * Usage: OpenMacProgram FILE ...: programs and documents of the Mac volumes, from the Shell or an icon; for tests alone or before them UNIT [SECONDS [UNIT2 [KEEP]]]:
- * the units of macscsi.device that hold the Mac volumes. OpenMacProgram COPY FILE TO: copy.c, without the Mac OS.
+ * the units of macscsi.device that hold the Mac volumes. OpenMacProgram COPY FILE TO: copy.c, without the Mac OS. OpenMacProgram DISCARDCHANGES: what Mac
+ * programs have changed on Mac volumes is thrown away (disk.c).
  * Ends: by the last program (shell.c), Ctrl-C, Ctrl Amiga Esc (input.c), the Mac's shutting down, restart or system error (gate.c), a fault that comes back (trap.c). */
 #include <exec/types.h>
 #include <dos/dosextens.h>
@@ -49,7 +50,7 @@ void mlog(const char *f, ...)
 		}
 	}
 }
-static void lflush(void)
+void lflush(void)
 {
 	static char line[256]; u32 n = 0;
 	while (lout != lin) {
@@ -65,11 +66,11 @@ s32 host_call(s32 (*fn)(u32 *a), u32 *a)
 {
 	rq.a = a; rq.fn = fn;
 	Signal(me, my_req);
-	Wait(S_DONE);
+	do Wait(S_DONE); while (rq.fn);      /* the tick's signal to host_idle may come late */
 	return rq.err;
 }
 volatile u8 mp_sleep;
-void host_idle(void) { mp_sleep = 1; if (in_t == in_h) Wait(S_DONE); mp_sleep = 0; }
+void host_idle(void) { mp_sleep = 1; if (in_t == in_h && !mp_pend) Wait(S_DONE); mp_sleep = 0; }
 void mac_end(u32 how, u32 n)
 {
 	if (!over.how) { over.n = n; over.how = how; }
@@ -82,15 +83,15 @@ static struct MsgPort *port;
 static struct timerequest *tr;
 static u32 mem, mem2, memsz, timer;
 static u32 bit(u32 m) { u32 n = 0; while (m >>= 1) n++; return n; }
-static void tick(void) { tr->tr_node.io_Command = TR_ADDREQUEST; tr->tr_time.tv_secs = 0; tr->tr_time.tv_micro = 16667; exec(-462, 0, 0, 0, (u32)tr); }
+static void tick(void) { tr->tr_node.io_Command = TR_ADDREQUEST; tr->tr_time.tv_secs = 0; tr->tr_time.tv_micro = clock_next(); exec(-462, 0, 0, 0, (u32)tr); }
 #ifdef SHARE
-/* make CDEF=-DSHARE: a counting task below the Mac task's priority: what it reaches in two seconds beside it, against alone, is what the Mac leaves over */
+/* make CDEF=-DSHARE=-3: a counting task of that priority, here below the Mac task's (-2): what it reaches in two seconds beside it, against alone, is what the Mac leaves over */
 static volatile u32 cnt; static u8 ct[92] __attribute__((aligned(4))); static u32 cstk[512];
 static void count(void) { for (;;) cnt++; }
 static void share_start(void)
 {
 	u32 c0;
-	ct[8] = 1; ct[9] = -3; L((u32)ct + 10) = (u32)"count"; L((u32)ct + 54) = L((u32)ct + 62) = (u32)(cstk + 512); L((u32)ct + 58) = (u32)cstk;
+	ct[8] = 1; ct[9] = SHARE; L((u32)ct + 10) = (u32)"count"; L((u32)ct + 54) = L((u32)ct + 62) = (u32)(cstk + 512); L((u32)ct + 58) = (u32)cstk;
 	lc(SysBase, -282, 0, 0, 0, 0, 0, (u32)ct, (u32)count, 0);
 	dos(-198, 10, 0, 0); c0 = cnt; dos(-198, 100, 0, 0);
 	mlog("share: alone %d in 2 s\n", cnt - c0); cnt = 0;
@@ -99,8 +100,8 @@ static void share_start(void)
 static u32 rdargs, wbmsg; static struct { char *files[33]; char names[32][256]; } *wb;
 static void parse(struct args *a, const char *arg)
 {
-	u32 *const n[] = { &a->unit, &a->secs, &a->unit2, &a->keep }, i, x, l; static u32 res[1]; struct WBStartup *w = (void *)wbmsg;
-	a->unit = 1; a->secs = a->unit2 = a->keep = a->test = 0; a->files = 0;
+	u32 *const n[] = { &a->unit, &a->secs, &a->unit2, &a->keep }, i, x, l; static u32 res[2]; struct WBStartup *w = (void *)wbmsg;
+	a->unit = 1; a->secs = a->unit2 = a->keep = a->test = a->discard = 0; a->files = 0;
 	if (w) {
 		if (w->sm_NumArgs < 2 || !(wb = (void *)AllocMem(sizeof *wb, 0x10001))) return;
 		for (i = 1, x = 0; i < w->sm_NumArgs && x < 32; i++) {       /* 0 is this program */
@@ -112,7 +113,7 @@ static void parse(struct args *a, const char *arg)
 		if (x) a->files = wb->files;
 		return;
 	}
-	if ((rdargs = dos(-798, (u32)"FILE/M", (u32)res, 0))) a->files = (char **)res[0];        /* ReadArgs */
+	if ((rdargs = dos(-798, (u32)"FILE/M,DISCARDCHANGES/S", (u32)res, 0))) { a->files = (char **)res[0]; a->discard = res[1]; }        /* ReadArgs */
 	while (*arg == ' ') arg++;
 	if (*arg >= '0' && *arg <= '9') {
 		a->test = 1;
@@ -136,7 +137,7 @@ static void parse_end(void)
 static const char *memory(void)
 {
 	static const char few[] = "There is not enough free memory: more than 5 MB are needed, 4 MB of it in one piece.";
-	u32 i, mb, top, pic = (fb_bpr * fb_h + 0xFFFF) & ~0xFFFFu;
+	u32 i, mb, top, pic = (fb_bpr * fb_h + 4 + 0xFFFF) & ~0xFFFFu;          /* QuickDraw reads the long behind the last row (ROM $2FFE6) */
 	if (!(mem2 = AllocMem(MEM2, 0x10001))) return few;
 	for (mb = 16; mb >= 4 && !mem; mb >>= 1) {
 		ram_size = mb << 20; memsz = ram_size + LOW_SIZE + 0x40000;
@@ -175,16 +176,16 @@ static void run(u32 secs)                 /* until the end; the Mac task runs wh
 	u32 i, n = 0, sig, more = 0;
 	tick();
 	for (;;) {
-		sig = Wait(CTRL_C | my_req | 1u << port->mp_SigBit);
+		sig = Wait(CTRL_C | my_req | clock_sig | 1u << port->mp_SigBit);
 		if (sig & CTRL_C) mac_end(E_BREAK, 0);
-		if (sig & my_req && !over.how) { rq.err = rq.fn(rq.a); Signal(MT, S_DONE); }
+		if (sig & my_req && !over.how && rq.fn) { rq.err = rq.fn(rq.a); rq.fn = 0; Signal(MT, S_DONE); }
+		if (sig & clock_sig) { clock_due(); if (mp_sleep && mp_pend) Signal(MT, S_DONE); }
 		if (over.how) break;
 		if (!exec(-468, 0, 0, 0, (u32)tr)) continue;
 		exec(-474, 0, 0, 0, (u32)tr); tick(); n++; host_ticks = n;
-		mp_pend = mp_go;                   /* taken when exec launches the task again, right after this (trap.c launch_c) */
 		mp_polls = 0;
 		if (mp_sleep) Signal(MT, S_DONE);
-		for (i = 0; i < PARTS; i++) if (parts[i]->tick) parts[i]->tick(n);
+		for (i = 0; i < PARTS; i++) if (parts[i]->tick) parts[i]->tick(n);          /* clock.c: the vertical blank; taken when exec launches the task again (trap.c launch_c) */
 #ifdef SHARE
 		if (n % 120 == 0) { mlog("share: beside %d\n", cnt); cnt = 0; }
 #endif
@@ -233,6 +234,7 @@ int mp_main(const char *arg, u32 len)
 	my_req = 1u << lc(SysBase, -330, -1, 0, 0, 0, 0, 0, 0, 0);
 	port = (void *)exec(-666, 0, 0, 0, 0); tr = (void *)exec(-654, sizeof *tr, 0, (u32)port, 0);
 	if (!tr || lc(SysBase, -444, 0, 0, 0, 0, (u32)"timer.device", (u32)tr, 0, 0)) no = "There is no timer.device."; else timer = 1;
+	if (a.discard) { disk_discard(); no = ""; }
 	for (i = 0; i < PARTS && !no; i++) if (parts[i]->open) no = parts[i]->open(&a);
 	if (!no) no = memory();
 	for (i = 0; i < PARTS && !no; i++) if (parts[i]->start) no = parts[i]->start();
