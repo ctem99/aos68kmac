@@ -197,6 +197,7 @@ void shell_gate(struct gate *g)
 		if (r[0]) { quits++; mlog("shell: the opener quits\n"); break; }
 		if (at) result(LOST, 0, 0);               /* started again by the Mac OS, after an error of its own in the middle of a request */
 		if (up++) mlog("shell: the opener is up again\n"); else { ready = 1; ext_up(); }
+		drives_idle(); pack3();
 		if (up > 5 + quits) mac_stop("The program in the Finder's place ends again and again");
 		break;
 	case 1: r[0] = next((struct request *)r[8]); break;
@@ -221,6 +222,7 @@ void shell_show(void)
 	lc(IntuitionBase, -252, 0, 0, 0, 0, (u32)mac_window->WScreen, 0, 0, 0);
 	lc(IntuitionBase, -450, 0, 0, 0, 0, (u32)mac_window, 0, 0, 0);
 }
+void shell_front(void) { if (active && !shown) shell_show(); }      /* a requester of the program's comes up before it has a window */
 int shell_window(void)                      /* has the running Mac program a window that is seen? WindowList; WindowRecord: visible 110, nextWindow 144 */
 {
 	u32 w = L(mp_low + 0x9D6), i;

@@ -66,17 +66,28 @@ mp_finfo:
 mp_dead:
 	.word	0x71A1
 
-/* In front of the Mac's _Pack3 and _Write (saves.c): the gate, then the routine that was there */
-	.globl	mp_pack3, mp_write, mp_old3, mp_oldw, mp_psn, mp_sign, mp_folder
-	.balign	4
-mp_pack3:
-	.word	0x7115
-	move.l	mp_old3, -(%sp)
-	rts
+/* In front of the Mac's _Write (saves.c): the gate, then the routine that was there */
+	.globl	mp_write, mp_oldw, mp_psn, mp_sign, mp_folder
 	.balign	4
 mp_write:
 	.word	0x7116
 	move.l	mp_oldw, -(%sp)
+	rts
+/* asl.library's filter hook: a1 the AnchorPath, a2 the requester */
+	.globl	mp_aslhook
+	.balign	4
+mp_aslhook:
+	move.l	%a2, -(%sp)
+	move.l	%a1, -(%sp)
+	jsr	requester_filter
+	addq.l	#8, %sp
+	tst.l	%d0
+	rts
+/* at ToExtFS ($3F2): the File Manager's call for a volume of drives.c; a0 the parameter block, d0 a selector, the result back in d0 */
+	.globl	mp_extfs
+	.balign	4
+mp_extfs:
+	.word	0x7190
 	rts
 /* GetCurrentProcess (Inside Macintosh: Processes, _OSDispatch $0037): the process's number to a0 */
 mp_psn:	subq.l	#2, %sp
@@ -151,5 +162,4 @@ mt_\name:	move.l	(%sp)+, %a2
 	TOOL	SystemMenu, 0xA9B5
 	.bss
 	.balign	4
-mp_old3:	.space	4
 mp_oldw:	.space	4

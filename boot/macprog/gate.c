@@ -47,7 +47,7 @@ static void start_gate(struct gate *g)
 	default: mac_stop("a gate word without a meaning");
 	}
 }
-static void (*const groups[16])(struct gate *g) = { [0] = clock_gate, [1] = disk_gate, [2] = video_gate, [3] = windows_gate, [7] = menus_gate, [4] = start_gate, [5] = scsi_gate, [6] = adb_gate, [8] = shell_gate, [10] = ext_gate };
+static void (*const groups[16])(struct gate *g) = { [0] = clock_gate, [1] = disk_gate, [2] = video_gate, [3] = windows_gate, [7] = menus_gate, [4] = start_gate, [5] = scsi_gate, [6] = adb_gate, [8] = shell_gate, [9] = drives_gate, [10] = ext_gate };
 void gate_c(struct gate *g)
 {
 	u32 keep = mac_sp;
