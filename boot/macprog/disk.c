@@ -378,6 +378,7 @@ s32 disk_saved(u32 *a)
 	return 0;
 }
 u32 disk_waits(u32 v) { return st[v].idle ? 0 : st[v].fresh + st[v].loose; }
+u32 disk_base(u32 v) { return st[v].base; }
 u32 disk_state(u32 v) { return (st[v].user ? DS_USER : 0) | (st[v].lost ? DS_LOST : 0) | (st[v].old ? DS_OLD : 0); }
 
 /* ---- the drives found ---- */
@@ -514,7 +515,7 @@ const struct part disk_part = { disk_open, 0, disk_tick, disk_close };
 
 /* the Mac's side */
 static const u16 t_DrvrInstall[] = { 0xA43D, 0x4E75 }, t_AddDrive[] = { 0xA04E, 0x4E75 }, t_NewPtrSysClear[] = { 0xA71E, 0x4E75 };
-static u32 disk_ref;
+u32 disk_ref;
 static void name(u32 p, char *b) { u32 i, n = p ? MB(p) : 0; for (i = 0; i < n && i < 31; i++) b[i] = MB(p + 1 + i); b[i] = 0; }
 static void install(u32 *r)
 {

@@ -15,7 +15,7 @@ whose blocks are the blocks of the file, read and written in place.
 
 | | |
 |---|---|
-| Place of the file | AmigaDOS boot partition (the first macscsi.device partition of a drive, FFS), or the Mac's HFS boot partition (the first Apple_HFS partition of the startup disk). Default folder of the file picker: HDF; any drawer can be searched (floppy.md "Disks at startup") |
+| Place of the file | AmigaDOS boot partition (the first macscsi.device partition of a drive, FFS, at any place on it), or the Mac's HFS boot partition (the first Apple_HFS partition of the startup disk). Default folder of the file picker: HDF; any drawer can be searched (floppy.md "Disks at startup") |
 | Image of one partition | one AmigaDOS partition: block 0 starts with "DOS" (a WinUAE hardfile) |
 | Image of a whole drive | Rigid Disk Block in blocks 0-15 (devices/hardblocks.h), any number of partitions |
 

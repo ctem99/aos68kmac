@@ -94,7 +94,7 @@ static void layers(void)
 s32 mac_remove(void *sys, void *dos, int all)
 {
 	static const char *const files[] = { LINE, "ENVARC:Macintosh/Macintosh.prefs", "ENVARC:Macintosh", "ENV:Macintosh/Macintosh.prefs", "ENV:Macintosh",
-		"SYS:Prefs/Macintosh Compatibility", "SYS:Prefs/Macintosh Compatibility.info", KEPT "/ParameterRAM" };
+		"SYS:Prefs/Macintosh Compatibility", "SYS:Prefs/Macintosh Compatibility.info", KEPT "/ParameterRAM", KEPT "/Extensions" };
 	static char at[4][DOCS_NAME + 9]; const char *const docs[] = { at[0], at[1], at[2], "SYS:Devs/DOSDrivers/DOC0", "SYS:Devs/DOSDrivers/DOC0.info", KEPT };
 	u32 i, busy, *win; int stays;
 	sysb = sys; dosb = dos; rc = 0;

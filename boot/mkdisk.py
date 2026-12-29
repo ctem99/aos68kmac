@@ -251,7 +251,7 @@ class Plan:
 
     def new(self, contents=WORK, path='', mb=None):
         """a partition more; a volume image before the empty partitions at the end"""
-        p, at = Part(contents, mb if mb is not None else self.left() if self.own else layout.EMPTY_MB), len(self.parts)
+        p, at = Part(contents, mb if mb is not None else min(self.left(), layout.PART_MB) if self.own else layout.EMPTY_MB), len(self.parts)
         while contents == VOLUME and at and not self.parts[at - 1].volume: at -= 1
         self.parts.insert(at, p)
         self.set_contents(p, contents, path)
@@ -300,7 +300,7 @@ class Plan:
         """[what is wrong with each partition, or None] (installer.c wrong); sel: the one that has the message when all together are too large"""
         lay, out = self.lay(), []
         if not lay: return out
-        sizes = [('at least %d MB' % l.least) if l.mb < l.least else None for l in lay]
+        sizes = [layout.size_wrong(l) for l in lay]
         for p, size in zip(self.parts, sizes): out.append(self.name_wrong(p) or size)
         all_ = layout.wrong(lay, self.space, self.first)[-1]
         at = self.parts.index(sel) if sel in self.parts else len(lay) - 1

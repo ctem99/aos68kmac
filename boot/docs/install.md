@@ -269,17 +269,18 @@ Continue, which goes back to the first page.
 
 - Partitions:
   - Proposal, Commodore's: a Workbench partition with the CD's first volume and Work on the rest; a further drive gets Work.
-  - Bar: the drive of the selected partition, with the Macintosh part, its partitions (number, name, size, the part in use), what is unused, what
-    lies above 4 GB. A partition's right edge can be dragged, in whole MB: larger takes what is unused, then from the partition beside it; smaller
+  - Bar: the drive of the selected partition, with the Macintosh part, its partitions (number, name, size, the part in use) and what is
+    unused. A partition's right edge can be dragged, in whole MB: larger takes what is unused, then from the partition beside it; smaller
     leaves it unused.
   - List: every partition of all drives, with a number that it keeps on all pages. The mark in the list is the boot partition: it becomes the first
     one of its drive. With several drives that have a Workbench partition the page names the one that is to be the Mac's startup disk.
   - Contents of the selected partition, in the list beside it: Work (empty), Macintosh (HFS) or a volume of the CD, as often as
     wanted.
   - Gadgets: New Partition, Delete Partition, Use Entire Drive (equal parts), Name, Size, Fit Sizes. A size that is too small or too large is told in
-    its line and below. Fit Sizes corrects it: what is too much is taken from Work and Macintosh, then from the other partitions, from the selected one last.
+    its line and below. Fit Sizes corrects it: a partition above 4 GB is cut to it, and what is too much is taken from Work and Macintosh, then from the other partitions, from the selected one last.
 - Sizes: a Workbench partition gets twice its files plus 100 MB, in 10 MB steps, at least its files and extras plus 1 % plus 2 MB; Work and
-  Mac at least 2 MB. The extras that a volume on the CD has are found by InstallExtras' LIST on its partition there.
+  Mac at least 2 MB. Every partition at most 4 GB (4095 MB: the FFS of Kickstart 3.1 uses 32-bit byte offsets), at any place on the drive; a larger drive
+  takes several partitions (New Partition), at most 63 entries in the partition map. The extras that a volume on the CD has are found by InstallExtras' LIST on its partition there.
 - Compatibility:
   - Left: the Workbench partitions, "All Workbench Partitions" first when there are more. Right: the extras by group, `*` before the
     mark of a recommended one; the list is as wide as its widest title beside "installed", at most 7/10 of the page (titles of 30 characters at 640 columns).
@@ -309,8 +310,8 @@ Continue, which goes back to the first page.
 - Partitioning: the Macintosh part goes to blocks 0.. (SYS:Install/Mac Boot: driver descriptor map, partition map, driver, HFS boot volume with the save
   states' slot files (cartridge.md "Save states"), payload, as mkimage.py builds a startup disk: 26 MB, written 64 KB at a time). The map is grown
   by one AOS31_FFS entry per partition (named after its volume on the CD, else with the partition's own name), sbBlkCount set to the disk. The partitions start at the first 1 MB
-  boundary after the Macintosh part, each a whole number of MB, all below 4 GB (FFS of Kickstart 3.1 uses 32-bit byte offsets). AmigaDOS devices of the
-  disk as it was are inhibited first.
+  boundary after the Macintosh part, each a whole number of MB, at most 4095. A partition that ends past the drive's first 4 GB
+  is mounted on a unit of its own (devices.md "Partition units"). AmigaDOS devices of the disk as it was are inhibited first.
 - Mac Boot leaves out the zeros of the four slot files (all but the first block of each: 4 x 10239 blocks, 20,969,472 bytes; mkcd.py leave_out). The
   installer writes them, so the disk is block for block mkimage.py's. Block 63 of the file, the map's last, which is cleared before the map
   is written, holds the table of what is left out: 'MBRL', version 1, the blocks of the whole Macintosh part, the number of runs, per run its first

@@ -3,7 +3,7 @@
  * (cart/bootmenu/: ADF files for the floppy drives; the search and the load, adfsearch.c, are the menu
  * module's and read the partitions through this file's fdf_* entries), written back in place here; and
  * the save states' slot files (fdf_state).
- *  - AmigaDOS (OFS or FFS, 512-byte blocks): the first macscsi.device partition of a drive (units 0-6) on
+ *  - AmigaDOS (OFS or FFS, 512-byte blocks): the first macscsi.device partition of a drive (units 0-6, a partition unit) on
  *    expansion's eb_MountList (the boot partition, DH0:), its root block at (blocks + 1) / 2 (Reserved 2); the
  *    block layout as in the ROM filesystem: hash table longs 6-77, name at +432, hash chain +496,
  *    parent +500, secondary type +508 (2 drawer, -3 file), file size +324, data block table longs
@@ -18,6 +18,7 @@
  * headers and sums) and only while DOS does not run (C:Floppy writes through DOS later, the disk's
  * name is its DOS path), on HFS whenever the disk leaves the drive. */
 #include "fd.h"
+#include "../../partunit.h"
 
 #define L32(a) (*(volatile u32 *)(a))
 #define W16(a) (*(volatile u16 *)(a))
@@ -81,7 +82,7 @@ int fdf_ffs_part(void)
 		fssm = L32(dn + 28) << 2; d = L32(fssm + 4) << 2; env = L32(fssm + 8) << 2;
 		if (!d || !env || (B8(d) != 14 && !(B8(d) == 15 && !B8(d + 15)))) continue;   /* MakeDosNode counts the NUL */
 		for (i = 0; i < 14 && B8(d + 1 + i) == (u8)dev[i]; i++) ;
-		if (i < 14 || L32(env + 4) != 128 || L32(fssm) > 6) continue;   /* a partition of a drive: not one inside an image file (unit 16 up) */
+		if (i < 14 || L32(env + 4) != 128 || (L32(fssm) > 6 && L32(fssm) < PU_FIRST)) continue;   /* a partition of a drive: not one inside an image file (unit 16 up) */
 		fp->ffs_id = (int)L32(fssm);
 		fp->ffs_start = L32(env + 36) * L32(env + 12) * L32(env + 20);
 		count = (L32(env + 40) - L32(env + 36) + 1) * L32(env + 12) * L32(env + 20);

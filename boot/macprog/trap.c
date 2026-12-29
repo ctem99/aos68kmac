@@ -4,6 +4,7 @@
  * Runs in supervisor mode: the system's page 0 is at 0 there, so addresses of the Mac's go through ha(); what they name is looked at first (mine),
  * because the map protects nothing in supervisor mode. UM: M68040 User's Manual. */
 #include "macprog.h"
+u8 gate_code;
 struct frame { u16 sr; u32 pc; u16 fv; } __attribute__((packed));
 #define R mp_regs
 #define SP mp_regs[15]
@@ -277,13 +278,17 @@ void trap_c(u32 vec, struct frame *f)
 		op = 0x7144; f->pc -= 2; gate(f, op); mp_polls = 0; trap_n[7]++;
 		return;
 	}
+	if (vec == 10 && !mp_host && mp_ext && f->pc != (u32)mp_finfo && W(ha(f->pc)) == 0xA20C && !(MW(R[8] + 28) & 0x8000) && MW(R[8] + 28)) {      /* extensions.c */
+		ext_back = f->pc + 2; f->pc = (u32)mp_finfo;
+		goto out;
+	}
 	if (vec == 4) {
 		op = W(ha(f->pc));
 		if (op == 0x71FF) {                            /* the end of a gate */
 			struct gate *g = (struct gate *)mp_hsp;
 			for (i = 0; i < 16; i++) R[i] = g->r[i];
 			f->sr = (f->sr & 0x3F00) | g->sr; f->pc = g->pc;
-			if ((g->op & 0xF0) == 0x10) cache_push(0);     /* a disk's blocks may be code; the data cache alone has them (UM 4.5) */
+			if ((g->op & 0xF0) == 0x10 || (g->op & 0xF0) == 0x90 || gate_code) { gate_code = 0; cache_push(0); }     /* a disk's blocks may be code; the data cache alone has them (UM 4.5) */
 			mp_hsp = (u32)(g + 1); mp_host = 0; map_load(&mp_mac);
 			goto out;
 		}
@@ -345,6 +350,12 @@ void trap_c(u32 vec, struct frame *f)
 			}
 		}
 		if (berr_n++ < 2) mlog("fault at %x: pc %x ssw %x; d0 %x d1 %x a0 %x a1 %x a2 %x a4 %x sp %x\n", L((u32)f + 0x14), f->pc, W((u32)f + 12), R[0], R[1], R[8], R[9], R[10], R[12], SP);
+	}
+	if (mp_ext && !mp_host && (vec != 10 || W(ha(f->pc)) == 0xA9C9) && ext_error(vec)) {      /* extensions.c */
+		mlog("an error in the Mac OS's start: vector %d at %x\n", vec, f->pc);
+		if (vec == 10) vec = R[0] + 1;
+		ext_dead = vec - 1; f->pc = (u32)mp_dead;
+		goto out;
 	}
 	reflect(f, vec);
 	return;
