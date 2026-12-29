@@ -136,7 +136,7 @@ static void parse_end(void)
 static const char *memory(void)
 {
 	static const char few[] = "There is not enough free memory: more than 5 MB are needed, 4 MB of it in one piece.";
-	u32 i, mb, top, pic = (fb_bpr * fb_h + 0xFFFF) & ~0xFFFFu;
+	u32 i, mb, top, pic = (fb_bpr * fb_h + 4 + 0xFFFF) & ~0xFFFFu;          /* QuickDraw reads the long behind the last row (ROM $2FFE6) */
 	if (!(mem2 = AllocMem(MEM2, 0x10001))) return few;
 	for (mb = 16; mb >= 4 && !mem; mb >>= 1) {
 		ram_size = mb << 20; memsz = ram_size + LOW_SIZE + 0x40000;
