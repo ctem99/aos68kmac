@@ -415,6 +415,7 @@ static s32 start(u32 *a)                                 /* host process */
 	u32 i; (void)a;
 	if (!made) { exec(-558, 0, 0, (u32)&sem, 0); made = 1; }
 	if (!disks.up) { disks.end = 0; if (!process(disks_main, "Mac disks", 8192, 1)) return 1; for (i = 0; i < 100 && !disks.up; i++) dos(-198, 1, 0, 0); if (!disks.up) return 1; }
+	shell_front();
 	asl_task = 1;
 	if (!process(asl_main, "Mac requester", 16384, 0)) { asl_task = 0; return 1; }
 	return 0;

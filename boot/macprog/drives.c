@@ -320,7 +320,11 @@ static s32 look_for(u32 drv, u32 dirid, u32 dir, const u8 *m, int info)
 	else {
 		if (mac_plain(m) && m[0] <= 31) { for (i = 1; i <= m[0] && m[i] != '#'; i++) ; if (i > m[0]) return -43; }
 		if (!(li = list(drv, dirid, 0))) return failed();
-		for (i = 0; i < li->n && !mac_eq(li->e[i]->mac, m); i++) ;
+		for (i = 0; i < li->n; i++) {
+			e = li->e[i]; k = len(e->name);
+			if (!e->known && k > 5 && e->name[k - 5] == '~') entry_info(drv, dirid, dir, e);      /* cut by the Amiga's file system: its whole name is in the second file */
+			if (mac_eq(e->mac, m)) break;
+		}
 		if (i == li->n) return -43;
 		e = li->e[i]; cpy(q.name, e->name); q.e = *e; q.e.name = q.name; q.e.known = 0; if (!q.e.dir) q.e.side = 0;
 	}

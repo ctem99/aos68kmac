@@ -79,7 +79,7 @@ u32 mmu_read(u32 v), cache_push(u32 v);
 u32 map_load(struct map *m);
 void do_fsave(void *b), do_frest(void *b), mac_jsr(u32 *r, u32 pc);
 extern void mp_launch(void), mp_switch(void), mp_trap(void), mp_gend(void), mp_jret(void), mp_adbop(void), mac_entry(void);
-extern u16 mp_pack3[], mp_write[], mp_psn[], mp_folder[]; extern u32 mp_old3, mp_oldw;
+extern u16 mp_write[], mp_psn[], mp_folder[]; extern u32 mp_oldw;
 extern u8 drv_disk[], drv_disk_end[], drv_video[], drv_video_end[];
 extern u32 mp_usp, mp_regs[16], mp_first[18], mp_low, mp_hsp, mp_nal, mp_nsw, mp_ring[256];
 extern struct map mp_sys, mp_mac, *mp_cur;
@@ -169,6 +169,8 @@ void saves_start(void);                                  /* at the opening of th
 void saves_idle(void);                                   /* a program waits for an event */
 void saves_end(void);                                    /* before an end by the Mac OS's own hand: everything written */
 void saves_gate(struct gate *g);
+void pack3(void);                                        /* the gate at the Mac's open and save dialogs, before the first program starts */
+extern u8 gate_code;                                     /* a gate has changed code of the Mac's: trap.c pushes the caches behind it */
 /* screen.c. Its open sets fb_w, fb_h, fb_depth (the deepest the Mac may use: 1, 2, 4, 8) and fb_bpr (a row's bytes at that depth); main.c takes fb_bpr * fb_h
  * bytes for the picture and sets fb_base before start */
 extern u32 fb_base, fb_w, fb_h, fb_bpr, fb_depth;
@@ -176,6 +178,7 @@ extern struct Window *mac_window;                        /* 0: none */
 void screen_now(void);                                   /* a gate: what has changed is shown at once, not at the next tick */
 /* shell.c; the screen is opened behind the others: shell.c brings it to the front with the first Mac window */
 u32 shell_unit(u32 i);                                   /* the unit of macscsi.device that file i lies on, after shell_part.open, which comes first; NO_UNIT: none */
+void shell_front(void);                                  /* host process: the Mac's screen to the front, where it is not yet */
 void shell_lay(u32 v, u32 b, u32 n, u32 to);             /* disk.c has read n blocks of volume v from block b */
 /* video.c: the picture's form now and its colours (8 bits a part); pic_rgb_new: they have changed */
 extern u32 pic_depth, pic_bpr;

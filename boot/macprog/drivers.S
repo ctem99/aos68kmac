@@ -54,13 +54,8 @@ mp_adbop:
 	DRIVER	drv_disk, 0x4F00, 0x10, ".AmigaDisk"
 	DRIVER	drv_video, 0x4C00, 0x20, ".AmigaDisplay"
 
-/* In front of the Mac's _Pack3 and _Write (saves.c): the gate, then the routine that was there */
-	.globl	mp_pack3, mp_write, mp_old3, mp_oldw, mp_psn, mp_sign, mp_folder
-	.balign	4
-mp_pack3:
-	.word	0x7115
-	move.l	mp_old3, -(%sp)
-	rts
+/* In front of the Mac's _Write (saves.c): the gate, then the routine that was there */
+	.globl	mp_write, mp_oldw, mp_psn, mp_sign, mp_folder
 	.balign	4
 mp_write:
 	.word	0x7116
@@ -125,5 +120,4 @@ mp_folder:
 	rts
 	.bss
 	.balign	4
-mp_old3:	.space	4
 mp_oldw:	.space	4

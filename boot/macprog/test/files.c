@@ -43,7 +43,7 @@ void run(void)
 #ifdef SPEED    /* Ticks: 4 MB written and read in pieces of 16 KB, 1 MB read in pieces of 512, 5,000 reads of 4 bytes, the entries of the drawer C two times */
 #define NOW (*(volatile u32 *)0x16A)
 	create(g, "Speed", 2, 0x44415441); open(g, "Speed", 2, 0, 3, &r);
-	k = NOW; for (i = 0; i < 256; i++) rw(g, 1, r, g->buf, 16384, 0, 0, &act); line(g, "4 MB written by 16 KB, Ticks", NOW - k, 0);
+	e = 0; k = NOW; for (i = 0; i < 256 && !e; i++) e = rw(g, 1, r, g->buf, 16384, 0, 0, &act); line(g, "4 MB written by 16 KB, Ticks", NOW - k, 0); line(g, " last result", e, 0); line(g, " GetEOF", eof(g, r), 4194304); line(g, " pieces", i, 256);
 	k = NOW; for (i = 0; i < 256; i++) rw(g, 0, r, g->buf, 16384, 1, i * 16384, &act); line(g, "4 MB read by 16 KB, Ticks", NOW - k, 0);
 	k = NOW; for (i = 0; i < 2048; i++) rw(g, 0, r, g->buf, 512, 1, i * 512, &act); line(g, "1 MB read by 512, Ticks", NOW - k, 0);
 	k = NOW; for (i = 0; i < 5000; i++) rw(g, 0, r, g->buf, 4, 1, i * 4, &act); line(g, "5,000 reads of 4 bytes, Ticks", NOW - k, 0);
@@ -73,6 +73,7 @@ void run(void)
 	{	int old = DIALOG != 2 && DIALOG != 3; u8 *nm = g->buf + (old ? 10 : 12); nm[1 + nm[0]] = 0; put(g, "name "); put(g, (char *)nm + 1); put(g, "\r"); line(g, "replacing", g->buf[1], 0);
 		line(g, "volume", *(s16 *)(g->buf + 6), 0); if (!old) line(g, "directory", *(s32 *)(g->buf + 8), 0); *(u32 *)(g->buf2 + 40) = *(u32 *)(g->buf + 2); g->buf2[44] = 0; put(g, "type "); put(g, (char *)g->buf2 + 40); put(g, "\r");
 		for (i = 0; i <= nm[0]; i++) g->nm[i] = nm[i];
+		if (DIALOG == 4) { p = g->pb; for (i = 0; i < 128; i++) p[i] = 0; L(18) = (u32)g->nm; W(22) = *(s16 *)(g->buf + 6); line(g, "Create", OS(0xA008, p, 0), 0); }
 		p = g->pb; for (i = 0; i < 128; i++) p[i] = 0; L(18) = (u32)g->nm; W(22) = *(s16 *)(g->buf + 6); if (!old) L(48) = *(u32 *)(g->buf + 8); e = old ? OS(0xA000, p, 0) : OS(0xA200, p, 0); line(g, "Open of what came back", e, 0); if (!e) OS(0xA001, p, 0); }
 	goto out;
 #endif
