@@ -220,8 +220,8 @@ cart/bootmenu/bm_stub.c dv_stub_init. Setting: Early Startup Control ▸ Memory 
 | Place | below the units of macscsi.device (cart/scsi.c rw_unit), in blocks of the drive: one copy for the whole drive, its partitions, its Mac volumes and image files on it |
 | Unit of memory | lines of 4 KB, a bit for each block of the drive in it; the line used longest ago is taken for new blocks |
 | Read | blocks held are copied; the rest of the request is one command, and its blocks are kept |
-| Read-ahead | a request that begins where one of the last 8 on the drive ended takes 4 KB more, then 8, 16 and 32 KB; none when that is less than the request still reads itself |
-| Not kept | a request of 64 KB or more |
+| Read-ahead | a request of up to 8 KB that begins where one of the last 8 requests ended takes 4 KB more, then 8, 16 and 32 KB; none when that is less than the request still reads itself |
+| Past the cache, straight into the caller's memory | a request of 64 KB or more; one of more than 8 KB in a read in order that has gone beyond a quarter of the cache |
 | Write | to the drive at once; blocks held are changed after the command has succeeded and dropped after it has failed |
 | Background work | none |
 
@@ -250,7 +250,35 @@ Memory:
 Counters and switch: the cell D_DCACHE of the diagnostic table (cart/diag.h; HWProbe CART). HWProbe SPEED SCSI measures the drive with the cache
 off, and the 512-byte reads a second time with it.
 
-@FIGURES@
+Measured in qemu, 64 MB of RAM, cache of 3.75 MB, one run each, 2026-12-29. Volume: 500 MB, FastFileSystem with 30 buffers, a Workbench with additions; READ
+commands to the drive and data read (qemu, AOS_DISK_LOG). The reads that the file system's own buffers answer reach neither column.
+
+| Part | Without | With |
+|---|---|---|
+| Start, up to S:User-Startup | 2236, 2321 KB | 520, 2495 KB |
+| Further, 60 s | 736, 1345 KB | 219, 1469 KB |
+| Drawer with 102 icons, first opening | 857, 485 KB | 18, 276 KB |
+| The same drawer, second opening | 837, 469 KB | 0 |
+| Program of 1.1 MB, first start | 225, 1282 KB | 71, 1350 KB |
+| The same program, second start | 161, 1116 KB | 2, 118 KB |
+
+Processor, a loop of CMD_READ from a task, `-icount shift=5`, AOS_DISK_NS=30000; instructions for a request, the wait for the drive (about 940)
+included:
+
+| Request | Cache off | Cache on |
+|---|---|---|
+| 512 bytes, held | 4101 | 2673 |
+| 512 bytes, not held, not in order | 4101 | 4755 |
+| 512 bytes, in order (8000 requests, 127 commands) | 4090 | 3027 |
+| 4 KB, held | 5561 | 4253 |
+| 32 KB, held | 18175 | 17800 |
+| 36 KB, in order, 3.5 MB | 20026 | 25531: about 38000 up to a quarter of the cache, then as without it |
+
+Size of the limit for long reads: the second start of the program is made of requests of up to 63.5 KB. With all requests above 36 KB past the cache it would
+have read 967 KB of its 1116 KB again (the recorded requests worked out on the host).
+
+Seconds on a real drive: not measured; HWProbe SPEED SCSI gives the drive's and the cache's part.
+
 ## Disk image files
 
 Installation: `python3 -I diskimage/install.py <hdf>` (after cdfs/install.py), diskimage.device 52.35 (Aminet

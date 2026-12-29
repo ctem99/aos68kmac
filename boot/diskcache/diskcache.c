@@ -292,7 +292,7 @@ static int dc_rw(void *u, u32 id, int write, u32 l, u32 c, u8 *buf, u32 *act, u3
 	busy = 1;
 	if (cnt[DC_ON]) r = rw(u, id & 7, write, l, c, buf, act, sh, total);
 	else {                                           /* switched off: nothing is kept that a write would have to reach */
-		give();
+		if (mem) { give(); asked = 0; }          /* on again: memory taken at the next read */
 		r = ct->bus(u, write, l, c, buf, act);
 	}
 	busy = 0;

@@ -1230,6 +1230,7 @@ static void sp_scsi(void)
 		v[n] = tw_clk(&t);
 	}
 	if (e) notdone(S_NOT_READ, name, ioerr_text(e));
+	else if (k && !R32(dc + 4)) notdone(S_NOT_MEASURED, name, T(S_R_NOMEM));      /* DC_BYTES */
 	else {
 		u32 m = median(v, SMALL_N);                                  /* v sorted: the fastest round first */
 		P(S_SP_SPREAD, T(name), per_s(32, m), T(S_SPU_CPS), per_s(32, v[SMALL_N - 1]), per_s(32, v[0]), SMALL_N);
