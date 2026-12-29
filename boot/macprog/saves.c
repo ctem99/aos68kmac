@@ -85,13 +85,13 @@ static void flush(void)
 }
 void saves_end(void) { if (mem && stage) flush(); }
 /* the gates in front of _Pack3 and _Write. Each program has dispatch tables of its own (Inside Macintosh: Operating System Utilities, "Trap Manager"), so this is
- * asked for in every one that waits; one that has a patch of its own before ours is left as it is. $400 and $E00: the tables */
+ * asked for in every one that waits; one that has a patch of its own before ours is left as it is */
 static void gates(void)
 {
-	u32 now = ML(0xE00 + 0x1EA * 4);
-	if (now != (u32)mp_pack3 && (!mp_old3 || now == mp_old3)) { mac_trap(t_GetTool, 0, 0xA9EA); if (!mp_old3 || trap_a0 == mp_old3) { mp_old3 = trap_a0; mac_trap(t_SetTool, (u32)mp_pack3, 0xA9EA); } }
-	now = ML(0x400 + 3 * 4);
-	if (now != (u32)mp_write && (!mp_oldw || now == mp_oldw)) { mac_trap(t_GetOS, 0, 0xA003); if (!mp_oldw || trap_a0 == mp_oldw) { mp_oldw = trap_a0; mac_trap(t_SetOS, (u32)mp_write, 0xA003); } }
+	mac_trap(t_GetTool, 0, 0xA9EA);
+	if (trap_a0 != (u32)mp_pack3 && (!mp_old3 || trap_a0 == mp_old3)) { mp_old3 = trap_a0; mac_trap(t_SetTool, (u32)mp_pack3, 0xA9EA); }
+	mac_trap(t_GetOS, 0, 0xA003);
+	if (trap_a0 != (u32)mp_write && (!mp_oldw || trap_a0 == mp_oldw)) { mp_oldw = trap_a0; mac_trap(t_SetOS, (u32)mp_write, 0xA003); }
 }
 static void setup(void)
 {
