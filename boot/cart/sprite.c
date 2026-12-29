@@ -51,13 +51,14 @@
  * sets it to the line above the monitor's first one on AGA (graphics/c/loadview.c
  * VBLANK_BUG: min_row - 1; Euro36 15, Multiscan 24), so a sprite can start on that one.
  * Changes within a line (the copper's moves of SPRxPOS, SPRxCTL, SPRxDATA and SPRxDATB after the channel's DMA slots, vecs.c
- * line_spr): spr_cut, spr_cut_end; up to 23 pieces a line.
+ * line_spr): spr_cut, spr_cut_end; as many pieces as moves fit on a line.
  * Sprites in the border (BPLCON3 BRDSPRT): beside the window on its lines that fetch, and on every line without bitplanes; on
  * those the playfield can be made by the copper's moves of BPL1DAT, which show the sprites behind them, too (vecs.c vecs_render
  * npl, chips/chips.c sp_line).
  * SPRxDATA and SPRxDATB written with a wide FMODE (AGA): the word stands in each 16 bits of the width (WinUAE custom.cpp
  * wordto64convert, which with FMODE bit 3 has the bus's last word in the first 16 bits: not modelled).
- * Not modelled: a move of SPRxPT within the line, or of the attach bit (SPRxCTL bit 7) while the pair shows. */
+ * The attach bit (SPRxCTL bit 7) and BPLCON4's sprite banks count by place: chips/chips.c "registers within a line" (spr_at).
+ * Not modelled: a move of SPRxPT within the line. */
 #include "vecs.h"
 #include "../chips/chips.h"
 
@@ -72,13 +73,13 @@ struct spr {
 	u32 pt;                       /* SPRxPT, advanced by the DMA */
 	u16 pos, ctl;
 	s16 vstart, vstop;
-	u8 dma, fetch, armed, wb;     /* data lines running, a piece: BPLCON4's sprite banks; POS/CTL fetch due; armed; bytes per data word */
+	u8 dma, fetch, armed, wb;     /* data lines running; POS/CTL fetch due; armed; bytes per data word */
 	u8 a[8], b[8];                /* SPRxDATA, SPRxDATB (the first wb bytes) */
 	u16 n, t;                     /* the sprite's number; beam position of its last move within the line (spr_cut), 0: none;
 	                               * a piece: how far it shows before the sprite's next start, 35 ns units, 0: whole */
 };
-/* the eight sprites, then the line's pieces (spr_cut); a mask of what a line shows has a bit for each entry
- * (an int that is shifted down to 0: SPR_NP is at most 31) */
+/* the eight sprites, then the line's pieces (spr_cut); a mask of what a line shows has a bit for each sprite,
+ * and bit 8 for the pieces, spr_pn of them */
 #define S ((struct spr *)(void *)spr_ent)
 static int fwb;                       /* bytes per DMA data word (FMODE bits 3-2) from the copper's last FMODE on */
 u8 spr_arm;                           /* chip.c: sprites armed by CPU writes (bit n = sprite n) */
@@ -86,8 +87,12 @@ u32 *spr_ent;                         /* S and behind it cxw (Collisions on dema
 typedef char spr_ent_size[sizeof(struct spr) * SPR_NP + CX_N * 16 == SPR_ENT * 4 ? 1 : -1];
 u8 *spr_cq;                           /* the lines kept (Collisions on demand), spr_cqm bytes (vecs.c rnd_alloc) */
 int spr_cqm;
-u8 spr_c4;                            /* BPLCON4's sprite banks at the place on the line that vecs_render or line_spr has come to */
-static int spr_np = 8;                /* entries in use while a line's moves are gone through */
+static int spr_np = 8, spr_pn;        /* entries in use while a line's moves are gone through; the line's pieces */
+#define SPR_ALL(s, m) for (s = S; s < &S[(m) >> 8 ? 8 + spr_pn : 8]; s++) if (s >= &S[8] || (m) >> (s - S) & 1)      /* each entry of the mask m */
+/* the pairs' attach bits as they change within the line (spr_cut) */
+struct spr_at spr_at[SPR_AT];
+int spr_atn;
+u16 spr_atm;
 u16 spr_clx;                          /* collisions found in the frame being rendered */
 u16 *spr_clxp = &spr_clx;
 u16 *spr_sv;                          /* MAXW + 64 per playfield pixel: the sprite in front (spr_pixels, spr_ecs_shres), 0 between
@@ -158,7 +163,7 @@ void spr_frame(const u16 *r, u32 arm)
 	spr_fmode(r[0x1FC >> 1]);
 	i = chip_ecs ? r[0x1DC >> 1] : chip_ntsc ? 0 : 0x0020;                /* BEAMCON0, as vecs.c beam_set */
 	vbe = i & 0x1000 ? r[0x1CE >> 1] & 0x7FF : i & 0x0020 ? 25 : 20;
-	spr_clx = 0; late_m = 0; spr_c4 = (u8)r[0x10C >> 1];
+	spr_clx = 0; late_m = 0;
 	spr_pgn = 0;
 	spr_cqn = spr_cqp = 0;                /* the last frame's kept lines: not read, dropped (Collisions on demand) */
 	for (n = 0; n < 8; n++) {
@@ -236,7 +241,7 @@ static __attribute__((noinline, optimize("Os"))) void spr_piece(struct spr *s, i
 		spr_over(s);
 		spr_np++;
 		for (d = (u32 *)(void *)e; d < (u32 *)(void *)(e + 1); ) *d++ = *q++;
-		e->t = 0; e->dma = spr_c4;
+		e->t = 0;
 		e->ctl = (u16)((s->ctl & ~0x80) | (S[s->n | 1].ctl & 0x80));      /* the pair attached or not: both pieces have it */
 	}
 	s->t = (u16)t;
@@ -244,17 +249,23 @@ static __attribute__((noinline, optimize("Os"))) void spr_piece(struct spr *s, i
 __attribute__((optimize("Os"))) void spr_cut(u16 reg, u16 v, int p)
 {
 	struct spr *s = &S[(reg >> 3) & 7];
-	if ((reg & 0xE) == 0xA && (s->ctl ^ v) & 0x80) spr_piece(s - 1, p + 2);      /* the pair's attach bit moved: the even sprite as well */
+	int k = 0, i;
+	if ((reg & 0xE) == 0xA && (s->ctl ^ v) & 0x80) { spr_piece(s - 1, p + 2); k = 1; }     /* the pair's attach bit moved: the even sprite as well */
 	spr_piece(s, p + 2 - (s->armed && (reg & 4)));
+	if (k) for (i = 0; i < 4; i++) k |= (S[2 * i + 1].ctl & 0x80) ? 2 << i : 0;
 	spr_move(reg, v);
+	if (!k) return;
+	if (!spr_atn) spr_atm = (u16)(k >> 1);
+	if (spr_atn < SPR_AT) spr_atn++;
+	spr_at[spr_atn - 1].p = (s16)p; spr_at[spr_atn - 1].m = (u16)(k >> 1 ^ 1 << (s->n >> 1));
 }
-/* BPLCON4 moved within the line, the beam at p as in spr_cut: a sprite met before keeps the banks it had (Shaq Fu: a portrait at each side,
- * another bank for each). Not modelled: the part behind the move of one that shows then */
-__attribute__((optimize("Os"))) void spr_bank(u16 v, int p)
+/* a move within the line of SPRxCTL that changes its pair's attach bit */
+__attribute__((optimize("Os"))) int spr_attd(u16 reg, u16 v) { return (reg & 0xE) == 0xA && ((S[(reg >> 3) & 7].ctl ^ v) & 0x80); }
+/* the pairs' attach bits: m */
+__attribute__((optimize("Os"))) void spr_attach(int m)
 {
 	struct spr *s;
-	for (s = S; s < &S[8]; s++) spr_piece(s, p - 1);
-	spr_c4 = (u8)v;
+	for (s = &S[1]; s < &S[8 + spr_pn]; s++) if (s >= &S[8] || (s->n & 1)) s->ctl = (u16)((s->ctl & ~0x80) | (m >> (s->n >> 1) & 1) << 7);
 }
 /* the line's moves done: the entries it shows, the armed sprites without those whose position the beam had passed when
  * they last changed, and the pieces */
@@ -267,8 +278,8 @@ __attribute__((optimize("Os"))) int spr_cut_end(void)
 		if (s->armed && spr_h(s) >= s->t) { m |= 1; if (s->t) spr_over(s); }
 		s->t = 0;
 	}
-	while (spr_np > 8) m |= 1 << --spr_np;
-	return m;
+	spr_pn = spr_np - 8; spr_np = 8;
+	return m | (spr_pn != 0) << 8;
 }
 
 /* sprite DMA of line y for the sprites below on (DMACON, the bitplane fetch: vecs.c vecs_render). Returns the armed sprites (bit n)
@@ -360,8 +371,7 @@ u32 spr_sig(int m)
 	int i;
 	const struct spr *s;
 	spr_fr = 0;
-	for (s = S; m; s++, m >>= 1) {
-		if (!(m & 1)) continue;
+	SPR_ALL(s, m) {
 		spr_fr |= (u8)s->ctl;
 		h = sig_add(h, ((u32)s->n << 28) ^ ((u32)s->pos << 8) ^ (s->ctl & 0xFF) ^ ((u32)s->wb << 24) ^ ((u32)s->t << 12));
 		if (s->wb == 2) h = sig_add(h, ((u32)*(const u16 *)(const void *)s->a << 16) | *(const u16 *)(const void *)s->b);
@@ -395,14 +405,13 @@ int spr_pixels(int m, const u8 *L, int w, int g0, int g1, int x0, int res, int p
 	 * an attached pair's two add their bits. Each from its last pixel to its first: of several in one playfield pixel
 	 * the first one's colour stays; of an attached pair the first with a bit of either */
 	for (n = 7; n >= 0; n--) {
-		int i = m >> 8 ? SPR_NP - 1 : n;
+		int i = m >> 8 ? 7 + spr_pn : n;
 		for (; i >= 0; i = i > 8 ? i - 1 : i == n ? -1 : n) {
 			const struct spr *s = &S[i];
 			const int att = (i < 8 ? S[n | 1].ctl : s->ctl) & 0x80, sc = att && (n & 1) ? 2 : 0;
-			const u32 bk = i < 8 || !chip_aga ? con4 : s->dma;
-			const u32 base = ((u32)n + 1) << 8 | ((att || (n & 1) ? (bk & 15) << 4 : bk & 0xF0) + (u32)(att ? 0 : 2 * (n & 6)));
+			const u32 base = ((u32)n + 1) << 8 | ((att || (n & 1) ? (con4 & 15u) << 4 : con4 & 0xF0u) + (u32)(att ? 0 : 2 * (n & 6)));
 			int a, b, by, end;
-			if (!((m >> i) & 1) || s->n != n) continue;
+			if ((i < 8 && !((m >> i) & 1)) || s->n != n) continue;
 			a = spr_x(s, n, x0, pw);
 			end = s->t ? a + s->t : 0x7FFF;                  /* cut off where the sprite was placed anew */
 			by = s->wb; a += by * 8 * pw;
@@ -500,9 +509,9 @@ int spr_ecs_shres(int m, u8 *L, int w, int g0, int g1, int x0, u16 con2, u16 *px
 	int n, k, hmin = MAXW, hmax = -1, nh = w >> 1, cnt = 0, p2 = (con2 >> 3) & 7;
 	u8 vis = (u8)(p2 >= 2 ? 0xFF : p2 ? 0x0F : 0);
 	int att0 = (S[1].ctl & 0x80) != 0, att1 = (S[3].ctl & 0x80) != 0;
-	for (const struct spr *s = S; m; s++, m >>= 1) {
+	const struct spr *s;
+	SPR_ALL(s, m) {
 		int h, b, bits, end, hw = (n = s->n) < 4 ? 1 : 2;           /* halves of a lores pixel per sprite pixel */
-		if (!(m & 1)) continue;
 		h = ((((s->pos & 0xFF) << 1) | (s->ctl & 1)) << 2) - x0;
 		h = (h >> 1) + (n < 4 && (s->ctl & 0x10) ? 1 : 0);
 		bits = s->wb * 8;
@@ -726,10 +735,10 @@ __attribute__((optimize("Os"))) struct cx *spr_later(int m, int w, int g0, int g
 	q->np = (u8)(z - (u32 *)(void *)(q + 1));
 	q->ns = 0;
 	x = (int)(clx >> 28);                                 /* ENSP7, 5, 3, 1 */
-	for (s = S; m; s++, m >>= 1) {
+	SPR_ALL(s, m) {
 		const u32 *sa = (const u32 *)(const void *)s->a, *sb = (const u32 *)(const void *)s->b;
 		u32 v;
-		if (!(m & 1) || ((s->n & 1) && !((x >> (s->n >> 1)) & 1))) continue;
+		if ((s->n & 1) && !((x >> (s->n >> 1)) & 1)) continue;
 		if (s->wb == 2) { v = z[2] = (*sa | *sb) & 0xFFFF0000u; }
 		else { v = z[2] = *sa | *sb; if (s->wb == 8) v |= z[3] = sa[1] | sb[1]; }
 		if (!v) continue;
