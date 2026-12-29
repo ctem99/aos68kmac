@@ -21,15 +21,15 @@
 #include <exec/interrupts.h>
 #include <libraries/gadtools.h>
 #include "macprog.h"
+#include "settings.h"
 void mac_name_to_latin(const u8 *s, int n, char *out, int max);
 #define intui(o, d0, d1, a0, a1)  lc(IntuitionBase, o, d0, d1, 0, 0, a0, a1, 0, 0)
 #define gt(o, a0, a1, a2)         lc(GadTools, o, 0, 0, 0, 0, a0, a1, a2, 0)
 #define RAM(p) ((p) - ram_base < ram_size && !((p) & 1))
 static void *GadTools; static u32 vi; static struct Screen *scr;
-u8 names_on = 1;                          /* the menu names stand in the screen's bar, and the left button opens them there */
 #define STRIPS 16
 #define MAXN   700                        /* titles, items and items below them, of one process */
-static struct strip { u32 zone, list, sum, marks; struct Menu *m; struct NewMenu *nm; char bar[160], name[34]; } strips[STRIPS];       /* marks: menus (by their place) that had a marked item */
+static struct strip { u32 zone, list, sum, marks; struct Menu *m; struct NewMenu *nm; char bar[160], name[34]; u8 names; } strips[STRIPS];       /* marks: menus (by their place) that had a marked item */
 #define ROOM(n) ((n) * (sizeof(struct NewMenu) + 40))
 static struct Window *act; static struct strip *act_s;
 enum { M_IDLE, M_ASKED, M_REDO, M_OPEN, M_PICKED };
@@ -40,7 +40,8 @@ static volatile u8 waits, have; static volatile u32 result;               /* Men
 extern u16 mp_menus[], mt_SystemMenu[];
 static const u16 patched[] = { 0xA93D, 0xA80B }; static u32 old[2];
 volatile u8 popup;                        /* PopUpMenuSelect runs: what it draws outside the windows is shown (windows.c) */
-void menus_idle(void) { tool_patch(patched, 2, mp_menus, old); }
+static struct strip *strip_of(u32 zone, int make);
+void menus_idle(void) { struct strip *s = strip_of(ML(0x2AA), 0); if (s) s->names = !setting_here(SET_MENUS); tool_patch(patched, 2, mp_menus, old); }
 void menus_gate(struct gate *g)
 {
 	u32 sp = g->r[15], r, i;
@@ -132,7 +133,8 @@ static u32 text_len(const char *t, u32 n) { return lc(GfxBase, -54, n, 0, 0, 0, 
 static void bar_make(struct strip *s)
 {
 	struct Menu *m; u32 max, n, i, gap, room = scr->Width - 40;
-	for (max = 32, gap = 2; ; gap = 1, max -= 2) {
+	gap = text_len(" ", 1); gap = gap ? (15 + gap) / gap : 2;                /* 16 pixels between two names */
+	for (max = 32; ; gap = 1, max -= 2) {
 		for (n = 0, m = s->m; m; m = m->NextMenu) {
 			for (i = 0; m->MenuName[i] && i < max && n < sizeof s->bar - 3; i++) s->bar[n++] = m->MenuName[i];
 			if (m->NextMenu) for (i = 0; i < gap && n < sizeof s->bar - 1; i++) s->bar[n++] = ' ';
@@ -162,7 +164,7 @@ static int strip_make(struct strip *s)
 	for (k = 0; (m = menu_at(s->list, 0, k)); k++) if (shown(m)) { entry(NM_TITLE, (u8 *)m + 14, 0, L(m + 10) & 1 ? 0 : NM_MENUDISABLED, (u32)W(m) << 16); items(s->list, m, NM_ITEM, s->marks >> (k & 31) & 1); }
 	np[nn].nm_Type = NM_END;
 	if (!nn || !(s->m = (void *)gt(-48, (u32)np, 0, 0)) || !(gt(-66, (u32)s->m, vi, (u32)t) & 0xFFFF)) { mlog("menus: %d entries, no strip\n", nn); strip_free(s); return 0; }       /* CreateMenusA, LayoutMenusA */
-	if (names_on) { mlog("menus: first menu at %d, width %d; bar %d, %d\n", s->m->LeftEdge, s->m->Width, scr->BarHBorder, scr->MenuHBorder); bar_make(s); }
+	if (s->names) bar_make(s);
 	return 1;
 }
 /* marks and enabled items as the Mac has them now; 1: something was different. set 0: only looked at */
@@ -196,7 +198,7 @@ static void verify(struct Window *a, int on)
 	for (q = (void *)port->mp_MsgList.lh_Head; (n = (void *)q->mn_Node.ln_Succ); q = n) if (((struct IntuiMessage *)q)->Class == IDCMP_MENUVERIFY) { exec(-252, 0, 0, 0, (u32)q); reply((void *)q, 1); }
 	exec(-138, 0, 0, 0, 0);
 }
-static void bar_set(struct strip *s, struct Window *a) { if (names_on && s->bar[0]) lc(IntuitionBase, -276, 0, 0, 0, 0, (u32)a, ~0u, (u32)s->bar, 0); }        /* SetWindowTitles */
+static void bar_set(struct strip *s, struct Window *a) { if (s->names && s->bar[0]) lc(IntuitionBase, -276, 0, 0, 0, 0, (u32)a, ~0u, (u32)s->bar, 0); }        /* SetWindowTitles */
 static void each(struct strip *s, int on)     /* the strip off or on all windows of its process */
 {
 	struct Window *a; u32 i;
@@ -211,7 +213,7 @@ static struct strip *strip_of(u32 zone, int make)
 	u32 i; struct strip *f = 0;
 	for (i = 0; i < STRIPS; i++) if (strips[i].zone == zone) return &strips[i]; else if (!strips[i].zone && !f) f = &strips[i];
 	if (!make || !f) return 0;
-	f->zone = zone; f->name[0] = 0; f->list = f->sum = f->marks = 0;
+	f->zone = zone; f->name[0] = 0; f->names = 1; f->list = f->sum = f->marks = 0;
 	return f;
 }
 /* windows.c has read the process that runs: the handle of its menu list, its name. A process that has ended: 0 */
@@ -303,7 +305,7 @@ extern u16 mp_input[];
 static int on_name(void)
 {
 	struct IntuitionBase *ib = IntuitionBase; struct Window *w; struct Menu *m; s32 x = scr->MouseX, y = scr->MouseY;
-	if (!act_s || !act_s->m || ib->ActiveWindow != act || ib->FirstScreen != scr || !act->MenuStrip || y < 0 || y > scr->BarHeight) return 0;
+	if (!act_s || !act_s->m || !act_s->names || ib->ActiveWindow != act || ib->FirstScreen != scr || !act->MenuStrip || y < 0 || y > scr->BarHeight) return 0;
 	for (w = scr->FirstWindow; w; w = w->NextWindow) if (!(w->Flags & WFLG_BACKDROP) && x >= w->LeftEdge && x < w->LeftEdge + w->Width && y >= w->TopEdge && y < w->TopEdge + w->Height) return 0;      /* a window over the bar */
 	x -= scr->BarHBorder;
 	for (m = act_s->m; m; m = m->NextMenu) if (x >= m->LeftEdge - 4 && x < m->LeftEdge + m->Width) return 1;
@@ -334,7 +336,7 @@ int menus_open(struct Screen *s)
 {
 	scr = s;
 	if (!(GadTools = (void *)exec(-552, 39, 0, 0, (u32)"gadtools.library")) || !(vi = gt(-126, (u32)s, 0, 0))) return 0;      /* GetVisualInfoA */
-	if (names_on && input_open()) { hand.is_Node.ln_Type = NT_INTERRUPT; hand.is_Node.ln_Pri = 60; hand.is_Node.ln_Name = "OpenMacProgram"; hand.is_Code = (void (*)())mp_input; handler(9); hand_on = 1; }
+	if (input_open()) { hand.is_Node.ln_Type = NT_INTERRUPT; hand.is_Node.ln_Pri = 60; hand.is_Node.ln_Name = "OpenMacProgram"; hand.is_Code = (void (*)())mp_input; handler(9); hand_on = 1; }
 	return 1;
 }
 void menus_close(void)

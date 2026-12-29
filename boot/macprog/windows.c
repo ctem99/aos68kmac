@@ -19,6 +19,7 @@
 #include <graphics/layers.h>
 #include <graphics/view.h>
 #include "macprog.h"
+#include "settings.h"
 void mac_name_to_latin(const u8 *s, int n, char *out, int max);
 u32 lcr(void *base, s32 lvo, const u32 *r);
 #define intui(o, d0, d1, a0, a1)  lc(IntuitionBase, o, d0, d1, 0, 0, a0, a1, 0, 0)
@@ -39,7 +40,7 @@ struct mw {                               /* a window of the Mac's: as read (w: 
 	char title[64], shown[64];
 };
 static struct mw win[WINS]; static struct mw *ord[WINS]; static u32 n_ord;          /* ord: from the front to the back, the Mac's order */
-static struct proc { u32 zone, stamp, n, dead, w[WINS]; } proc[PROCS]; static u32 stamp;   /* a process's windows, from the front */
+static struct proc { u8 mac_arrow; u32 zone, stamp, n, dead, w[WINS]; } proc[PROCS]; static u32 stamp;   /* a process's windows, from the front */
 static struct Screen *scr; static struct MsgPort *port;
 static void *P96; static u32 planes, deep;
 static s32 ox, bl, bt, by, br, bb, bg;    /* the Amiga's x of the Mac's 0; the frame: left, top with and without a title, right, bottom, bottom with a sizing gadget */
@@ -92,7 +93,8 @@ static void def_look(u32 i)               /* again when the Mac OS has read it a
 }
 void windows_def(u32 i, u32 h) { static const u16 t_HNoPurge[] = { 0xA04A, 0x4E75 }; if (win_on && i < 2) { defs[i] = h; mac_trap(t_HNoPurge, h, 0); def_look(i); } }
 #define ROUND 16                          /* 'WDEF' 1, rDocProc: a title bar and round corners, whose size is the variant */
-static int titled(u32 var) { return !(var & ~12u) || var == 5 || var >= ROUND; }         /* documentProc 0, noGrow 4, zoom 8, both 12; movableDBoxProc 5 */
+#define NOT_OURS 0x7F                     /* the Mac's own frame is wished for the program */
+static int titled(u32 var) { return var != NOT_OURS && ( !(var & ~12u) || var == 5 || var >= ROUND); }         /* documentProc 0, noGrow 4, zoom 8, both 12; movableDBoxProc 5 */
 static int framed(u32 var) { return titled(var) || var == 1 || var == 3; }           /* dBoxProc, altDBoxProc: the Amiga's border without a title */
 static void read_rect(u32 rgn, struct rect *r) { u32 p = ML(rgn); r->t = MW(p + 2); r->l = MW(p + 4); r->b = MW(p + 6); r->r = MW(p + 8); }
 static struct want *asked(u32 w) { struct want *q = &wants[wa_out & 7]; return wa_t && wa_in != wa_out && q->w == w ? q : 0; }
@@ -100,7 +102,8 @@ static void wdef(struct gate *g, u32 which)
 {
 	u32 sp = g->r[15], param = ML(sp + 4), msg = MW(sp + 8), w = ML(sp + 10), var = MW(sp + 14) + which * ROUND, i, v = 0, wdef_old = ML(defs[which]) + def_old[which]; struct rect c; static struct rect s; struct want *q;
 	for (i = 0; i < n_kind && kind[i].w != w; i++) ;
-	if (i < WINS) { kind[i].w = w; kind[i].var = var; if (i == n_kind) n_kind++; }
+	if (i == n_kind && i < WINS) { kind[i].w = w; kind[i].var = setting_here(SET_FRAMES) ? NOT_OURS : var; n_kind++; }
+	if (i < WINS && kind[i].var == NOT_OURS) var = NOT_OURS;
 	if (msg == 4 && i < n_kind) kind[i] = kind[--n_kind];                    /* wDispose */
 	g->pc = wdef_old;
 	if (!framed(var) || msg > 2) return;
@@ -134,7 +137,7 @@ static void wdef(struct gate *g, u32 which)
 static void select_window(u32 w) { mac_tool(mt_SelectWindow, "l", &w, 0); }
 static void move_window(u32 w, s32 h, s32 v, int first) { u32 a[4] = { w, h, v, first }; mac_tool(mt_MoveWindow, "lwwb", a, 0); }
 /* the pointer: the program's shape is kept for the Amiga's, the Mac draws an empty one */
-static u8 shapes[PROCS + 1][68]; static volatile u8 shape_new;            /* of each process; the one in front shows its own */ static const u8 empty[68];
+static u8 the_arrow[64], shapes[PROCS + 1][68]; static volatile u8 shape_new;            /* of each process; the one in front shows its own */ static const u8 empty[68];
 static void take_shape(u32 a, u32 hot) { u32 i, k; u8 *s; for (k = 0; k < PROCS && proc[k].zone != ML(0x2AA); k++) ; s = shapes[k]; for (i = 0; i < 64; i++) s[i] = MB(a + i); for (i = 0; i < 4; i++) s[64 + i] = MB(hot + i); shape_new = 1; }
 void windows_gate(struct gate *g)
 {
@@ -163,7 +166,7 @@ void windows_gate(struct gate *g)
 	case 3: if ((q = asked(ML(sp + 8))) && q->kind == W_CLOSE) { wa_done = 1; tool_answer(g, 8, 2, 0x0100); } return;       /* TrackGoAway (theWindow, thePt): Boolean */
 	case 4: if ((q = asked(ML(sp + 10))) && q->kind == W_ZOOM) { wa_done = 1; tool_answer(g, 10, 2, 0x0100); } return;      /* TrackBox (theWindow, thePt, partCode): Boolean */
 	case 5: if (ML(sp + 4) != (u32)empty) { take_shape(ML(sp + 4), ML(sp + 4) + 64); ML(sp + 4) = (u32)empty; } return;   /* SetCursor (crsr) */
-	case 6: { u32 a = ML(ML(g->r[13])) - 108; take_shape(a, a + 64); return; }                                           /* InitCursor: QuickDraw's arrow, 108 bytes before thePort */
+	case 6: { u32 a = ML(ML(g->r[13])) - 108; take_shape(a, a + 64); for (n = 0; n < 64; n++) the_arrow[n] = MB(a + n); return; }          /* InitCursor: QuickDraw's arrow, 108 bytes before thePort */
 	case 7: { u32 a = ML(ML(sp + 4)); take_shape(a + 20, a + 84); return; }                                              /* SetCCursor (cCrsr): crsr1Data, crsrMask, crsrHotSpot */
 	case 8: { u32 i; for (i = 0; i < PROCS; i++) if (proc[i].zone == ML(0x2AA)) proc[i].n = 0; return; }                  /* ExitToShell */
 	}
@@ -173,6 +176,7 @@ void windows_idle(void)
 {
 	u32 i; extern u16 mt_SetCursor[]; static u32 a5, next_t;
 	if (!win_on || mp_srh & 7 || !MB(0x910) || MB(0x910) > 31 || (ML(0x904) == a5 && (s32)(ML(0x16A) - next_t) < 0)) return;       /* CurApName, CurrentA5, Ticks */
+	if (ML(0x904) != a5) for (i = 0; i < PROCS; i++) if (proc[i].zone == ML(0x2AA)) proc[i].mac_arrow = setting_here(SET_POINTER);
 	a5 = ML(0x904); next_t = ML(0x16A) + 15;
 	def_look(0); def_look(1);
 	tool_patch(patched, PATCHES, mp_wins, old); menus_idle();
@@ -436,10 +440,11 @@ static void close_window(struct mw *m)
 	intui(-72, 0, 0, (u32)a, 0); m->a = 0; fresh = 2;
 }
 /* the pointer's shape: the Mac's black is the Amiga pointer's dark colour, its white the light one */
-static u16 *sprite; static u8 blank; static u32 pobj;
+static u16 *sprite; static u8 blank, arrow; static u32 pobj;
 static void pointer_to(struct Window *a)
 {
 	struct TagItem t[] = { { WA_Pointer, pobj }, { TAG_DONE, 0 } };
+	t[0].ti_Data = arrow ? 0 : pobj;          /* 0: the user's own */
 	if (pobj) intui(-816, 0, 0, (u32)a, (u32)t);                              /* SetWindowPointerA */
 }
 static void pointer(void)
@@ -451,6 +456,8 @@ static void pointer(void)
 	shape_new = 0; blank = b; was = f; shape = shapes[f];
 	for (i = k = 0; i < 64; i++) k |= shape[i];
 	if (!k) return;                           /* none yet */
+	arrow = !b && f < PROCS && !proc[f].mac_arrow;
+	for (i = 0; arrow && i < 64; i++) if (shape[i] != the_arrow[i]) arrow = 0;
 	for (i = 0; i < 16; i++) {
 		u32 d = W(shape + i * 2), k = W(shape + 32 + i * 2);
 		sprite[i] = b ? 0 : k & ~d; sprite[16 + i] = b ? 0 : k | d;
@@ -535,7 +542,7 @@ static void ask(void)
 	if (wa_t || wa_in == wa_out || down) return;
 	q = &wants[wa_out & 7]; m = mw_of(q->w); x = q->x; y = q->y;
 	if (!m || (q->kind == W_ACT && m->hil) || !spot(m, &x, &y)) { if (m && !m->hil) mlog("windows: no visible place of %x\n", m->w); if (m) m->ask = 0; wa_out++; return; }
-	wa_done = 0; wa_t = 90;
+	wa_done = 0; wa_t = q->kind == W_CLOSE || q->kind == W_ZOOM ? 600 : 90;       /* a program that is busy takes the click later */
 	mlog("windows: %d of %x at %d,%d\n", q->kind, q->w, x, y);
 	windows_click(x, y);
 }
@@ -610,8 +617,8 @@ void windows_show(void) { focus = 1; front = 0; }
 /* ---- which screen, how large the Mac's is */
 int windows_open(void)
 {
-	struct Screen *s; struct DrawInfo *di; struct Image *im; char v[8]; u32 id, var[11] = { 0, (u32)"MacPrograms/Screen", (u32)v, 7 };
-	if (((struct Library *)GfxBase)->lib_Version < 39 || (s32)lcr(DOSBase, -906, var) >= 0) return 0;           /* GetVar: a screen of its own is asked for */
+	struct Screen *s; struct DrawInfo *di; struct Image *im; u32 id;
+	if (((struct Library *)GfxBase)->lib_Version < 39 || setting(SET_WINDOWS)) return 0;
 	if (!(s = (void *)intui(-510, 0, 0, 0, 0))) return 0;                             /* LockPubScreen: the default one */
 	scr = s; id = gfx(-792, 0, 0, (u32)&s->ViewPort, 0);
 	planes = gfx(-960, 0, 4, (u32)s->RastPort.BitMap, 0);                              /* GetBitMapAttr, BMA_DEPTH */
