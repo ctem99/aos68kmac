@@ -13,7 +13,7 @@
 #include "journalw.h"
 struct vol vols[VOLS];
 u32 disk_n, disk_bytes, layer_n;
-static struct MsgPort *port;
+static struct MsgPort *port; static u32 window;
 
 /* ---- blocks in memory: those of the layers, and those on their way into Documents ---- */
 struct ent { struct ent *next, *later; u32 key, pos, next_pos, *d; u8 fresh, cover; };   /* pos: the block's place in the layer's file, 0 none; fresh: since the last point */
@@ -233,7 +233,8 @@ static int layer_make(u32 v)
 	l = docs_free() / 64; if (l < 2048 || v) l = 2048; if (l > 8192) l = 8192;      /* the start volume's: a 64th of what is free, 1 to 4 MB; another's: 1 MB */
 	layer_name(&s->j, ".1");
 	dos(-192, (u32)now, 0, 0); s->j.gen = s->j.id ^ now[0] << 24 ^ now[1] << 13 ^ now[2]; s->j.era = 0; s->j.base = s->base; s->j.user = s->user;
-	if (jr_make(&s->j, l)) { s->j.fh = 0; s->lost = 1; mlog("disk: no file %s: the layer is in memory alone\n", s->j.name); return 1; }
+	while (l >= 256 && jr_make(&s->j, l)) l = l > 2048 ? 2048 : l / 2;
+	if (l < 256) { s->j.fh = 0; s->lost = 1; mlog("disk: no file %s: the layer is in memory alone\n", s->j.name); return 1; }
 	return 0;
 }
 /* the fresh blocks of a volume into its file, in the order they came */
@@ -445,6 +446,8 @@ static void others(void)
 static const char *disk_open(const struct args *a)
 {
 	u32 v, i;
+	/* pr_WindowPtr: a full or write-protected disk is an answer here, not DOS's requester, behind which the Mac OS would stand still */
+	i = exec(-294, 0, 0, 0, 0); if (!window) { window = L(i + 184) + 1; if (!window) window = 1; L(i + 184) = ~0u; }
 	if (!(port = (void *)exec(-666, 0, 0, 0, 0)) || !(gb = (u32 *)AllocMem(JR_BUF, 1))) return "There is not enough free memory.";
 	i = exec(-216, 0, 0, 0, 0) >> 20;                        /* the Mac's own memory comes after this (main.c) */
 	for (lines = i > 24 ? 32 : i > 12 ? 16 : 8; lines >= 4 && !(line_mem = (u32 *)AllocMem(lines * LINE * 512, 1)); lines /= 2) ;
@@ -494,6 +497,7 @@ static void disk_close(void)
 	if (gb) FreeMem(gb, JR_BUF);
 	if (port) exec(-672, 0, 0, (u32)port, 0);
 	lines = 0; gb = 0; port = 0;
+	if (window) { L(exec(-294, 0, 0, 0, 0) + 184) = window - 1; window = 0; }
 }
 static int disk_forget(void)
 {
