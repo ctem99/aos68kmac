@@ -30,7 +30,9 @@ struct family { u8 bits[256], px[1024]; u8 depth; };
 #define MASK 128                         /* the mask's place in bits */
 
 struct app { u32 creator, dir, id, date; char key[32]; };      /* date: the Mac's creation date */
-struct kept { u32 creator, ftype, age; struct family f; };     /* what a program gives a type of its documents */
+/* The picture as it stands in an icon file: the two planes, and the FORM ICON of len bytes */
+struct drawn { u8 planes[256]; u32 len; u8 form[1840]; };
+struct kept { u32 creator, ftype, age; struct drawn d; };      /* what a program gives a type of its documents */
 #define NKEPT 12
 struct icons {
 	struct app *apps;                    /* one for each creator */
@@ -63,6 +65,68 @@ void icon_ent(struct ent *e)
 	e->size = ICON_SIZE; e->rsize = 0;
 	e->prot = 0; e->ftype = e->fcreator = 0; e->hasmeta = 0;
 	e->comment[0] = 0;
+}
+
+/* ---- the directory listed last ---- */
+
+/* The files whose icon files a listing showed: Workbench opens those next, and finds them here without a search of the catalog. shown: the
+ * name in the listing, which is not the file's own where icon.library cannot open so long a name (vfs.c list_icons); both the file
+ * and its icon file are found by it. Past SEEN_MAX only files with such a name are kept. Any change on the volume drops it. */
+#define SEEN_MAX 128
+struct seen { u32 dir, n, room, next; struct { struct ent e; char shown[ICON_NAME + 1]; } *a; };      /* next: behind the one found last */
+
+void seen_drop(struct vol *v)
+{
+	if (v->seen) { free(v->seen->a); free(v->seen); v->seen = 0; }
+}
+
+int seen_new(struct vol *v, u32 dir)
+{
+	seen_drop(v);
+	if (!(v->seen = calloc(1, sizeof *v->seen))) return E_NOMEM;
+	v->seen->dir = dir;
+	return 0;
+}
+
+/* shown: 0 = the file's own name. Without memory for one with a name of its own the listing fails (E_NOMEM) */
+int seen_add(struct vol *v, const struct ent *e, const char *shown)
+{
+	struct seen *s = v->seen;
+	if (!shown && s->n >= SEEN_MAX) return 0;
+	if (s->n == s->room) {
+		void *a = realloc(s->a, (s->room + 32) * sizeof *s->a);
+		if (!a) return shown ? E_NOMEM : 0;
+		s->a = a; s->room += 32;
+	}
+	s->a[s->n].e = *e;
+	strcpy(s->a[s->n].shown, shown ? shown : "");
+	s->n++;
+	return 0;
+}
+
+/* Whether a listing has shown the name for another file already, or, with e, the file or icon file of the name; a file is
+ * found here only by a name that is not its own. E_NODIR: another directory was listed last */
+int seen_find(struct vol *v, u32 dir, const char *name, struct ent *e)
+{
+	struct seen *s = v->seen;
+	char base[108];
+	int len = (int)strlen(name), info = len > 5 && ci_eq(name + len - 5, INFO);
+	u32 i, k;
+	if (!s || s->dir != dir) return E_NODIR;
+	strcpy(base, name);
+	if (info) base[len - 5] = 0;
+	for (k = 0; k < s->n; k++) {
+		const char *shown;
+		i = (s->next + k) % s->n;
+		shown = s->a[i].shown;
+		if (!(shown[0] && ci_eq(base, shown)) && !(info && ci_eq(base, s->a[i].e.name))) continue;
+		if (!e) return 0;
+		s->next = i;
+		*e = s->a[i].e;
+		if (info) { v->base = *e; strcpy(e->name, base); icon_ent(e); }
+		return 0;
+	}
+	return E_NOTFOUND;
 }
 
 /* ---- resources ---- */
@@ -358,34 +422,6 @@ static void plain(struct family *f, int app)
 	}
 }
 
-static void picture(struct vol *v, struct node *n, const struct ent *e, struct family *f)
-{
-	struct icons *ic;
-	struct rfork r;
-	int i, slot = 0, err = E_NOTFOUND, own = e->ftype == APPL || (e->fflags & FLAG_BUNDLE);
-	if (e->rsize && ((e->fflags & FLAG_CUSTOM) || own) && !rf_open(&r, v, n->parent->id, n->id, n->key)) {
-		if (e->fflags & FLAG_CUSTOM) err = family_load(&r, CUSTOM_ID, f);
-		if (err && own) err = bundle_family(&r, e->fcreator, e->ftype, f);
-		rf_close(&r);
-	}
-	if (!err) return;
-	plain(f, e->ftype == APPL);
-	if (e->ftype == APPL || (!v->icons && !(v->icons = calloc(1, sizeof *v->icons)))) return;
-	ic = v->icons;
-	for (i = 0; i < NKEPT; i++) {
-		struct kept *k = ic->kept[i];
-		if (k && k->creator == e->fcreator && k->ftype == e->ftype) { k->age = ++ic->age; *f = k->f; return; }
-		if (ic->kept[slot] && (!k || k->age < ic->kept[slot]->age)) slot = i;
-	}
-	if (!program(v, ic, e->fcreator, &r)) {
-		if (bundle_family(&r, e->fcreator, e->ftype, f)) plain(f, 0);
-		rf_close(&r);
-	}
-	if (!ic->kept[slot] && !(ic->kept[slot] = malloc(sizeof *ic->kept[slot]))) return;
-	ic->kept[slot]->creator = e->fcreator; ic->kept[slot]->ftype = e->ftype; ic->kept[slot]->age = ++ic->age;
-	ic->kept[slot]->f = *f;
-}
-
 /* The Mac's standard colours of 4 and 8 bits ('clut' 4 and 8 in the ROM): white first, black last; 8 bits: a cube of 6 values each, then ten
  * reds, greens, blues and greys */
 static u32 colour(int depth, u32 i)
@@ -405,15 +441,51 @@ static u32 colour(int depth, u32 i)
 
 /* ---- the icon file ---- */
 
+/* The picture as an icon file has it: two planes for the Workbench's four pens (1 black, 2 white), and an IFF FORM ICON, which icon.library reads
+ * from version 44 on, in the Mac's colours */
+static void draw(struct drawn *d, const struct family *f)
+{
+	u8 used[256], *form = d->form, *img = form + 26, *px = img + 18, *pal = px + 1024;
+	u32 i, n = 0;
+	memset(d, 0, sizeof *d);
+	for (i = 0; i < 128; i++) {
+		d->planes[i] = f->bits[i] & f->bits[MASK + i];
+		d->planes[128 + i] = f->bits[MASK + i] & (u8)~f->bits[i];
+	}
+	/* colour 0 is the one that is not drawn; the others are those the picture uses */
+	pal[0] = pal[1] = pal[2] = 0xAA;
+	memset(used, 0, sizeof used);
+	for (i = 0; i < 1024; i++) {
+		u32 bit = 0x80 >> (i & 7), c, rgb;
+		if (!(f->bits[MASK + (i >> 3)] & bit)) continue;
+		c = f->depth == 1 ? (f->bits[i >> 3] & bit) != 0 : f->px[i];
+		if (!used[c] && n < 255) {
+			used[c] = (u8)++n;
+			rgb = colour(f->depth, c);
+			pal[3 * n] = (u8)(rgb >> 16); pal[3 * n + 1] = (u8)(rgb >> 8); pal[3 * n + 2] = (u8)rgb;
+		}
+		px[i] = used[c];
+	}
+	n = 3 * (n + 1);                                     /* bytes of the palette */
+	memcpy(form, "FORM", 4); memcpy(form + 8, "ICONFACE", 8); put32(form + 16, 6);
+	form[20] = form[21] = 31; form[22] = 1; form[23] = 0x11;      /* width and height less 1, no frame, square dots */
+	put16(form + 24, n - 1);                             /* the most bytes of a palette, less 1 */
+	memcpy(img, "IMAG", 4);
+	put32(img + 4, 10 + 1024 + n);
+	img[8] = 0; img[9] = (u8)(n / 3 - 1); img[10] = 3;   /* the transparent colour, colours less 1, transparent and with a palette */
+	img[13] = 8;                                         /* depth; picture and palette are stored as they are (formats 0) */
+	put16(img + 14, 1023); put16(img + 16, n - 1);
+	d->len = (26 + 8 + 10 + 1024 + n + 1) & ~1u;
+	put32(form + 4, d->len - 8);
+}
+
 /* struct DiskObject and struct Image as icon.library keeps them in a file (workbench/workbench.h, intuition/intuition.h: pointers only
- * tell whether something follows), then the picture in two planes for the Workbench's four pens, the default tool and the tool
- * type. After them an IFF FORM ICON, which icon.library reads from version 44 on: the picture in the Mac's colours. The rest up to
- * ICON_SIZE is 0. path: the file as AmigaDOS names it, for OpenMacProgram when the icon was copied elsewhere; "" = too long */
-static void icon_write(u8 *b, const struct family *f, const char *path)
+ * tell whether something follows), the planes, the default tool, the tool type, the FORM; 0 up to ICON_SIZE. path: the file as AmigaDOS names it,
+ * for OpenMacProgram when the icon was copied elsewhere; "" = too long */
+static void icon_write(u8 *b, const struct drawn *d, const char *path)
 {
 	static const char tool[] = "C:OpenMacProgram";
-	u8 used[256], *p, *form, *img, *px;
-	u32 i, n = 0;
+	u8 *p;
 	memset(b, 0, ICON_SIZE);
 	put16(b, 0xE310); put16(b + 2, 1);                   /* WB_DISKMAGIC, WB_DISKVERSION */
 	put16(b + 12, 32); put16(b + 14, 32);                /* the gadget from 4 on: Width, Height */
@@ -426,9 +498,8 @@ static void icon_write(u8 *b, const struct family *f, const char *path)
 	put32(b + 74, 65536);                                /* do_StackSize */
 	p = b + 78;
 	put16(p + 4, 32); put16(p + 6, 32); put16(p + 8, 2); put32(p + 10, 1); p[14] = 3;      /* Image: Width, Height, Depth, ImageData, PlanePick */
-	p += 20;
-	for (i = 0; i < 128; i++) { p[i] = f->bits[i] & f->bits[MASK + i]; p[128 + i] = f->bits[MASK + i] & (u8)~f->bits[i]; }      /* pen 1 black, 2 white */
-	p += 256;
+	memcpy(p + 20, d->planes, 256);
+	p += 20 + 256;
 	put32(p, sizeof tool); memcpy(p + 4, tool, sizeof tool); p += 4 + sizeof tool;
 	if (path[0]) {
 		u32 l = (u32)strlen(path) + 9;
@@ -436,49 +507,57 @@ static void icon_write(u8 *b, const struct family *f, const char *path)
 		strcpy((char *)p + 8, "MACFILE="); strcat((char *)p + 8, path);
 		p += 8 + l;
 	}
-	form = p;
-	memcpy(p, "FORM", 4); memcpy(p + 8, "ICONFACE", 8); put32(p + 16, 6);
-	p[20] = p[21] = 31; p[22] = 1; p[23] = 0x11;         /* width and height less 1, no frame, square dots */
-	img = p + 26;
-	memcpy(img, "IMAG", 4);
-	px = img + 18;
-	/* colour 0 is the one that is not drawn; the others are those the picture uses */
-	p = px + 1024;
-	p[0] = p[1] = p[2] = 0xAA;
-	memset(used, 0, sizeof used);
-	for (i = 0; i < 1024; i++) {
-		u32 bit = 0x80 >> (i & 7), c, rgb;
-		if (!(f->bits[MASK + (i >> 3)] & bit)) continue;
-		c = f->depth == 1 ? (f->bits[i >> 3] & bit) != 0 : f->px[i];
-		if (!used[c] && n < 255) {
-			used[c] = (u8)++n;
-			rgb = colour(f->depth, c);
-			p[3 * n] = (u8)(rgb >> 16); p[3 * n + 1] = (u8)(rgb >> 8); p[3 * n + 2] = (u8)rgb;
-		}
-		px[i] = used[c];
+	memcpy(p, d->form, d->len);
+}
+
+static void picture(struct vol *v, struct node *n, const struct ent *e, struct drawn *d)
+{
+	struct icons *ic;
+	struct family f;
+	struct rfork r;
+	int i, slot = 0, err = E_NOTFOUND, own = e->ftype == APPL || (e->fflags & FLAG_BUNDLE);
+	if (e->rsize && ((e->fflags & FLAG_CUSTOM) || own) && !rf_open(&r, v, n->parent->id, n->id, n->key)) {
+		if (e->fflags & FLAG_CUSTOM) err = family_load(&r, CUSTOM_ID, &f);
+		if (err && own) err = bundle_family(&r, e->fcreator, e->ftype, &f);
+		rf_close(&r);
 	}
-	put16(form + 24, 3 * (n + 1) - 1);                   /* the most bytes of a palette, less 1 */
-	img[8] = 0; img[9] = (u8)n; img[10] = 3;             /* the transparent colour, colours less 1, transparent and with a palette */
-	img[13] = 8;                                         /* depth; picture and palette are stored as they are (formats 0) */
-	put16(img + 14, 1023); put16(img + 16, 3 * (n + 1) - 1);
-	i = 10 + 1024 + 3 * (n + 1);
-	put32(img + 4, i);
-	put32(form + 4, (u32)(img + 8 + i + (i & 1) - form) - 8);
+	if (err) plain(&f, e->ftype == APPL);
+	if (!err || e->ftype == APPL || (!v->icons && !(v->icons = calloc(1, sizeof *v->icons)))) { draw(d, &f); return; }
+	ic = v->icons;
+	for (i = 0; i < NKEPT; i++) {
+		struct kept *k = ic->kept[i];
+		if (k && k->creator == e->fcreator && k->ftype == e->ftype) { k->age = ++ic->age; *d = k->d; return; }
+		if (ic->kept[slot] && (!k || k->age < ic->kept[slot]->age)) slot = i;
+	}
+	if (!program(v, ic, e->fcreator, &r)) {
+		if (bundle_family(&r, e->fcreator, e->ftype, &f)) plain(&f, 0);
+		rf_close(&r);
+	}
+	draw(d, &f);
+	if (!ic->kept[slot] && !(ic->kept[slot] = malloc(sizeof *ic->kept[slot]))) return;
+	ic->kept[slot]->creator = e->fcreator; ic->kept[slot]->ftype = e->ftype; ic->kept[slot]->age = ++ic->age;
+	ic->kept[slot]->d = *d;
 }
 
 /* The content of icon file n into buf, ICON_SIZE bytes */
 int icon_make(struct node *n, u8 *buf)
 {
 	struct vol *v = n->vol;
-	struct family f;
+	struct drawn d;
 	struct ent e;
 	char path[300];
-	int err, l;
-	memset(&e, 0, sizeof e);
-	if ((err = v->ops->stat(v, n, &e))) return err;
-	picture(v, n, &e, &f);
-	if (vfs_path(n, path, sizeof path)) path[0] = 0;
-	else if ((l = (int)strlen(path)) > 5) path[l - 5] = 0;
-	icon_write(buf, &f, path);
+	int err;
+	if (v->base.id == n->id) e = v->base;
+	else {
+		memset(&e, 0, sizeof e);
+		if ((err = v->ops->stat(v, n, &e))) return err;
+	}
+	picture(v, n, &e, &d);
+	if (vfs_path(n->parent, path, (int)(sizeof path - strlen(e.name) - 1))) path[0] = 0;
+	else {
+		if (n->parent->parent) strcat(path, "/");
+		strcat(path, e.name);
+	}
+	icon_write(buf, &d, path);
 	return 0;
 }

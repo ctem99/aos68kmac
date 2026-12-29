@@ -170,6 +170,19 @@ void sys_log(const char *s) { (void)s; }
 void sys_lognum(const char *s, u32 v) { (void)s; (void)v; }
 #endif
 
+/* Kickstart 3.1's icon.library refuses a name of more than 25 characters (its entry.c). The library that is in memory is asked, at each listing: a newer one
+ * can come with the startup */
+int sys_shorticons(void)
+{
+	struct Library *l;
+	int old;
+	Forbid();
+	l = FindName(&((struct ExecBase *)g_sys)->LibList, "icon.library");
+	old = l && l->lib_Version < 44;
+	Permit();
+	return old;
+}
+
 u32 sys_time(void)
 {
 	struct DateStamp d;

@@ -6,7 +6,13 @@ CC     = m68k-elf-gcc
 CF     = -mcpu=68040 -O2 -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-delete-null-pointer-checks -nostdlib -Wall \
          -Wno-array-bounds -fno-auto-inc-dec -fomit-frame-pointer $(CDEF) -I$(OS31SRC)/v40/include -Wno-int-conversion -Wno-pointer-sign
 OBJ    = $(O)/low.o $(O)/host.o $(O)/trap.o $(O)/map.o $(O)/rom.o $(O)/gate.o
-all: $(O)/OpenMacProgram
+all: $(O)/OpenMacProgram $(O)/MacProgramNames
+# hook.c alone: names of Mac programs in the Shell
+$(O)/MacProgramNames: $(O)/hook.o $(B)/bench/hwprobe/hwprobe.ld $(B)/p96/elf2hunk.py
+	m68k-elf-ld -q -T $(B)/bench/hwprobe/hwprobe.ld -o $(O)/hook.elf $(O)/hook.o
+	python3 -I $(B)/net/chkautoinc.py $(O)/hook.elf
+	python3 -I $(B)/p96/elf2hunk.py $(O)/hook.elf $@
+$(O)/hook.o $(O)/copy.o: macbin.h
 $(O)/%.o: %.c macprog.h Makefile
 	@mkdir -p $(O)
 	$(CC) $(CF) -c $< -o $@

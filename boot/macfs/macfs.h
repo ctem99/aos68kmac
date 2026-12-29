@@ -172,6 +172,9 @@ struct vol {
 	u32 exact[NEXACT];              /* directory IDs, the last NEXACT found exact */
 	int nexact, exact_next;
 	struct icons *icons;            /* what icons.c has found, 0 = nothing yet */
+	u32 noinfo;                     /* a directory whose last listing had no name ending in ".info", 0 = none: its icon files are all made ones */
+	struct ent base;                /* the file whose icon was looked up last, for icon_make; id 0 = none */
+	struct seen *seen;              /* the files with icons of the directory listed last (icons.c), 0 = none */
 	int be;                         /* the mounted back end: BE_HFS, or one in a load file of its own */
 };
 
@@ -255,6 +258,11 @@ int  icon_wanted(const struct vol *v, const struct ent *e);
 void icon_ent(struct ent *e);
 int  icon_make(struct node *n, u8 *buf);
 void icons_seen(struct vol *v, struct node *dir, const struct ent *e);
+#define ICON_NAME 25                    /* the longest name whose icon file an icon.library before version 44 opens (sys_shorticons) */
+int  seen_new(struct vol *v, u32 dir);
+int  seen_add(struct vol *v, const struct ent *e, const char *shown);
+int  seen_find(struct vol *v, u32 dir, const char *name, struct ent *e);
+void seen_drop(struct vol *v);
 void icons_free(struct vol *v);
 
 /* charset.c */
@@ -271,6 +279,7 @@ int  ci_upper(int c);
 const struct fsops *be_get(struct vol *v, int kind);       /* the back end of a kind, one more user; 0 = not there (a console line says why). v->why is
                                                             * set for one that only reads though the kind can be written */
 void be_put(int kind);                                     /* one user less */
+int  sys_shorticons(void);                                 /* icon.library opens no icon of a name longer than ICON_NAME */
 u32  sys_time(void);                                       /* seconds since 1978-01-01, local time */
 void sys_log(const char *s);
 void sys_lognum(const char *s, u32 v);
