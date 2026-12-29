@@ -2,7 +2,8 @@
 #include "macprog.h"
 static const char *shell_open(const struct args *a)
 {
-	if (a->files) mlog("to open: %s\n", a->files);
+	char **f;
+	for (f = a->files; f && *f; f++) mlog("to open: %s\n", *f);
 	return 0;
 }
 void shell_gate(struct gate *g) { mlog("shell: gate %x\n", g->op); mac_stop("a gate word without a meaning"); }

@@ -77,7 +77,7 @@ static const char *disk_open(const struct args *a)
 		dk[v] = (void *)exec(-654, sizeof **dk, 0, (u32)port, 0);
 		if (dk[v] && !lc(SysBase, -444, vols[v].unit, 0, 0, 0, (u32)"macscsi.device", (u32)dk[v], 0, 0)) { is_open[v] = 1; if (!vols[v].blocks) volume(v); }
 	}
-	if (!vols[0].blocks) return "no Mac volume";
+	if (!vols[0].blocks) return "No Macintosh volume was found.";
 	layer_load("SYS:Layer");
 	return 0;
 }

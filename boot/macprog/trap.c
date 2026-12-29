@@ -48,6 +48,7 @@ static u32 ea(u32 mode, u32 reg, u32 size, u32 *pc)
 	}
 }
 static void gate_dead(void);
+static u32 again_n, again_pc, again_r[16];
 static void stop(struct frame *f) { mp_host = 1; SP = mp_hsp; f->pc = (u32)gate_dead; map_load(&mp_sys); }
 static void interrupt(struct frame *f)
 {
@@ -123,6 +124,7 @@ static void gate_dead(void)
 {
 	last_traps();
 	mlog("last: vector %d at %x word %x; stack %x at %x vector %x\n", trap_last[0], trap_last[1], trap_last[2], dead[0], dead[1], dead[2] >> 2);
+	if (again_n > 200) mac_end(E_ERROR, trap_last[0] - 1);  /* the Mac's numbers: 1 a bus error, vector 2 */
 	mac_stop(dead[3] ? "the Mac's stack has left its memory" : "a fault in a gate");
 }
 /* the log: the last A-line words with the places they stood at */
@@ -197,6 +199,15 @@ void trap_c(u32 vec, struct frame *f)
 		trap_n[6]++;
 		if (!n) { rom_wr = 1; rom_lend(L((u32)f + 0x14), 1); f->sr |= 0x8000; }
 		return;
+	}
+	if (vec <= 4 || vec == 8) {                             /* the same fault with the same registers, on the same stack or below its own frames: it comes back for ever */
+		u32 i;
+		if (again_pc != f->pc || SP > again_r[15]) again_n = 0;
+		for (i = 0; i < 15 && again_r[i] == R[i]; i++) ;
+		if (i < 15) again_n = 0;
+		for (i = 0; i < 16; i++) again_r[i] = R[i];
+		again_pc = f->pc;
+		if (++again_n > 200) { stop(f); return; }
 	}
 	if (vec == 2) {                                         /* an access fault: the whole frame of the 68040 for the Mac's handler */
 		u32 i, a = L((u32)f + 0x14);
