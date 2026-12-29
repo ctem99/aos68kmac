@@ -1678,6 +1678,13 @@ ULONG n = 0, k;
     {
         for (k = 0; s[k] && s[k] != '\n' && k < w; k++)
             ;
+        if (k == w && s[k] && s[k] != '\n')               /* at the last blank, if there is one */
+        {
+            while (k && s[k - 1] != ' ')
+                k--;
+            if (!k)
+                k = w;
+        }
         if (d)
         {
             fltNodes[n].ln_Name = d;
