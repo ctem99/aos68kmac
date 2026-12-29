@@ -958,6 +958,7 @@ ULONG           *b;
     }
     rq.op = KF_SHOW;
     kf(bmc,&rq);
+    bmc->own_del((unsigned int)kf);
     FreeMem(kf,size);
 }
 

@@ -228,6 +228,8 @@ void vbr_low_fix(int after);                    /* around a write into page 0 */
 void vbr_low_enter(void);
 extern volatile u32 *vbr_low_w;
 int  vecs_prog_ram(u32 a);                       /* vecs.c: a lies in RAM a program can own */
+int  vecs_exec_ram(u32 a);                       /* the same, or the port's own in it (own) */
+extern u32 own[]; extern u8 own_n;               /* sav.c */
 extern u8 low_back;                              /* chip.c: page 0 write protected again at the next tick: */
 void low_close(void);                            /* by this */
 extern volatile u32 *cm_d; extern u32 cm_v;      /* chip.c: a program's own MMU tables are on: its descriptor of page $1000, as last seen */

@@ -1421,7 +1421,7 @@ static COLD __attribute__((noinline)) void low_judge(void)
 	for (i = 0; i < 48; i++) {
 		if (!LOW_KEPT(i) || (v = LOW_NOW[i]) == LOW_WAS[i]) continue;
 		set = 1;
-		if (i ? i == 1 || lj_n == 1 || v & 1 || v < 0x400 || (!vecs_prog_ram(v) && v - MM_ROMX >= MM_LOW16 - MM_ROMX) : v) bad = 1;
+		if (i ? i == 1 || lj_n == 1 || v & 1 || v < 0x400 || (!vecs_exec_ram(v) && v - MM_ROMX >= MM_LOW16 - MM_ROMX) : v) bad = 1;
 	}
 	if (bad) {
 		longs(LOW_NOW, LOW_WAS, 12); longs(LOW_NOW + 24, LOW_WAS + 24, 24);

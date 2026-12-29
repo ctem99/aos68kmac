@@ -774,7 +774,10 @@ table", at address 0 as on a 68000.
   most 8 addresses. The addresses: where a program goes on in supervisor mode through exec's Supervisor or SuperState (its code is
   unpacked and in place by then; a short routine that ends with RTE and writes none of these registers is not searched around); its first
   write into page 0 (boot blocks that enter supervisor mode by a vector); the code that a tick interrupts when it finds VBR moved.
-  Searched are pages of a program's RAM only (chip, fast and extension RAM, vecs.c vecs_prog_ram): the block's read-only view
+  Left out is the port's own exec memory, whatever lies in it (sav.c own: every module of the boot disk from before its code is copied until it is
+  freed, the renderer's tables, what a module takes for itself; vecs.c vecs_prog_ram), as for a Line-A site and the search for a c2p routine. A page that a
+  module shares with a program is searched for the program's part. Drivers on the disk have "MMUK" before such a MOVEC (net/macether.c).
+  Searched are pages of a program's RAM only (chip, fast and extension RAM, vecs.c vecs_exec_ram): the block's read-only view
   (memmap.h MMX_VIEW) holds the cartridge's own MOVEC to VBR, and WHDLoad loaded at the top of the fast RAM lies within 96 KB of it
   (Alien Breed 3D: a write fault there).
 - Data must not change: a pair of words that looks like such a MOVEC counts only with a privileged instruction or an RTS or RTE near it
