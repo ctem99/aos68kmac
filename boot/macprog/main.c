@@ -65,11 +65,11 @@ s32 host_call(s32 (*fn)(u32 *a), u32 *a)
 {
 	rq.a = a; rq.fn = fn;
 	Signal(me, my_req);
-	Wait(S_DONE);
+	do Wait(S_DONE); while (rq.fn);      /* the tick's signal to host_idle may come late */
 	return rq.err;
 }
 volatile u8 mp_sleep;
-void host_idle(void) { mp_sleep = 1; if (in_t == in_h) Wait(S_DONE); mp_sleep = 0; }
+void host_idle(void) { mp_sleep = 1; if (in_t == in_h && !mp_pend) Wait(S_DONE); mp_sleep = 0; }
 void mac_end(u32 how, u32 n)
 {
 	if (!over.how) { over.n = n; over.how = how; }
@@ -82,15 +82,15 @@ static struct MsgPort *port;
 static struct timerequest *tr;
 static u32 mem, mem2, memsz, timer;
 static u32 bit(u32 m) { u32 n = 0; while (m >>= 1) n++; return n; }
-static void tick(void) { tr->tr_node.io_Command = TR_ADDREQUEST; tr->tr_time.tv_secs = 0; tr->tr_time.tv_micro = 16667; exec(-462, 0, 0, 0, (u32)tr); }
+static void tick(void) { tr->tr_node.io_Command = TR_ADDREQUEST; tr->tr_time.tv_secs = 0; tr->tr_time.tv_micro = clock_next(); exec(-462, 0, 0, 0, (u32)tr); }
 #ifdef SHARE
-/* make CDEF=-DSHARE: a counting task below the Mac task's priority: what it reaches in two seconds beside it, against alone, is what the Mac leaves over */
+/* make CDEF=-DSHARE=-3: a counting task of that priority, here below the Mac task's (-2): what it reaches in two seconds beside it, against alone, is what the Mac leaves over */
 static volatile u32 cnt; static u8 ct[92] __attribute__((aligned(4))); static u32 cstk[512];
 static void count(void) { for (;;) cnt++; }
 static void share_start(void)
 {
 	u32 c0;
-	ct[8] = 1; ct[9] = -3; L((u32)ct + 10) = (u32)"count"; L((u32)ct + 54) = L((u32)ct + 62) = (u32)(cstk + 512); L((u32)ct + 58) = (u32)cstk;
+	ct[8] = 1; ct[9] = SHARE; L((u32)ct + 10) = (u32)"count"; L((u32)ct + 54) = L((u32)ct + 62) = (u32)(cstk + 512); L((u32)ct + 58) = (u32)cstk;
 	lc(SysBase, -282, 0, 0, 0, 0, 0, (u32)ct, (u32)count, 0);
 	dos(-198, 10, 0, 0); c0 = cnt; dos(-198, 100, 0, 0);
 	mlog("share: alone %d in 2 s\n", cnt - c0); cnt = 0;
@@ -175,16 +175,16 @@ static void run(u32 secs)                 /* until the end; the Mac task runs wh
 	u32 i, n = 0, sig, more = 0;
 	tick();
 	for (;;) {
-		sig = Wait(CTRL_C | my_req | 1u << port->mp_SigBit);
+		sig = Wait(CTRL_C | my_req | clock_sig | 1u << port->mp_SigBit);
 		if (sig & CTRL_C) mac_end(E_BREAK, 0);
-		if (sig & my_req && !over.how) { rq.err = rq.fn(rq.a); Signal(MT, S_DONE); }
+		if (sig & my_req && !over.how && rq.fn) { rq.err = rq.fn(rq.a); rq.fn = 0; Signal(MT, S_DONE); }
+		if (sig & clock_sig) { clock_due(); if (mp_sleep && mp_pend) Signal(MT, S_DONE); }
 		if (over.how) break;
 		if (!exec(-468, 0, 0, 0, (u32)tr)) continue;
 		exec(-474, 0, 0, 0, (u32)tr); tick(); n++; host_ticks = n;
-		mp_pend = mp_go;                   /* taken when exec launches the task again, right after this (trap.c launch_c) */
 		mp_polls = 0;
 		if (mp_sleep) Signal(MT, S_DONE);
-		for (i = 0; i < PARTS; i++) if (parts[i]->tick) parts[i]->tick(n);
+		for (i = 0; i < PARTS; i++) if (parts[i]->tick) parts[i]->tick(n);          /* clock.c: the vertical blank; taken when exec launches the task again (trap.c launch_c) */
 #ifdef SHARE
 		if (n % 120 == 0) { mlog("share: beside %d\n", cnt); cnt = 0; }
 #endif
