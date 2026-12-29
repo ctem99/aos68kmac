@@ -450,7 +450,7 @@ def archives(drawer=None):
     missing = [p for p in at.values() if not os.path.isfile(p)]
     if missing: raise Refused('Not found: %s (archives of AmiTCP, camd.library, diskimage.device, screennotify.library, titlebar.image, C-Kermit and AHI, for the additions on the CD)' % ', '.join(missing))
     os.environ.update(at)
-    return 'the archives of AmiTCP, camd.library, diskimage.device, screennotify.library, titlebar.image, C-Kermit and AHI in %s' % (drawer or os.path.dirname(at['AMITCP_LHA']))
+    return 'archives of AmiTCP, camd.library, diskimage.device, screennotify.library, titlebar.image, C-Kermit and AHI in %s' % (drawer or os.path.dirname(at['AMITCP_LHA']))
 
 
 def size(systems, kicks=(), kickstart=None):

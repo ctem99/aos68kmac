@@ -1187,9 +1187,17 @@ static __attribute__((noinline, optimize("Os"))) int in_stop(u32 pc) { return (p
 static __attribute__((noinline, optimize("Os"))) int l3_seen(u32 pc) { return !l3_new || in_stop(pc); }
 /* the tick's test whether to draw now (vecs_service1, "Draw after graphics' VBlank server"); lines: the lines this tick
  * moved the beam on, pc: where it interrupted the Amiga's code */
+/* INTENA's master bit is off in the interrupted code. exec's Disable() switches it off for some microseconds (timer.device at each GetSysTime), and
+ * no interrupt can come before the code has gone on: a render begun or gone on with there was not left for any, and at its end the next tick found the code
+ * at the same instruction, for the next frame's render. In ProTracker 3.15 a level 6 interrupt came up to 126 ms late so. The code gets
+ * DIS_MAX lines (2 ms) to switch it on again; with it off for longer the program does without interrupts */
+#define DIS_MAX 32
+static u16 dis_l;                            /* the lines it has been off for, as the ticks found it, and one for each */
 /* VERTB is not taken yet; else render_gap counts the lines since it was */
 static __attribute__((noinline, optimize("Os"))) int vb_wait(u32 lines)
 {
+	if (intena & 0x4000) dis_l = 0;
+	else if (!in_render && dis_l <= DIS_MAX) dis_l = (u16)(dis_l + lines + 1);
 	if ((intreq & intena & 0x0020) && (intena & 0x4000)) return 1;
 	render_gap += lines;
 	return 0;
@@ -1199,7 +1207,7 @@ static __attribute__((noinline, optimize("Os"))) int render_ok(int ipl, u32 line
 	if (vb_wait(lines)) ipl = 3;                 /* VERTB not taken yet: not now */
 	if (!(render_due && !in_render && (cop_idle & 1 || (dmacon & 0x0280) == 0x0280) && ((ipl < 3 && (render_late || render_gap >= render_line
 	        || in_stop(pc))) || (render_wait = (u16)(render_wait + lines)) > 320))) return 0;
-	return l3_seen(pc);
+	return l3_seen(pc) && (u16)(dis_l - 1) >= DIS_MAX;
 }
 
 /* An interlaced picture: a render draws one field, that of its frame, from the list that ran in it. A frame stays undrawn, and the next one is
@@ -1231,7 +1239,7 @@ static __attribute__((noinline, optimize("Os"))) int rnd_go(int ipl, u32 lines, 
 	if (!rnd_on) return 1;
 	icr_out(ipl);
 	render_wait = (u16)(render_wait + lines);
-	if (!(render_wait > 320 || (ipl < 3 && (render_wait > 8 || !(intena & 0x4000) || !(irq_due() >> rnd_lo)))) || !l3_seen(pc)) return 0;
+	if (!(render_wait > 320 || (ipl < 3 && (render_wait > 8 || !(intena & 0x4000) || !(irq_due() >> rnd_lo)))) || !l3_seen(pc) || (u16)(dis_l - 1) < DIS_MAX) return 0;
 	return ipl > 2 || !(rnd_par | rnd_sl) || (vpos_c + RND_TAIL <= frame_lines && !(beam_rd && beam_lag > 64 && render_wait < 40));
 }
 static void rnd_co(void);
@@ -2934,6 +2942,11 @@ extern int tracing; extern void trace_off(u32 frame);       /* chip.c */
  * Development builds: an access in user mode below a call from the cartridge (its devices call the system: devices/romdev.c ex) stays an
  * exception, recorded; in handlers exc_report has seen it before (the frame on istack) */
 #define TRAP_MARK 0x42455252u                 /* "BERR" */
+#ifdef MACPROG
+#define TRAP_OWN(tc) (*(volatile u32 *)((tc) - 4) == 0x54524150u)     /* "TRAP": such faults and more are the task's own (cart.S TRAPALL) */
+#else
+#define TRAP_OWN(tc) 0
+#endif
 extern int nothing_take(u32 frame);
 extern u32 nothing_c;
 static COLD __attribute__((noinline)) int nothing_there(u32 frame)
@@ -2948,7 +2961,7 @@ static COLD __attribute__((noinline)) int nothing_there(u32 frame)
 #endif
 		if (ram_addr(eb) && (t = *(volatile u32 *)(eb + 0x114)) && ram_addr(t)) {
 			tc = *(volatile u32 *)(t + 50);
-			if (!(tc & 1) && ram_addr(tc) && ram_addr(tc - 4) && *(volatile u32 *)(tc - 4) == TRAP_MARK) return 0;
+			if (!(tc & 1) && ram_addr(tc) && ram_addr(tc - 4) && (*(volatile u32 *)(tc - 4) == TRAP_MARK || TRAP_OWN(tc))) return 0;
 		}
 	}
 	if (nothing_c < 16) {                        /* before it: the serial port is behind DTT0 */
@@ -2957,6 +2970,17 @@ static COLD __attribute__((noinline)) int nothing_there(u32 frame)
 		puts_("\n");
 	}
 	return nothing_take(frame);
+}
+/* An exception in user mode that the ROM's trap code (tc_TrapCode 50: dos.library's for a process, exec's for a task) is to report: dos.library's saves 15
+ * registers below the program's stack pointer first. Sound Editor runs into a CHK with $7 there: the registers went to $FFFFFFCB to $6, over
+ * ExecBase's address at 4, and the processor halted some instructions later. 1: there is no such room above the vectors */
+static COLD __attribute__((noinline)) int trap_lost(void)
+{
+	u32 eb = *(volatile u32 *)4, t, sp;
+	__asm__ volatile("move.l %%usp, %0" : "=a"(sp));
+	sp -= 64;
+	if (sp - 0x400u < 0xFFFFFC00u && ram_addr(sp)) return 0;
+	return !ram_addr(eb) || !ram_addr(t = *(volatile u32 *)(eb + 276)) || *(volatile u32 *)(t + 50) >> 19 == 0xF80000 >> 19;
 }
 __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 {
@@ -2993,7 +3017,8 @@ did:
 	 * and again, each frame below the one before, through all the program's memory; or no RAM is left below the frame for the
 	 * largest one the CPU stacks, where the handler's first chip write would halt the CPU (cart.S EXC_ROOM). Taken as an
 	 * exception of the cartridge's own */
-	if ((pc == h && v < 12 && (0xC14 >> v & 1) && (v != 2 || (*(volatile u16 *)(frame + 12) & 3) == 2)) || (v == 3 && (h & 1)) || !ram_addr(frame - EXC_ROOM)) {
+	if ((pc == h && v < 12 && (0xC14 >> v & 1) && (v != 2 || (*(volatile u16 *)(frame + 12) & 3) == 2)) || (v == 3 && (h & 1)) || !ram_addr(frame - EXC_ROOM)
+	    || (h == vbr_exec_tab[v & 255] && !(sr & 0x2000) && trap_lost())) {
 own:
 		own_alert[0] = 0x80000000u | v; own_alert[1] = frame;
 		h = vbr_exec_tab[v & 255];

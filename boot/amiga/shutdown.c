@@ -28,7 +28,7 @@ static const struct {
 } S = {
 	"dos.library", "intuition.library", "graphics.library",
 	"Not inhibited: ",
-	"The Macintosh is ready to be switched off.",
+	"The Macintosh can be switched off.",
 	" (", ")\n",
 };
 

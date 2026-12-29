@@ -111,7 +111,7 @@ Here the button is **Use**: it counts for the next start by "Boot" only and noth
 3. Lines with PASS, FAIL and CHECK run through, with test pictures and tones between them. It takes some minutes. Note anything
    wrong in the pictures, and where the tones sounded.
    FAIL lines need no note: they are in the report.
-4. At the end it says "Report written: Hardware test.txt" and "Done. A key or the mouse button restarts the Macintosh." Press a
+4. At the end it says "Report written: Hardware test.txt" and "A key or the mouse button restarts the Macintosh." Press a
    key. If it says "Not written: report": note the words in the brackets.
    Nothing new for 15 minutes: note the last line, off and on, go on with the next part.
 

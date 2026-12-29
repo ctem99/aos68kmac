@@ -452,8 +452,8 @@ static u32 only(const char *file, int stop)
 	Permit();
 	if (stop) {
 		rc = other ? 0 : 5;
-		if (!other) PutStr("Not stopped: MacPPP does not run\n");
-	} else if (other) PutStr("Not started: MacPPP already runs\n");
+		if (!other) PutStr("Not stopped: MacPPP (not running)\n");
+	} else if (other) PutStr("Not started: MacPPP (running)\n");
 	else if (port) {
 		if (settings(file)) rc = serial(port);
 		RemPort(port);

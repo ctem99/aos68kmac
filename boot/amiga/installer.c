@@ -100,13 +100,13 @@ static const char *const str[S_COUNT] = {
 	[S_VOLNAME] = "Na_me:",
 	[S_SIZE] = "Si_ze (MB):",
 	[S_OK] = "Continue",
-	[S_H_START] = "The kind of installation",
-	[S_H_DISKS] = "Hard Drives: those marked are partitioned anew, all others are kept",
-	[S_H_PARTS] = "Partitions: name, size and contents; the mark is the boot partition",
-	[S_H_COMPAT] = "Compatibility: additions for this Macintosh (* recommended)",
+	[S_H_START] = "Installation",
+	[S_H_DISKS] = "Hard Drives (marked: partitioned anew)",
+	[S_H_PARTS] = "Partitions (marked: boot partition)",
+	[S_H_COMPAT] = "Compatibility (* recommended)",
 	[S_H_SUMMARY] = "Summary",
-	[S_WAY_DISK] = "Install Workbench on one or more hard drives",
-	[S_WAY_ADD] = "Add Compatibility to a Workbench partition",
+	[S_WAY_DISK] = "Install Workbench",
+	[S_WAY_ADD] = "Add Compatibility",
 	[S_P_NOVOL] = "No Workbench partition on the hard drives",
 	[S_NOTYET] = "Nothing is written before Proceed With Install",
 	[S_NOERASE] = "Nothing is erased",
@@ -122,7 +122,7 @@ static const char *const str[S_COUNT] = {
 	[S_NUMBEREDSYS] = "%ld %s (%s)",
 	[S_NAMEN] = "%s_%ld",
 	[S_WORK] = "Work",
-	[S_EMPTY] = "Work (empty, for data)",
+	[S_EMPTY] = "Work (empty)",
 	[S_MAC] = "Macintosh",
 	[S_MACDATA] = "Macintosh (HFS)",
 	[S_LONG] = "name longer than 27 characters",
@@ -157,7 +157,7 @@ static const char *const str[S_COUNT] = {
 	[S_LEFTBOOT] = "%ld MB unused on ID %ld. Boot partition: %s",
 	[S_LEFTBOOTON] = "%ld MB unused on ID %ld. Boot partition: %s. Startup disk: ID %ld",
 	[S_STARTSIT] = "Boot partition: %s",
-	[S_STARTSON] = "Boot partition: %s. Startup disk of the Macintosh: the hard drive with ID %ld",
+	[S_STARTSON] = "Boot partition: %s. Startup disk: ID %ld",
 	[S_NOSTART] = "No Workbench partition: the hard drives do not boot",
 	[S_P_NODISK] = "No hard drive marked",
 	[S_P_NOVOLUME] = "No partition on the hard drive with ID %ld",
@@ -166,26 +166,26 @@ static const char *const str[S_COUNT] = {
 	[S_P_FULL] = "Not enough room: %ld KB free, %ld KB needed",
 	[S_P_NOLIST] = "Compatibility of %s not read",
 	[S_ALLSYS] = "All Workbench Partitions",
-	[S_STAR] = "%s *",
+	[S_STAR] = "*",
 	[S_SOME] = "some",
 	[S_IN] = "installed",
 	[S_NEEDS] = "%s. Needs: %s",
 	[S_ALWAYS] = "%s. Always installed",
 	[S_LACKS] = "%s. %s",
 	[S_NODISKS] = "Not found: a hard drive (macscsi.device units 0-6)",
-	[S_X_START1] = "Install Workbench: one or more hard drives are partitioned anew, and everything on them is erased. Each partition gets a release of Workbench from this CD, or is an empty Work partition for data.",
-	[S_X_START2] = "Add Compatibility: the additions for this Macintosh are put on a Workbench partition that is there. Nothing is erased.",
-	[S_X_DISKS1] = "The marked hard drives are partitioned anew. Everything on them is erased. Nothing is written to the others.",
-	[S_X_DISKS2] = "The lower list shows what is on the hard drive selected. A hard drive that cannot be used is shown with the reason.",
-	[S_X_PARTS1] = "Workbench is where system files are stored. Work is where data is stored. Macintosh is a volume for data that Mac OS uses as well: it can be used after the restart, and the Workbench partitions installed with it write to Macintosh volumes. Contents, on the right, sets which of them the selected partition is; each release of Workbench on this CD is one choice.",
-	[S_X_PARTS2] = "The bar shows the hard drive of the selected partition; the filled strip is the part in use. The right edge of a partition can be dragged: it takes what is unused, then from the partition beside it. New Partition makes a further Work partition, Use Entire Drive gives all partitions equal parts, Fit Sizes corrects sizes that are too small, and takes what is too much from Work.",
-	[S_X_PARTS3] = "The mark in the list is the boot partition. It becomes the first partition of its hard drive. Each hard drive with a Workbench partition boots on its own; the Startup Disk control panel of the Macintosh sets which one.",
+	[S_X_START1] = "Install Workbench: one or more hard drives are partitioned anew, and everything on them is erased. Contents of a partition: a release of Workbench from this CD, or an empty Work or Macintosh volume.",
+	[S_X_START2] = "Add Compatibility: additions are installed on an existing Workbench partition. Nothing is erased.",
+	[S_X_DISKS1] = "Marked hard drives are partitioned anew, and everything on them is erased. Nothing is written to the others.",
+	[S_X_DISKS2] = "Lower list: contents of the selected hard drive. A hard drive that cannot be used is listed with the reason.",
+	[S_X_PARTS1] = "Contents, on the right, apply to the selected partition. Workbench: system files, one entry for each release on this CD. Work: data. Macintosh: data, shared with Mac OS; the volume can be used after the restart, and the Workbench partitions installed with it write to Macintosh volumes.",
+	[S_X_PARTS2] = "Bar: the hard drive of the selected partition; the filled strip is the part in use. The right edge of a partition can be dragged: it takes unused space first, then space of the partition beside it. New Partition: a further Work partition. Use Entire Drive: equal parts for all partitions. Fit Sizes: corrects sizes that are too small, and takes what is too much from Work.",
+	[S_X_PARTS3] = "Mark in the list: the boot partition, which becomes the first partition of its hard drive. Each hard drive with a Workbench partition boots on its own; the Startup Disk control panel of the Macintosh sets which one.",
 	[S_X_PARTS4] = "AmigaOS uses the first 4 GB of a hard drive.",
-	[S_X_COMP1] = "The additions for this Macintosh, for each Workbench partition or for all of them. The essentials are always installed. \"some\" marks an addition chosen for a part of the partitions.",
-	[S_X_COMP2] = "Each addition can be installed alone, and others later. The text below the lists says what is missing beside the one selected.",
-	[S_X_COMP3] = "All, None and Recommended act on what is selected on the left.",
+	[S_X_COMP1] = "Additions are chosen for one Workbench partition or for all of them. Essential additions are always installed. \"some\" marks an addition chosen for a part of the partitions.",
+	[S_X_COMP2] = "Each addition can be installed alone, also later. The text below the lists names what is missing for the selected one.",
+	[S_X_COMP3] = "All, None and Recommended apply to the selection on the left.",
 	[S_X_SUM1] = "Proceed With Install erases the hard drives listed and installs. Nothing is written before.",
-	[S_X_KEYS] = "Keys: the underlined letters; cursor up and down select a line, left and right change the list, the space bar sets its mark.",
+	[S_X_KEYS] = "Keys: underlined letters: gadgets. Cursor up, down: line. Cursor left, right: list. Space bar: mark.",
 	[S_T_KEEP] = "Compatibility for %s (ID %ld, %ld MB). Nothing is erased.",
 	[S_T_ERASE] = "ID %ld, %ld MB, is erased (%s) and gets:",
 	[S_T_SYS] = "%s: %ld MB",
@@ -225,7 +225,7 @@ static const char *const str[S_COUNT] = {
 	[S_R_WRITE] = "hard drive with ID %ld not written",
 	[S_R_MOUNT] = "partition not mounted",
 	[S_R_FORMAT] = "partition not formatted",
-	[S_R_COPY] = "Copy failed",
+	[S_R_COPY] = "copy failed",
 	[S_R_SOURCE] = "its partition on the CD not mounted",
 	[S_R_LIBS] = "gadtools.library or intuition.library not opened",
 	[S_R_MEM] = "no free memory",
@@ -240,7 +240,7 @@ static const char *const str[S_COUNT] = {
 	[S_E_ADDED] = "%s: %ld additions installed",
 	[S_E_ADDEDOF] = "%s: %ld of %ld additions installed",
 	[S_E_EMPTY] = "%s: formatted, empty",
-	[S_E_MAC] = "%s: formatted, empty. The Macintosh volume can be used after the restart.",
+	[S_E_MAC] = "%s: formatted, empty. The volume can be used after the restart.",
 	[S_E_READONLY] = "Not set: writing to Macintosh volumes (%s)",
 	[S_E_WHY] = "Not installed: %s (%s)",
 	[S_E_NOTREACHED] = "Not installed: %s",
@@ -374,6 +374,7 @@ static void *SysBase, *DOSBase, *IntuitionBase, *GadToolsBase, *GfxBase, *Expans
 #define CreateNewProc(t)    DS(-498, t, 0, 0, 0)
 #define OpenWindowTagList(n, t) (struct Window *)IN(-606, 0, n, t, 0, 0)
 #define CloseWindow(w)      IN(-72, 0, w, 0, 0, 0)
+#define RefreshWindowFrame(w)      IN(-456, 0, w, 0, 0, 0)
 #define EasyRequestArgs(w, e, i, a) (s32)IN(-588, 0, w, e, i, a)
 #define LockPubScreen(n)    (struct Screen *)IN(-510, 0, n, 0, 0, 0)
 #define UnlockPubScreen(n, s) IN(-516, 0, n, s, 0, 0)
@@ -1686,7 +1687,7 @@ static void line_at(int t, int x, int y, int w) { txt[t].x = x; txt[t].y = y; tx
 
 /* ---- lists */
 enum { M_NONE, M_BOX, M_BOXED, M_RADIO, M_RADIOED, M_PLACE };         /* a line's mark: not ticked, ticked; M_PLACE: room for one */
-struct row { int mark, ghost, head, indent; char left[200], right[72]; };
+struct row { int mark, ghost, head, indent, star; char left[200], right[72]; };
 #define MAXVIS 160                       /* lines in view */
 struct list {
 	int x, y, w, rows;               /* its frame and its lines in view; rows 0: the page has no such list */
@@ -1701,7 +1702,7 @@ static int focus;                           /* the list that the cursor keys mov
 
 static void the_row(struct list *l, int i, struct row *r)
 {
-	r->mark = r->ghost = r->head = r->indent = 0; r->left[0] = r->right[0] = 0;
+	r->mark = r->ghost = r->head = r->indent = r->star = 0; r->left[0] = r->right[0] = 0;
 	l->row(i, r);
 }
 /* an ellipse of w x h pixels, filled; w, h below 200 */
@@ -1747,7 +1748,7 @@ static void draw_list(int which, int whole)
 		u32 h = 5, pen = full ? filltext : textpen;
 		if (i < l->n) {
 			the_row(l, i, &r);
-			h = hash(hash(h * 8 + (u32)r.mark, r.left) * 4 + (u32)r.ghost * 2 + (u32)r.head, r.right) * 8 + (u32)next * 4 + (u32)on * 2 + (u32)full;
+			h = hash(hash(h * 16 + (u32)r.star * 8 + (u32)r.mark, r.left) * 4 + (u32)r.ghost * 2 + (u32)r.head, r.right) * 8 + (u32)next * 4 + (u32)on * 2 + (u32)full;
 		}
 		if (!whole && h == l->drawn[v]) continue;
 		l->drawn[v] = h;
@@ -1756,6 +1757,7 @@ static void draw_list(int which, int whole)
 		if (i >= l->n) continue;
 		x = x0 + 4 + r.indent * MARK_W;
 		if (r.head && !full) pen = highpen;
+		if (r.star) draw_text(x0 + 4, y, MARK_W, str[S_STAR], pen);
 		draw_mark(x, y, &r, pen, full ? fillpen : 0);
 		if (r.mark) x += MARK_W;
 		w = tw(r.right);
@@ -2151,8 +2153,8 @@ static void row_extra(int v, struct row *r)
 	r->indent = 1;
 	r->mark = on == n ? M_BOXED : M_BOX;
 	r->ghost = off == n;
-	a[0] = (u32)ex[i].title;
-	if (ex[i].level == L_RECOMMENDED) fmt(r->left, str[S_STAR], a); else scpy(r->left, ex[i].title, sizeof r->left);
+	r->star = ex[i].level == L_RECOMMENDED;          /* before the mark, where the line is indented: the title has the width */
+	scpy(r->left, ex[i].title, sizeof r->left);
 	a[0] = ex[i].kb;
 	if (on && on < n) scpy(r->right, str[S_SOME], sizeof r->right);
 	else if (in == n) scpy(r->right, str[S_IN], sizeof r->right);
@@ -2426,6 +2428,7 @@ static int show_page(int to)
 	resized = 0;
 	ix = win->BorderLeft; iy = win->BorderTop; iw = win->Width - win->BorderRight - ix; ih = win->Height - win->BorderBottom - iy;
 	fill(ix, iy, ix + iw - 1, iy + ih - 1, 0);
+	if (again) RefreshWindowFrame(win);      /* made smaller: a refresh before NEWSIZE has drawn the wider page over the border */
 	SetAPen(win->RPort, textpen); SetBPen(win->RPort, 0); SetDrMd(win->RPort, 1); SetFont(win->RPort, font);
 	g_proceed = g_new = g_delete = g_whole = g_fit = g_name = g_size = 0;
 	for (k = 0; k < 2; k++) { li[k].rows = 0; li[k].scroller = 0; if (!again) { li[k].top = 0; li[k].sel = -1; } }
@@ -2475,7 +2478,11 @@ static int show_page(int to)
 		top += bh + 6;
 		g = place_list(g, 0, x, top, left, bottom - top, row_work);
 	} else if (page == P_COMPAT) {
-		int w = left * 2 / 5 - GAP / 2;
+		int w = left * 2 / 5 - GAP / 2, need = 0, most = left * 7 / 10;
+		for (k = 0; k < nex; k++) if (tw(ex[k].title) > need) need = tw(ex[k].title);
+		need += 2 * MARK_W + 9 + 2 * GAP + tw(str[S_IN]) + SCROLL_W;     /* the list on the right: its widest title whole beside its state, up to 7/10 of the page */
+		if (need > most) need = most;
+		if (left - GAP - need < w) w = left - GAP - need;
 		bottom -= lh; line_at(T_ABOUT2, x, bottom, left);
 		bottom -= lh; line_at(T_ABOUT1, x, bottom, left);
 		bottom -= 2;
