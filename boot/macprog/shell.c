@@ -52,11 +52,29 @@ static u32 original(const char *name)
 	exec(-414, 0, 0, 0, (u32)ib);
 	return lock;
 }
+/* A file that a Mac program has put onto a Mac volume (an installer, a save): it is in the volume's layer, and AmigaOS does not see it. When the volume is there
+ * the name goes on as it is, and the Mac OS looks for it */
+static int laid(struct item *i, const char *name)
+{
+	char vol[64]; int n = 0, k; u32 lock;
+	while (name[n] && name[n] != ':' && n < 62) { vol[n] = name[n]; n++; }
+	if (!n || name[n] != ':' || !name[n + 1]) return 0;
+	vol[n] = ':'; vol[n + 1] = 0;
+	if (!(lock = dos(-84, (u32)vol, -2, 0))) return 0;
+	i->unit = unit_of(lock);
+	k = i->unit != NO_UNIT && dos(-402, lock, (u32)i->path, sizeof i->path) ? len(i->path) : 0;
+	dos(-90, lock, 0, 0);
+	if (!k || i->path[k - 1] != ':' || k + len(name + n + 1) >= (int)sizeof i->path) return 0;
+	for (n++; (i->path[k] = name[n]); n++) k++;
+	mlog("to open: %s, unit %d, in the layer\n", i->path, i->unit);
+	return 1;
+}
 static void add(const char *name)            /* from the current directory */
 {
 	struct item *i = &items[it_in % ITEMS]; u32 lock;
 	if (it_in - it_out >= ITEMS) return;
-	if (!(lock = original(name)) && !(lock = dos(-84, (u32)name, -2, 0))) {
+	if (!(lock = original(name)) && !(lock = dos(-84, (u32)name, -2, 0)) && laid(i, name)) { i->group = groups; it_in++; return; }
+	if (!lock) {
 		static const struct EasyStruct e = { sizeof e, 0, (UBYTE *)TITLE, (UBYTE *)"\"%s\" was not found.", (UBYTE *)"OK" };
 		lc(IntuitionBase, -588, 0, 0, 0, 0, 0, (u32)&e, 0, (u32)&name);
 		return;
