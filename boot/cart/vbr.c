@@ -67,13 +67,31 @@ static u32 stub(int n) { return (u32)vbr_stubs + 10 * (u32)n; }
 extern void exc_hook(void), exc_hook2(void);
 u32 vbr_chain[32];                      /* the handler that a program which saved exc_hook from slot n means by it */
 extern void acc_low(void);              /* cart.S: page 0's slot 2, an access fault on a VBR 0 that nothing has seen */
-int vbr_ours(int n, u32 v) { return v == stub(n) || v == vbr_w[n] || (v == (u32)exc_hook && n < 32 && vbr_chain[n]) || (n == 2 && v == (u32)acc_low); }
+/* a task that takes its exceptions itself (cart.S OWNTASK, vecs.c own_take): its three entries in the slots, and the usual ones back */
+extern void aline_hook(void), own_aline(void), own_ill(void), own_priv(void);
+u32 own_eb, own_task, own_tc;
+static const struct { u32 n; void (*own)(void), (*usual)(void); } owns[3] = { { 10, own_aline, aline_hook }, { 4, own_ill, exc_hook }, { 8, own_priv, exc_hook } };
+COLD void own_on(u32 eb, u32 t, u32 tc)
+{
+	int i;
+	own_eb = eb; own_task = t; own_tc = tc;
+	for (i = 0; i < 3; i++) if (vbr_w[owns[i].n] == (u32)owns[i].usual) vbr_w[owns[i].n] = (u32)owns[i].own;
+}
+COLD void own_off(void)
+{
+	int i;
+	own_tc = 0;
+	for (i = 0; i < 3; i++) if (vbr_w[owns[i].n] == (u32)owns[i].own) vbr_w[owns[i].n] = (u32)owns[i].usual;
+}
+static COLD __attribute__((noinline)) int own_entry(int n, u32 v) { int i; for (i = 0; i < 3; i++) if (owns[i].n == n) return v == (u32)owns[i].own || v == (u32)owns[i].usual; return 0; }
+int vbr_ours(int n, u32 v) { return v == stub(n) || v == vbr_w[n] || (v == (u32)exc_hook && n < 32 && vbr_chain[n]) || (n == 2 && v == (u32)acc_low) || (own_tc && own_entry(n, v)); }
 /* A program has read slot n of vbr_tab and put a handler of its own before what it found (68040.library: a Line-F word that it does
  * not emulate goes to the handler it saved). The CPU enters exc_hook2 from now on, so that an entry at exc_hook is that
  * program's call, and goes to the handler the Amiga table had then; the program's own again would be a loop without end. One such
  * program a slot: a second one would save exc_hook2 */
 static void chained(int n)
 {
+	own_off();
 	if (n < 32 && vbr_w[n] == (u32)exc_hook) { vbr_chain[n] = vbr_get(n); vbr_w[n] = (u32)exc_hook2; }
 }
 
@@ -264,7 +282,6 @@ static COLD int priv_near(u32 a, u32 d)
 	}
 	return 0;
 }
-#ifdef MACPROG
 /* MMU_KEEP in the 96 bytes before a MOVEC: the program says that it leaves the cartridge's tables to supervisor mode and to every other
  * task, and gives user mode a copy of them in URP while a task of its own runs (tc_Launch, tc_Switch): ../macprog/low.S */
 #define MMU_KEEP 0x4D4D554Bu            /* "MMUK" */
@@ -274,9 +291,6 @@ static COLD int mmu_kept(u32 a)
 	for (b = a - 96; b < a; b += 2) if (vecs_prog_ram(b) && W32(b) == MMU_KEEP) return 1;
 	return 0;
 }
-#else
-#define mmu_kept(a) 0
-#endif
 /* the search around an address of a program's code; the number of MOVEC VBR and RESET rerouted */
 COLD int vbr_search(u32 at)
 {

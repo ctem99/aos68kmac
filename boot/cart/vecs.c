@@ -3083,11 +3083,6 @@ extern int tracing; extern void trace_off(u32 frame);       /* chip.c */
  * Development builds: an access in user mode below a call from the cartridge (its devices call the system: devices/romdev.c ex) stays an
  * exception, recorded; in handlers exc_report has seen it before (the frame on istack) */
 #define TRAP_MARK 0x42455252u                 /* "BERR" */
-#ifdef MACPROG
-#define TRAP_OWN(tc) (*(volatile u32 *)((tc) - 4) == 0x54524150u)     /* "TRAP": such faults and more are the task's own (cart.S TRAPALL) */
-#else
-#define TRAP_OWN(tc) 0
-#endif
 extern int nothing_take(u32 frame);
 extern u32 nothing_c;
 static COLD __attribute__((noinline)) int nothing_there(u32 frame)
@@ -3102,7 +3097,7 @@ static COLD __attribute__((noinline)) int nothing_there(u32 frame)
 #endif
 		if (ram_addr(eb) && (t = *(volatile u32 *)(eb + 0x114)) && ram_addr(t)) {
 			tc = *(volatile u32 *)(t + 50);
-			if (!(tc & 1) && ram_addr(tc) && ram_addr(tc - 4) && (*(volatile u32 *)(tc - 4) == TRAP_MARK || TRAP_OWN(tc))) return 0;
+			if (!(tc & 1) && ram_addr(tc) && ram_addr(tc - 4) && *(volatile u32 *)(tc - 4) == TRAP_MARK) return 0;
 		}
 	}
 	if (nothing_c < 16) {                        /* before it: the serial port is behind DTT0 */
@@ -3123,6 +3118,20 @@ static COLD __attribute__((noinline)) int trap_lost(void)
 	if (sp - 0x400u < 0xFFFFFC00u && ram_addr(sp)) return 0;
 	return !ram_addr(eb) || !ram_addr(t = *(volatile u32 *)(eb + 276)) || *(volatile u32 *)(t + 50) >> 19 == 0xF80000 >> 19;
 }
+/* An exception in user mode, outside the ROM and the cartridge, of a task with TRAP_ALL in the long before its tc_TrapCode: the task's own, every one: no
+ * instruction carried out for it, no address without memory, no report (docs/cartridge.md "A task's own exceptions"). Its next ones of vectors 4, 8 and
+ * 10 do not come here (own_on) */
+#define TRAP_ALL 0x54524150u                  /* "TRAP" */
+extern void own_on(u32 eb, u32 t, u32 tc);
+static COLD __attribute__((noinline)) int own_take(u32 pc, u32 v)
+{
+	u32 eb = *(volatile u32 *)4, t, tc;
+	if (v > 63 || pc - 0xF00000u < 0x100000u || !ram_addr(eb) || !ram_addr(t = *(volatile u32 *)(eb + 0x114))) return 0;
+	tc = *(volatile u32 *)(t + 50);
+	if (tc & 1 || !ram_addr(tc) || !ram_addr(tc - 4) || *(volatile u32 *)(tc - 4) != TRAP_ALL) return 0;
+	if (v == 4 || v == 8 || v == 10) own_on(eb, t, tc);
+	return 1;
+}
 __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 {
 	u16 sr, fv = *(volatile u16 *)(frame + 6);
@@ -3137,6 +3146,7 @@ __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 		if (own_alert[0]) goaway();
 		goto own;
 	}
+	if (!(*(volatile u8 *)frame & 0x20) && own_take(pc, v)) return vbr_exec_tab[v];     /* user mode */
 	{
 		int c;
 		/* a MOVEC whose control register vbr.c vbr_search set to $FF0-$FFF (VBR, the MMU's registers; the ROM's reset code) */
