@@ -87,6 +87,15 @@ void run(void)
 	v[6] = loops(60);                                                                            /* g: a loop's rounds in 60 Ticks */
 	timer(&m, 10, 1, 1); v[7] = loops(60); OS(0xA059, &m, 0);                                       /* h: beside a task of 10 ms */
 	timer(&m, 1, 1, 1); v[8] = loops(60); OS(0xA059, &m, 0);                                        /* i: beside one of 1 ms */
+	{	/* q, r: the Sound Driver's free-form sound of the same second (Inside Macintosh, volume II, "The Sound Driver"), waited for: Ticks, error. Before the Sound Manager, which leaves $27E set: then the driver takes its
+		 * task for installed and never ends */
+		u16 p[25]; u8 *f;
+		f = ({ register u32 d __asm__("d0") = 22260; register void *a0 __asm__("a0"); __asm__ volatile (".word 0xA31E" : "=a" (a0), "+d" (d) : : "a1", "d1", "d2", "memory"); a0; });
+		*(u16 *)f = 0; *(u32 *)(f + 2) = 0x10000; for (i = 0; i < 22254; i++) f[6 + i] = i & 32 ? 0xA0 : 0x60;
+		for (i = 0; i < 25; i++) p[i] = 0;
+		p[12] = -4; *(void **)(p + 16) = f; *(u32 *)(p + 18) = 22260;
+		i = TICKS; OS(0xA003, p, 0); v[16] = TICKS - i; v[17] = p[8];
+	}
 	i = TICKS; PUSHW(30); TRAP(0xA9C8); v[9] = TICKS - i;                                           /* j: SysBeep, Ticks */
 	/* 22254 samples at 22254.5454 Hz: one second */
 	h.at = ({ register u32 d __asm__("d0") = 22254; register void *p __asm__("a0"); __asm__ volatile (".word 0xA31E" : "=a" (p), "+d" (d) : : "a1", "d1", "d2", "memory"); p; });
@@ -99,14 +108,6 @@ void run(void)
 	while (!v[11] && TICKS - i < 600) ;
 	v[11] = v[11] ? v[11] - i : 9999;
 	i = TICKS; c.c = 81; c.p2 = &h; snd_do(ch, &c); snd_away(ch); v[13] = TICKS - i;                /* n: the same waited for by SndDisposeChannel */
-	{	/* q, r: the Sound Driver's free-form sound of the same second (Inside Macintosh, volume II, "The Sound Driver"), waited for: Ticks, error */
-		u16 p[25]; u8 *f;
-		f = ({ register u32 d __asm__("d0") = 22260; register void *a0 __asm__("a0"); __asm__ volatile (".word 0xA31E" : "=a" (a0), "+d" (d) : : "a1", "d1", "d2", "memory"); a0; });
-		*(u16 *)f = 0; *(u32 *)(f + 2) = 0x10000; for (i = 0; i < 22254; i++) f[6 + i] = i & 32 ? 0xA0 : 0x60;
-		for (i = 0; i < 25; i++) p[i] = 0;
-		p[12] = -4; *(void **)(p + 16) = f; *(u32 *)(p + 18) = 22260;
-		i = TICKS; OS(0xA003, p, 0); v[16] = TICKS - i; v[17] = p[8];
-	}
 	v[14] = TIME - v[0]; v[15] = TICKS - t; 	v[14] = TIME - v[0]; v[15] = TICKS - t;                                                      /* o, p: seconds of the date and Ticks since a */
 	for (i = 0; i < 18; i++) line(i, v[i]);
 	t = TICKS; while (TICKS - t < 60000) TRAP(0xA9B4);

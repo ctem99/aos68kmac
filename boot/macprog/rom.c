@@ -23,7 +23,6 @@ static const struct fix fixes[] = {
 	{ 0x0000A, 2, { 0x4EFA, 0x0080 }, { 0x7146, 0x4E71 } },                                  /* a restart: ROMBase + 10 */
 	{ 0x09E16, 2, { 0x6100, 0x002A }, { 0x7147, 0x4E71 } },                                  /* PowerOff */
 	{ 0x0B086, 2, { 0x2278, 0x01D4 }, { 0x7105, 0x4E71 } },                                  /* the Time Manager sets VIA1's timer */
-	{ 0x01142, 1, { 0xA000 }, { 0x7103 } },                                                  /* the open of .Sound */
 };
 static void put(u32 at, u32 v) { W(at) = v >> 16; W(at + 2) = v; }
 

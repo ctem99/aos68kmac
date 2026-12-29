@@ -206,9 +206,16 @@ static struct timerequest *req[REQS];
 static u8 asked[REQS];
 static u32 ends[REQS];
 u32 clock_sig;                            /* main.c waits for it too, and calls clock_due */
+/* The Mac's timer comes at its time beside busy programs too: this process runs at HOST_PRI, and the Mac task at HOST_PRI - 1 from the timer's end to the end of the
+ * handler. Below this process: a handler that never ends can still be broken off. Else it keeps the priority that main.c gave it */
+#define HOST_PRI 5
+static u8 raised; static s8 mac_pri, own_pri;
+static u32 task_pri(u32 t, s32 pri) { return exec(-300, pri, 0, 0, t); }                              /* SetTaskPri */
+static void lower(void) { if (raised && !(V.ifr & T2)) { raised = 0; task_pri((u32)mac_task, mac_pri); } }
 void clock_ask(void)
 {
 	u32 t, left, i, k = REQS;
+	lower();
 	if (!arm) return;
 	arm = 0;
 	if (!V.on || !clock_sig) return;
@@ -230,6 +237,7 @@ void clock_due(void)
 	u32 i;
 	for (i = 0; i < REQS; i++) if (asked[i] && exec(-468, 0, 0, 0, (u32)req[i])) { exec(-474, 0, 0, 0, (u32)req[i]); asked[i] = 0; }      /* CheckIO, WaitIO */
 	fresh(); flags(); irq_look();
+	if (!raised && mp_go && V.ifr & V.ier & T2) { raised = 1; mac_pri = task_pri((u32)mac_task, HOST_PRI - 1); }
 	if (V.on && !arm) { arm = 1; super(ask, 0); }
 }
 
@@ -315,6 +323,7 @@ static const char *clock_open(const struct args *a)
 static const char *clock_start(void)
 {
 	mac_time = now();
+	own_pri = task_pri(exec(-294, 0, 0, 0, 0), HOST_PRI);     /* FindTask */
 	V.ier = V.ifr = V.on = V.given = V.asc = 0; V.t2 = V.latch = 0; V.t0 = fresh();
 	B(io_cells + ASC + 0x800) = 0xB0;      /* the version (docs/macintosh/Enhanced_Apple_Sound_Chip_EASC.html) */
 	B(io_cells + ASC + 0xF09) = B(io_cells + ASC + 0xF29) = 1;       /* its interrupts are off */
@@ -338,6 +347,7 @@ static void clock_tick(u32 n)
 	if (!via2 && mp_go && (t = L(mp_low + 0xCEC)) - IO_AT < IO_SIZE - 0x2000) {      /* the ROM's start has found VIA2 */
 		via2 = (t - IO_AT) & 0x1FFFF; pte2 = io_pt[(via2 >> 12) + 1]; super(page_shut, (via2 >> 12) + 1);
 	}
+	if (!(mp_srh & 7)) lower();
 	chip_sound();
 	clock_due();
 	if (pram_at && host_ticks - pram_at > 120) { pram_at = 0; pram_file(1); }
@@ -347,6 +357,7 @@ static void clock_close(void)
 {
 	u32 i;
 	if (pram_at) pram_file(1);
+	if (pte) task_pri(exec(-294, 0, 0, 0, 0), own_pri);       /* started */
 	for (i = 0; i < REQS; i++) if (asked[i]) { exec(-480, 0, 0, 0, (u32)req[i]); exec(-474, 0, 0, 0, (u32)req[i]); }      /* AbortIO, WaitIO */
 	if (TimerBase) exec(-450, 0, 0, 0, (u32)req[0]);
 	for (i = 0; i < REQS; i++) if (req[i]) exec(-660, 0, 0, (u32)req[i], 0);
@@ -356,7 +367,6 @@ void clock_gate(struct gate *g)
 {
 	switch (g->op & 15) {
 	case 2: clock(g->r); break;
-	case 3: g->r[0] = -43; break;          /* the open of .Sound */
 	default: mac_stop("a gate word without a meaning");
 	}
 }
