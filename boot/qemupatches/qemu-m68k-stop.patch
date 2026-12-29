@@ -1,0 +1,20 @@
+qemu 11.1.2 (target/m68k/cpu.c, m68k_cpu_has_work): STOP goes on only at an interrupt that is taken. Stock qemu lets a halted
+processor go on as soon as any interrupt is requested, one at or below the mask too: it is not taken, and the instruction
+behind the STOP runs. M68000 Family Programmer's Reference Manual, STOP: "If an interrupt request is asserted with a priority higher
+than the priority level set by the new status register value, an interrupt exception occurs; otherwise, the interrupt request is
+ignored." Apply in the qemu source tree with patch -p1 (alone or after the others of build_qemu.sh).
+
+--- a/target/m68k/cpu.c
++++ b/target/m68k/cpu.c
+@@ -78,7 +78,10 @@
+ #ifndef CONFIG_USER_ONLY
+ static bool m68k_cpu_has_work(CPUState *cs)
+ {
+-    return cpu_test_interrupt(cs, CPU_INTERRUPT_HARD);
++    CPUM68KState *env = cpu_env(cs);
++
++    return cpu_test_interrupt(cs, CPU_INTERRUPT_HARD) &&
++           ((env->sr & SR_I) >> SR_I_SHIFT) < env->pending_level;
+ }
+ #endif /* !CONFIG_USER_ONLY */
+ 
