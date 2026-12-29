@@ -35,6 +35,7 @@ static s32 serve(u32 *a)
 	if (a[1]) { for (i = 0; i < n; i++) lput(v << 28 | (b + i), (u8 *)to + i * 512); return 0; }
 	if (rd(v, vols[v].off + off, len, to)) return -36;
 	for (i = 0; i < n; i++) if ((l = lfind(v << 28 | (b + i)))) for (k = 0; k < 512; k += 4) L(to + i * 512 + k) = L(l->d + k);
+	pic_wrote(to, len);
 	return 0;
 }
 static void layer_load(const char *name)

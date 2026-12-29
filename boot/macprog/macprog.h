@@ -8,8 +8,9 @@
  * | main.c     | start, memory, the two tasks, the tick, the end, the log           |                                        |       |
  * | find.c     | which ROM and which volumes: rom_from, vols[].unit                 | main.c, the first part to open         |       |
  * | disk.c     | the volumes, the layer over them, the Mac's disk driver            | main.c; the Mac's Device Manager       | $1x   |
- * | screen.c   | the Amiga's screen and window, the picture drawn on it             | main.c                                 |       |
- * | video.c    | the display as the Mac has it: declaration ROM, driver             | rom.c; the Mac's Device Manager        | $2x   |
+ * | screen.c   | the Amiga's screen and window, the picture drawn on it             | main.c, adb.c                          |       |
+ * | video.c    | the display as the Mac has it: declaration ROM, driver, colours    | rom.c; the Mac's Device Manager        | $2x   |
+ * | changes.c  | what of the picture has changed since the last look                | screen.c                               |       |
  * | clock.c    | date and time, parameter RAM, Time Manager, the sound driver       | main.c; the ROM's copy                 | $0x   |
  * | input.c    | keys and mouse out of the window into inq                          | main.c                                 |       |
  * | adb.c      | keys and mouse out of inq into the Mac                             | the ROM's copy                         | $6x   |
@@ -103,11 +104,23 @@ extern u32 rom_from;                                     /* the ROM's address */
 #define NO_UNIT 0xFFFFFFFFu
 extern struct vol { u32 unit, off, blocks; } vols[VOLS];
 extern u32 layer_n, disk_n, disk_bytes;                  /* for the log: blocks in the layer, requests, bytes */
-/* screen.c. fb_w to fb_bpr are set by its open; main.c takes fb_bpr * fb_h bytes for the picture and sets fb_base before start */
-extern u32 fb_base, fb_w, fb_h, fb_bpr;
+/* screen.c. Its open sets fb_w, fb_h, fb_depth (the deepest the Mac may use: 1, 2, 4, 8) and fb_bpr (a row's bytes at that depth); main.c takes fb_bpr * fb_h
+ * bytes for the picture and sets fb_base before start */
+extern u32 fb_base, fb_w, fb_h, fb_bpr, fb_depth;
 extern struct Window *mac_window;                        /* 0: none */
-/* video.c */
+void screen_now(void);                                   /* a gate: what has changed is shown at once, not at the next tick */
+/* video.c: the picture's form now and its colours (8 bits a part); pic_rgb_new: they have changed */
+extern u32 pic_depth, pic_bpr;
+extern u8 pic_rgb[256][3]; extern volatile u8 pic_rgb_new;
 void video_declaration(void);                            /* into the end of the ROM's copy; by rom.c */
+/* changes.c */
+#define PIC_TABS 12                                      /* page tables for the picture: 256 KB each */
+extern u32 pic_tab[PIC_TABS], pic_tab_p[PIC_TABS];
+extern const u8 *pic_seen;                               /* the picture as show is to draw it, in the form of video.c */
+int changes_open(void); void changes_close(void);
+void changes(void (*show)(u32 x, u32 y, u32 w, u32 h)); /* host process */
+void pic_wrote(u32 a, u32 n);                            /* n bytes at a written by this program itself: any address */
+void pic_new(void);
 /* input.c, adb.c: key 1 a key (bit 7: up), 2 the button (bit 7: up); the pointer's place, in_move when it is new */
 extern struct inp { u8 key, code; } inq[64];
 extern volatile u8 in_h, in_t, in_move; extern volatile u16 in_x, in_y;

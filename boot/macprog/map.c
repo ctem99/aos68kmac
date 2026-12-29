@@ -86,6 +86,15 @@ static u32 build(u32 arg)
 		u32 *q = d ? pt : low;
 		if (d) { pt = (u32 *)(((u32)pt + 0x1FF) & ~0x1FFu); q = pt; pt += 128; for (i = 0; i < 128; i++) q[i] = L((root[d] & ~0x1FFu) + i * 4) | 4; root[d] = phys((u32)q) | 3; }
 		for (i = 0; i < 128; i++) if ((d << 25 | i << 18) - ram_base < ram_blocks * 0x40000) q[i] &= ~4u;
+		/* the picture's blocks: page tables of the Mac task's own, whose modified bits changes.c looks at and clears */
+		for (i = 0; i < 128; i++) {
+			u32 a = d << 25 | i << 18, k, n = (a - (fb_base & ~0x3FFFFu)) >> 18;
+			if (n >= PIC_TABS || a >= fb_base + fb_bpr * fb_h) continue;
+			if ((u32)(pt + 64) > tab_mem + 0x2000) return 5;
+			for (k = 0; k < 64; k++) if (!(pt[k] = walk(v[2], a + (k << 12)) & ~0x10u)) return 6;
+			pic_tab[n] = (u32)pt; pic_tab_p[n] = phys((u32)pt);
+			q[i] = pic_tab_p[n] | 3; pt += 64;
+		}
 	}
 	mp_sys.urp = v[2]; mp_mac.urp = phys((u32)root);
 	mp_sys.itt0 = v[3]; mp_sys.itt1 = v[4]; mp_sys.dtt0 = v[5]; mp_sys.dtt1 = v[6];

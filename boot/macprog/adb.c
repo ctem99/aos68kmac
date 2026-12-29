@@ -43,6 +43,7 @@ static void adb_send(u32 a, u32 b1, u32 b2)
 }
 static void input(void)
 {
+	u8 moved = in_move;
 	if (in_move) {                     /* the pointer: its place on the screen into MTemp and RawMouse, and CrsrNew for the cursor's task */
 		in_move = 0;
 		MW(0x828) = in_y; MW(0x82A) = in_x; MW(0x82C) = in_y; MW(0x82E) = in_x; MB(0x8CE) = MB(0x8CF);
@@ -53,5 +54,6 @@ static void input(void)
 		else if (ami2adb[e.code & 127] != 0xFF) adb_send(2, ami2adb[e.code & 127] | (e.code & 128), 0xFF);
 	}
 	mac_trap(t_DoVBLTask, 0, 0);               /* the vertical blank tasks of the display's slot, 0: the pointer is drawn in one (a display card's interrupt calls them) */
+	if (moved) screen_now();
 }
 void adb_gate(struct gate *g) { if (g->op & 15) input(); else adb_op(g->r); }
