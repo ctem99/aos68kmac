@@ -43,7 +43,7 @@ super:
 	rte
 
 /* u32 mmu_read(u32 *v): v[0..6] = TC, SRP, URP, ITT0, ITT1, DTT0, DTT1; supervisor mode */
-	.long	0x4D4D554B			/* "MMUK": the MOVECs behind it are left as they are (boot/cart/vbr.c vbr_search) */
+	.long	0x4D4D554B			/* "MMUK": the MOVECs behind it are left as they are (../cart/vbr.c vbr_search) */
 	.globl	mmu_read
 mmu_read:
 	move.l	4(%sp), %a0
@@ -117,7 +117,7 @@ cache_push:			/* u32 cache_push(u32): supervisor mode */
 
 /* tc_TrapCode. An A-line word goes to the Mac's dispatcher: the frame a 68040 would have pushed goes on the Mac's stack, the
  * status register with the Mac's own upper byte, and the CPU goes on in user mode at the Mac's vector $28. */
-	.long	0x54524150			/* "TRAP": the port's cartridge hands every exception of the task on at once (boot/cart/cart.S TRAPALL) */
+	.long	0x54524150			/* "TRAP": the port's cartridge hands every exception of the task on at once (../cart/cart.S OWNTASK) */
 	.globl	mp_trap
 mp_trap:
 	cmp.l	#10, (%sp)
