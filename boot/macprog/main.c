@@ -83,13 +83,13 @@ static u32 mem, memsz, timer;
 static u32 bit(u32 m) { u32 n = 0; while (m >>= 1) n++; return n; }
 static void tick(void) { tr->tr_node.io_Command = TR_ADDREQUEST; tr->tr_time.tv_secs = 0; tr->tr_time.tv_micro = clock_next(); exec(-462, 0, 0, 0, (u32)tr); }
 #ifdef SHARE
-/* make CDEF=-DSHARE: a counting task below the Mac task's priority: what it reaches in two seconds beside it, against alone, is what the Mac leaves over */
+/* make CDEF=-DSHARE=-3: a counting task of that priority, here below the Mac task's (-2): what it reaches in two seconds beside it, against alone, is what the Mac leaves over */
 static volatile u32 cnt; static u8 ct[92] __attribute__((aligned(4))); static u32 cstk[512];
 static void count(void) { for (;;) cnt++; }
 static void share_start(void)
 {
 	u32 c0;
-	ct[8] = 1; ct[9] = -3; L((u32)ct + 10) = (u32)"count"; L((u32)ct + 54) = L((u32)ct + 62) = (u32)(cstk + 512); L((u32)ct + 58) = (u32)cstk;
+	ct[8] = 1; ct[9] = SHARE; L((u32)ct + 10) = (u32)"count"; L((u32)ct + 54) = L((u32)ct + 62) = (u32)(cstk + 512); L((u32)ct + 58) = (u32)cstk;
 	lc(SysBase, -282, 0, 0, 0, 0, 0, (u32)ct, (u32)count, 0);
 	dos(-198, 10, 0, 0); c0 = cnt; dos(-198, 100, 0, 0);
 	mlog("share: alone %d in 2 s\n", cnt - c0); cnt = 0;
