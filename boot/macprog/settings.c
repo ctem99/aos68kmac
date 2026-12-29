@@ -23,7 +23,7 @@ const struct set_def set_defs[SETTINGS] = {
 	[SET_FORMATS]    = { "FORMATS", am, 0, S },
 	[SET_CLIPBOARD]  = { "CLIPBOARD", "SHARED SEPARATE", 0, 0 },
 	[SET_INPUT]      = { "INPUT", am, 0, T | S },
-	[SET_DRIVES]     = { "AMIGADRIVES", on, 0, S },
+	[SET_DRIVES]     = { "AMIGADRIVES", on, 0, T | S },
 	[SET_DOCSIZE]    = { "DOCUMENTSSIZE", "AUTOMATIC 1 2 4 8 16 32 64", 0, T | S },
 };
 #undef T

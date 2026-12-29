@@ -196,6 +196,7 @@ void shell_gate(struct gate *g)
 	case 0:
 		if (at) result(LOST, 0, 0);               /* started again by the Mac OS, after an error of its own in the middle of a request */
 		if (up++) mlog("shell: the opener is up again\n"); else ready = 1;
+		drives_idle();
 		if (up > 5) mac_stop("The program in the Finder's place ends again and again");
 		break;
 	case 1: r[0] = next((struct request *)r[8]); break;

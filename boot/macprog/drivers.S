@@ -66,6 +66,12 @@ mp_write:
 	.word	0x7116
 	move.l	mp_oldw, -(%sp)
 	rts
+/* at ToExtFS ($3F2): the File Manager's call for a volume of drives.c; a0 the parameter block, d0 a selector, the result back in d0 */
+	.globl	mp_extfs
+	.balign	4
+mp_extfs:
+	.word	0x7190
+	rts
 /* GetCurrentProcess (Inside Macintosh: Processes, _OSDispatch $0037): the process's number to a0 */
 mp_psn:	subq.l	#2, %sp
 	move.l	%a0, -(%sp)

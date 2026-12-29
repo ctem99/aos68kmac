@@ -142,6 +142,7 @@ void saves_idle(void)
 	busy = 1;
 	if (stage < 3) setup();
 	else {
+		drives_idle();
 		gates();
 		flush(); next_t = ML(0x16A) + 30;
 		for (; wr_out != wr_in; wr_out++) {

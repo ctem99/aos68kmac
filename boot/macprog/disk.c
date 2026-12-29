@@ -522,7 +522,7 @@ const struct part disk_part = { disk_open, 0, disk_tick, disk_close };
 
 /* the Mac's side */
 static const u16 t_DrvrInstall[] = { 0xA43D, 0x4E75 }, t_AddDrive[] = { 0xA04E, 0x4E75 }, t_NewPtrSysClear[] = { 0xA71E, 0x4E75 };
-static u32 disk_ref;
+u32 disk_ref;
 static void name(u32 p, char *b) { u32 i, n = p ? MB(p) : 0; for (i = 0; i < n && i < 31; i++) b[i] = MB(p + 1 + i); b[i] = 0; }
 static void install(u32 *r)
 {

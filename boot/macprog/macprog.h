@@ -10,6 +10,7 @@
  * | disk.c     | the volumes, the layer over them, the Mac's disk driver            | main.c; the Mac's Device Manager       | $1x   |
  * | documents.c| the volume Documents: its image file, how blocks come into it         | disk.c                                 |       |
  * | saves.c    | what the Mac OS is told and asked about its volumes                | disk.c; gate.c; the Mac's _Pack3, _Write | $15, $16 |
+ * | drives.c   | the Amiga's volumes as disks of the Mac OS                          | main.c; the Mac's File Manager; saves.c, shell.c | $9x |
  * | screen.c   | the Amiga's screen and window, the picture drawn on it             | main.c, adb.c                          |       |
  * | video.c    | the display as the Mac has it: declaration ROM, driver, colours    | rom.c; the Mac's Device Manager        | $2x   |
  * | changes.c  | what of the picture has changed since the last look                | screen.c                               |       |
@@ -25,7 +26,7 @@
  * | trap.c, low.S | exceptions, interrupts, tc_Launch and tc_Switch                 | exec                                   | $Fx   |
  * | drivers.S  | what of the drivers and of ADBOp the Mac's code enters             | the Mac's code                         |       |
  *
- * Free groups of gates: 3, 7, 9 to E. */
+ * Free groups of gates: 3, 7, A to E. */
 #ifndef MACPROG_H
 #define MACPROG_H
 typedef unsigned char u8;
@@ -138,6 +139,10 @@ u32 disk_state(u32 place);                               /* DS_ */
 #define DS_USER 1                                        /* a program's file is in the layer */
 #define DS_LOST 2                                        /* the layer is in memory alone */
 #define DS_OLD  4                                        /* a layer with a program's file did not fit its volume any more and was put aside */
+extern u32 disk_ref;                                     /* the driver's reference number, once the Mac OS has it */
+/* drives.c: the Amiga's volumes as disks of the Mac OS, drives DRIVE + VOLS and on. In the Mac task: new ones mounted, those that are gone let go of */
+extern const struct part drives_part;
+void drives_idle(void), drives_gate(struct gate *g);
 /* documents.c: the image Documents, 0 or its file */
 u32 docs_open(u32 *blocks);
 u32 docs_free(void);                                     /* what is free on the system's disk, in blocks of 512 bytes; makes the drawer KEPT */
