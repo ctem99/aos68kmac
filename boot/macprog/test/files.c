@@ -36,6 +36,17 @@ void run(void)
 	d = L(48); g->vol = *(u16 *)(*(u8 **)0x352 + 78);
 	line(g, "FSID", *(u16 *)(*(u8 **)0x352 + 76), 0x616D);
 	for (i = 1; i < 12; i++) { NEW(0, 0); L(18) = (u32)g->nm; W(22) = 0; W(28) = i; if (OS(0xA207, p, 0)) break; put(g, "volume "); g->nm[1 + g->nm[0]] = 0; put(g, (char *)g->nm + 1); put(g, " "); num(g, (s16)W(22)); put(g, " free "); num(g, W(62) * (L(48) >> 9) / 2); put(g, " KB of "); num(g, W(46) * (L(48) >> 9) / 2); put(g, "\r"); }
+#ifdef END      /* files left open at an end: 1 a bus error, 2 PowerOff, 3 nothing more is done until somebody ends the Mac OS, 4 ExitToShell */
+	{	static const char nm[] = "Left open 0"; char m[12]; for (i = 0; i < 12; i++) m[i] = nm[i]; m[10] += END;
+		create(g, m, 2, 0x54736554); open(g, m, 2, 0, 3, &r); open(g, m, 2, 1, 3, &r2);
+		for (i = 0; i < 16384; i++) g->buf[i] = i * 7 + (i >> 8);
+		rw(g, 1, r, g->buf, 10000, 0, 0, &act); rw(g, 1, r2, g->buf, 5000, 0, 0, &act); }
+	i = *(volatile u32 *)0x16A; while (*(volatile u32 *)0x16A - i < 60) __asm__ volatile (".word 0xA9B4" : : : "d0", "d1", "d2", "a0", "a1", "memory");
+	if (END == 1) *(volatile u32 *)0xF0F0F0F0 = 1;
+	if (END == 2) OS(0xA05B, 0, 0);
+	if (END == 4) return;
+	for (;;) __asm__ volatile (".word 0xA9B4" : : : "d0", "d1", "d2", "a0", "a1", "memory");
+#endif
 	NEW("Mac Test", 2); line(g, "DirCreate", OS(0xA260, p, 6), 0); d = L(48);
 	line(g, "GetCatInfo dir", info(g, "Mac Test", 2), 0); p = g->pb; line(g, " is a dir", p[30] & 0x10, 0x10); line(g, " same id", L(48) == d, 1); line(g, " parent", L(100), 2);
 	NEW("Mac Test", 2); line(g, "DirCreate again", OS(0xA260, p, 6), -48);

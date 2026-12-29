@@ -779,8 +779,9 @@ static const char *drives_open(const struct args *a)
 }
 static void drives_tick(u32 n)
 {
-	struct note *t;
+	struct note *t; u32 i;
 	if (!on || n % 60) return;
+	for (i = 0; i < FORKS; i++) if (forks[i].refs) header(&forks[i]);      /* a second fork's length: right in the file within a second, whatever happens to the Amiga */
 	for (t = notes_; t; t = t->next) if (t->dirty && !fork_of(t->drv, t->dir, t->name, 2)) { settle(t); break; }
 	if (n % 120 == 0) scan();
 }
@@ -1003,7 +1004,7 @@ static s32 volume_call(u32 pb, u32 op, u32 v)
 		if (!w) return -121;                                 /* tmwdoErr */
 		ML(t + w) = v; ML(t + w + 4) = q.id; ML(t + w + 8) = 0; ML(t + w + 12) = ML(pb + 28); MW(pb + 22) = w + 0x8001; return 0;
 	case 0x100 + 0x30: {                                    /* GetVolParms: version 2, 20 bytes */
-		u32 b[5] = { 2u << 16, 0, 0, 0, 0 }, n = ML(pb + 36), a = 1u << 16 | 1u << 17 | 1u << 19 | 1u << 20 | 1u << 25 | 1u << 28 | 1u << 29, to = ML(pb + 32);
+		u32 b[5] = { 2u << 16, 0, 0, 0, 0 }, n = ML(pb + 36), a = 1u << 12 | 1u << 16 | 1u << 17 | 1u << 19 | 1u << 20 | 1u << 25 | 1u << 28 | 1u << 29, to = ML(pb + 32);
 		b[0] |= a >> 16; b[1] = a << 16; if (n > 20) n = 20; for (i = 0; i < n; i++) MB(to + i) = ((u8 *)b)[i]; ML(pb + 40) = n; return 0; }
 	}
 	return -50;
@@ -1024,7 +1025,12 @@ static int external(u32 pb, u32 sel, s32 *out)
 	case 0x107: case 0x108: if (!ours(reqst)) return 0; *out = 0; return 1;      /* GetWDInfo, GetFCBInfo: the ROM has filled them in ($10522, $11D06) */
 	case 0x07: case 0x14: if (!ours(reqst) && (s16)MW(pb + 28) > 0) return 0; if ((s16)MW(pb + 28) > 0) v = reqst; break;
 	}
-	if (op >= 0x120 && op < 0x130) { if (!ours(reqst)) return 0; *out = -50; return 1; }     /* the desktop database: none here */
+	/* the desktop database (More Macintosh Toolbox, "Desktop Manager"): an empty one, open under the volume's number. A volume that says it has none gets a file "Desktop" from the System */
+	if (op >= 0x120 && op < 0x130) {
+		if (op == 0x120 || op == 0x12E) { v = place(pb, 0); if (!ours(v)) return 0; ML(0x3EE) = v; MW(pb + 24) = MW(v + 78); *out = 0; return 1; }
+		if (!ours(vcb_by(MW(pb + 24)))) return 0;
+		*out = op == 0x121 || op == 0x12B ? 0 : op == 0x123 || op == 0x124 || op == 0x127 || op == 0x12A ? -5012 : -44; return 1;      /* CloseDown, Flush; GetIcon, GetIconInfo, GetAPPL, GetComment: afpItemNotFound */
+	}
 	if (!v) v = place(pb, h);
 	if (!ours(v)) { if (!ours(reqst)) return 0; v = reqst; }
 	q.drv = drive_of(v); ML(0x3EE) = v; e = -50;
