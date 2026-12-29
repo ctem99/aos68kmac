@@ -146,6 +146,9 @@ static int look(u32 v, u32 b, u32 n, u8 *to)
 		if (k <= 8) for (r = 0; r < (int)k; r++) if ((f = find(KEY(v, b + i + r))) && hold(f)) { copy(f->d, to + (i + r) * 512, 512); f->used = 1; }
 	}
 	spill();
+	/* The layer ends with a point, at which all structures of the volume were written: its master directory block says so (drAtrb, bit 8: unmounted properly).
+	 * Without that the Mac OS examines the volume when it starts, and after an installer's 6,400 blocks in the layer it did not come up again */
+	if (v != DOCS && b <= 2 && b + n > 2 && find(KEY(v, 2))) W((u32)to + (2 - b) * 512 + 10) |= 0x0100;
 	shell_lay(v, b, n, (u32)to);                         /* the opener in the Finder's place: read, never written */
 	pic_wrote((u32)to, n * 512);
 	return 0;
