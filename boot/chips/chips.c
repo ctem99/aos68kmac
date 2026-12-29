@@ -692,10 +692,11 @@ static __attribute__((noinline)) void bd_draw(const int *m, int full)
 	bd_lo = MAXROWS; bd_hi = 0;
 }
 static void dw_end(void);                       /* the display window */
-/* the frame drawn: nothing to look at when neither the display's setup nor a run changed; full: 1 every line, 3 those that could not be reused */
+/* the frame drawn: nothing to look at when neither the display's setup nor a run changed; full: bit 0 the rows without a line of this frame have lost their picture; bit 1
+ * lines were left as they are or moved, not drawn (cart/vecs.c flip, sc), so that the colours counted are not the frame's */
 static void sp_end(void);
 static void bd_scale(void);
-static void bd_fill(const int *m, int full) { hp_end(full == 1); sp_end(); if (full || bd_lo < bd_hi) bd_draw(m, full); cw_b1 = CW_LINES; if (cw_go) cw_t2 = bmc->t2(); bd_scale(); dw_end(); }
+static void bd_fill(const int *m, int full) { hp_end(full == 1); sp_end(); full &= 1; if (full || bd_lo < bd_hi) bd_draw(m, full); cw_b1 = CW_LINES; if (cw_go) cw_t2 = bmc->t2(); bd_scale(); dw_end(); }
 
 /* ---- the display window ----
  * DIWSTRT's horizontal start is a place on the screen: "A starting position of ($81,$2C) centers a normal size display"

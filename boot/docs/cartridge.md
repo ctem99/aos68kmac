@@ -834,7 +834,9 @@ table", at address 0 as on a 68000.
   another copper list, asks for the way out, taken before the render's next line. The tick the render was begun in ends there and
   dispatches as any other: the handler has the program's stack and frame, and may switch tasks or never return. A later tick goes on with
   the render: below level 3 with nothing due, after 8 lines all the same, and at level 3 or above after 320 lines. Before that the program has a tick's
-  time behind each level 3 handler (l3_seen). A program that waits for a line, or polls INTREQR, has the render in parts ("A program that waits for a line").
+  time behind each level 3 handler (l3_seen). Code that INTENA's master bit is off for (exec's Disable(), which timer.device calls at each GetSysTime) has up to
+  32 lines to switch it on before a render is begun or gone on with (vecs.c vb_wait, DIS_MAX): no interrupt can be let in there. Drawn at once, one render after
+  another found the code at the same instruction, and in ProTracker 3.15 and 3.61 a level 6 interrupt came up to 126 and 166 ms late, a tone 160 and 180 ms. A program that waits for a line, or polls INTREQR, has the render in parts ("A program that waits for a line").
 
   | Shared with the program's code meanwhile | Rule |
   |---|---|
@@ -1523,7 +1525,10 @@ the cartridge's data below it. So does a program's exception whose handler canno
   handler begins with such a word. It would come again and again, each frame below the one before, through all the program's memory
   (Sabre Team with NoVBRMove, whose vector 2 holds data of the program);
 - there are less than 60 bytes of RAM below the frame (cart.S EXC_ROOM; also looked at before an Amiga interrupt is dispatched,
-  .Ldisp). A chip write of the handler is an access fault with a frame of 60 bytes.
+  .Ldisp). A chip write of the handler is an access fault with a frame of 60 bytes;
+- it comes in user mode, the task's trap code is the ROM's, and there is no RAM below the program's own stack pointer, or only the vectors
+  (vecs.c trap_lost). dos.library's trap code saves the registers there: with the pointer at $7 it wrote over ExecBase's address at 4, and
+  the CPU halted (Sound Editor).
 
 What the CPU cannot stack stays a halt, as on an Amiga with a 68040 (UM 7.6.3): the frame itself, a chip write of the program with less
 than 60 bytes left; and an exception that goes through a stub of vbr_tab (TRAP) with less than 12 bytes below its frame.
