@@ -1,0 +1,273 @@
+m68k: packed decimal numbers (FMOVE.P and the other instructions with a source in that format, FMOVE.P to memory with its
+k-factor) are carried out, as FSIN and the others that a 68040 leaves to software. Before: vector 55 with a state frame that
+does not name the number, so the software package gave nothing and the instruction came back for ever (LabVIEW on the Mac OS).
+Format: M68000PRM 1.5.1; k-factor: FMOVE. 156 numbers of 17 digits compared with exact arithmetic, both ways: all equal.
+--- a/target/m68k/fpu_helper.c	2026-12-29 07:49:21
++++ b/target/m68k/fpu_helper.c	2026-12-29 07:49:21
+@@ -747,3 +747,154 @@
+ {
+     res->d = floatx80_cosh(val->d, &env->fp_status);
+ }
++
++/*
++ * Packed decimal real (M68000PRM figure 1-11): sign of the mantissa, sign of
++ * the exponent, two bits set for infinities and NaNs, three digits of
++ * exponent, a fourth for overflows, one digit before the point and 16 behind
++ * it. The numbers are scaled in float128, whose 113 bits hold 10^48 exactly.
++ */
++static float128 scale10(float128 v, int e, float_status *st)
++{
++    while (e) {
++        int n = MIN(abs(e), 2400), k = n;
++        float128 p = uint64_to_float128(1, st), b = uint64_to_float128(10, st);
++
++        for (; k; k >>= 1) {
++            if (k & 1) {
++                p = float128_mul(p, b, st);
++            }
++            if (k > 1) {
++                b = float128_mul(b, b, st);
++            }
++        }
++        v = e > 0 ? float128_mul(v, p, st) : float128_div(v, p, st);
++        e += e > 0 ? -n : n;
++    }
++    return v;
++}
++
++static float_status packed_status(void)
++{
++    float_status st = { };
++
++    set_float_rounding_mode(float_round_nearest_even, &st);
++    set_float_2nan_prop_rule(float_2nan_prop_ab, &st);
++    set_float_default_nan_pattern(0b01111111, &st);
++    return st;
++}
++
++void HELPER(extfpp)(CPUM68KState *env, FPReg *res, uint32_t w, uint64_t digits)
++{
++    float_status st = packed_status();
++    uint64_t m = w & 15;
++    float128 v;
++    int e, i;
++
++    if ((w & 0x7fff0000) == 0x7fff0000) {
++        res->l.upper = 0x7fff | (w >> 31) << 15;
++        res->l.lower = digits;
++        return;
++    }
++    for (i = 60; i >= 0; i -= 4) {
++        m = m * 10 + (digits >> i & 15);
++    }
++    e = (w >> 24 & 15) * 100 + (w >> 20 & 15) * 10 + (w >> 16 & 15);
++    if (w & 0x40000000) {
++        e = -e;
++    }
++    v = uint64_to_float128(m, &st);
++    if (m) {
++        v = scale10(v, e - 16, &st);
++    }
++    if (w >> 31) {
++        v = float128_chs(v);
++    }
++    res->d = float128_to_floatx80(v, &env->fp_status);
++}
++
++void HELPER(ldfpp)(CPUM68KState *env, FPReg *res, uint32_t addr, uint32_t idx)
++{
++    uintptr_t ra = GETPC();
++    MemOpIdx o4 = make_memop_idx(MO_TEUL, idx), o8 = make_memop_idx(MO_TEUQ, idx);
++    uint32_t w = cpu_ldl_mmu(env, addr, o4, ra);
++
++    HELPER(extfpp)(env, res, w, cpu_ldq_mmu(env, addr + 4, o8, ra));
++}
++
++void HELPER(stfpp)(CPUM68KState *env, FPReg *val, uint32_t addr, uint32_t kf,
++                   uint32_t idx)
++{
++    uintptr_t ra = GETPC();
++    MemOpIdx o4 = make_memop_idx(MO_TEUL, idx), o8 = make_memop_idx(MO_TEUQ, idx);
++    uint32_t w = (uint32_t)(val->l.upper >> 15) << 31;
++    uint64_t digits = 0;
++    int k = (int32_t)kf;
++
++    if (k > 17) {
++        float_raise(float_flag_invalid, &env->fp_status);
++        k = 17;
++    }
++    if (floatx80_is_infinity(val->d, &env->fp_status)) {
++        w |= 0x7fff0000;
++    } else if (floatx80_is_any_nan(val->d)) {
++        w |= 0x7fff0000;
++        digits = val->l.lower | 1ull << 62;
++    } else if (!floatx80_is_zero(val->d)) {
++        float_status st = packed_status();
++        float128 v = float128_abs(floatx80_to_float128(val->d, &st));
++        int hi = val->l.upper & 0x7fff, e, n, i, mode;
++        uint64_t m, top;
++
++        /* the decimal exponent by the binary one, at most one or two off */
++        hi = (hi ? hi : 1) - 16383 - clz64(val->l.lower);
++        e = hi * 30103LL / 100000 - (hi < 0);
++        while (float128_lt(scale10(v, -e, &st), uint64_to_float128(1, &st), &st)) {
++            e--;
++        }
++        while (!float128_lt(scale10(v, -e, &st), uint64_to_float128(10, &st), &st)) {
++            e++;
++        }
++        n = k > 0 ? k : MAX(1, MIN(17, e + 1 - k));
++        for (top = 1, i = 0; i < n; i++) {
++            top *= 10;
++        }
++        /* the rounding is that of the number with its sign, which v has not */
++        mode = get_float_rounding_mode(&env->fp_status);
++        if ((w >> 31) && mode == float_round_up) {
++            mode = float_round_down;
++        } else if ((w >> 31) && mode == float_round_down) {
++            mode = float_round_up;
++        }
++        v = scale10(v, n - 1 - e, &st);
++        set_float_rounding_mode(mode, &st);
++        set_float_exception_flags(0, &st);
++        m = float128_to_int64(v, &st);
++        if (get_float_exception_flags(&st) & float_flag_inexact) {
++            float_raise(float_flag_inexact, &env->fp_status);
++        }
++        if (m >= top) {                  /* 9.99 rounded up */
++            m = top / 10;
++            e++;
++        }
++        for (i = n; i < 17; i++) {
++            m *= 10;
++        }
++        for (i = 0; i < 64; i += 4) {
++            digits |= (m % 10) << i;
++            m /= 10;
++        }
++        w |= m;
++        if (e < 0) {
++            w |= 0x40000000;
++            e = -e;
++        }
++        w |= (e / 100 % 10) << 24 | (e / 10 % 10) << 20 | (e % 10) << 16;
++        if (e > 999) {
++            w |= e / 1000 << 12;
++            float_raise(float_flag_invalid, &env->fp_status);
++        }
++    }
++    cpu_stl_mmu(env, addr, w, o4, ra);
++    cpu_stq_mmu(env, addr + 4, digits, o8, ra);
++}
+--- a/target/m68k/helper.h	2026-12-29 07:49:21
++++ b/target/m68k/helper.h	2026-12-29 07:49:21
+@@ -20,6 +20,9 @@
+ #define dh_typecode_fp dh_typecode_ptr
+ 
+ DEF_HELPER_3(exts32, void, env, fp, s32)
++DEF_HELPER_4(extfpp, void, env, fp, i32, i64)
++DEF_HELPER_4(ldfpp, void, env, fp, i32, i32)
++DEF_HELPER_5(stfpp, void, env, fp, i32, i32, i32)
+ DEF_HELPER_3(extf32, void, env, fp, f32)
+ DEF_HELPER_3(extf64, void, env, fp, f64)
+ DEF_HELPER_2(redf32, f32, env, fp)
+--- a/target/m68k/translate.c	2026-12-29 07:49:21
++++ b/target/m68k/translate.c	2026-12-29 07:49:21
+@@ -109,6 +109,7 @@
+     int done_mac;
+     int writeback_mask;
+     TCGv writeback[8];
++    TCGv fp_k;           /* FMOVE.P to memory: the k-factor */
+     bool ss_active;
+ } DisasContext;
+ 
+@@ -657,7 +658,9 @@
+     case 0: return OS_LONG;
+     case 1: return OS_SINGLE;
+     case 2: return OS_EXTENDED;
+-    case 3: return OS_PACKED;
++    case 3:
++    case 7:              /* to memory, the k-factor in a data register */
++        return OS_PACKED;
+     case 4: return OS_WORD;
+     case 5: return OS_DOUBLE;
+     case 6: return OS_BYTE;
+@@ -958,11 +961,12 @@
+         tcg_gen_st_i64(t64, fp, offsetof(FPReg, l.lower));
+         break;
+     case OS_PACKED:
+-        /*
+-         * unimplemented data type on 68040/ColdFire
+-         * FIXME if needed for another FPU
+-         */
+-        gen_exception(s, s->base.pc_next, EXCP_FP_UNIMP);
++        if (m68k_feature(s->env, M68K_FEATURE_CF_FPU)) {
++            gen_exception(s, s->base.pc_next, EXCP_FP_UNIMP);
++            break;
++        }
++        /* a 68040 leaves it to software (vector 55), as FSIN and others */
++        gen_helper_ldfpp(tcg_env, fp, addr, tcg_constant_i32(index));
+         break;
+     default:
+         g_assert_not_reached();
+@@ -1005,11 +1009,11 @@
+         tcg_gen_qemu_st_i64(t64, tmp, index, MO_TEUQ);
+         break;
+     case OS_PACKED:
+-        /*
+-         * unimplemented data type on 68040/ColdFire
+-         * FIXME if needed for another FPU
+-         */
+-        gen_exception(s, s->base.pc_next, EXCP_FP_UNIMP);
++        if (m68k_feature(s->env, M68K_FEATURE_CF_FPU)) {
++            gen_exception(s, s->base.pc_next, EXCP_FP_UNIMP);
++            break;
++        }
++        gen_helper_stfpp(tcg_env, fp, addr, s->fp_k, tcg_constant_i32(index));
+         break;
+     default:
+         g_assert_not_reached();
+@@ -1137,11 +1141,13 @@
+                 tcg_gen_st_i64(t64, fp, offsetof(FPReg, l.lower));
+                 break;
+             case OS_PACKED:
+-                /*
+-                 * unimplemented data type on 68040/ColdFire
+-                 * FIXME if needed for another FPU
+-                 */
+-                gen_exception(s, s->base.pc_next, EXCP_FP_UNIMP);
++                if (m68k_feature(s->env, M68K_FEATURE_CF_FPU)) {
++                    gen_exception(s, s->base.pc_next, EXCP_FP_UNIMP);
++                    break;
++                }
++                tmp = tcg_constant_i32(read_im32(env, s));
++                t64 = tcg_constant_i64(read_im64(env, s));
++                gen_helper_extfpp(tcg_env, fp, tmp, t64);
+                 break;
+             default:
+                 g_assert_not_reached();
+@@ -5049,6 +5055,14 @@
+     case 3: /* fmove out */
+         cpu_src = gen_fp_ptr(REG(ext, 7));
+         opsize = ext_opsize(ext, 10);
++        if (opsize == OS_PACKED) {
++            s->fp_k = tcg_temp_new();
++            if (ext & 0x1000) {
++                tcg_gen_sextract_i32(s->fp_k, DREG(ext, 4), 0, 7);
++            } else {
++                tcg_gen_movi_i32(s->fp_k, sextract32(ext, 0, 7));
++            }
++        }
+         if (gen_ea_fp(env, s, insn, opsize, cpu_src,
+                       EA_STORE, IS_USER(s)) == -1) {
+             gen_addr_fault(s);
+@@ -5069,6 +5083,9 @@
+     }
+     if (ext & (1 << 14)) {
+         /* Source effective address.  */
++        if (((ext >> 10) & 7) == 7) {
++            goto undef;
++        }
+         opsize = ext_opsize(ext, 10);
+         cpu_src = gen_fp_result_ptr();
+         if (gen_ea_fp(env, s, insn, opsize, cpu_src,
