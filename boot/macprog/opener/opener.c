@@ -16,7 +16,7 @@ static struct request rq;
 static u8 name[256];
 static u32 pb[32];                        /* a parameter block, 108 bytes at most */
 static struct { struct psn p; u8 name[32]; } started[16]; static u32 nstarted;
-static u8 grace, again;                     /* again: the end is for a restart */
+static u8 grace, again, quit;                     /* again: the end is for a restart */
 static u8 *who;                           /* the name of what a result is about */
 
 static void zero(void *p, u32 n) { u8 *b = p; while (n--) *b++ = 0; }
@@ -202,7 +202,8 @@ static void requests(void)
 	if (have && !taken) result(start(&app, 0));
 }
 
-/* the Apple events that come to the Finder's place. aevt odoc and FNDR sope: open these; FNDR shut, rest and aevt quit: every program is asked to quit;
+/* the Apple events that come to the Finder's place. aevt odoc and FNDR sope: open these; FNDR shut and rest: every program is asked to quit;
+ * aevt quit: this one alone goes, as the Finder does for an installer that wants to be alone; the Mac OS starts it again when no program is left;
  * aevt obit: a program has ended, with its error */
 int apple_event(void *ev, void *reply)
 {
@@ -221,7 +222,8 @@ int apple_event(void *ev, void *reply)
 		AEDisposeDesc(&list);
 		return 0;
 	}
-	if ((cls == 'FNDR' && (id == 'shut' || id == 'rest')) || (cls == 'aevt' && id == 'quit')) {
+	if (cls == 'aevt' && id == 'quit') { quit = 1; return 0; }
+	if (cls == 'FNDR' && (id == 'shut' || id == 'rest')) {
 		p.hi = p.lo = 0; again = id == 'rest';
 		while (!GetNextProcess(&p)) if (!same(&p, &self)) {
 			struct desc who, q, r = { 'null', 0 };
@@ -264,6 +266,7 @@ void opener(void)
 		n = processes(0, 0, &any);
 		if (grace) grace--;
 		if (!n && !grace && gate_none(0, 0, 0)) leave();
+		if (n && quit) { gate_ready(1, 0, 0); return; }
 		if (!n || GetFrontProcess2(&f, -1)) continue;
 		if (!same(&f, &self)) { last = f; gate_idle(0, 0, 0); }
 		else if (!grace) SetFrontProcess(processes(is_psn, &last, &f) ? &last : &any);       /* the Finder's place has nothing to show: never in front */

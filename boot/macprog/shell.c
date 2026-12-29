@@ -18,7 +18,7 @@ static struct item items[ITEMS]; static volatile u32 it_in, it_out; static u32 g
 static struct hand { struct Message m; u32 n, late; struct item *it; } hand;
 static struct MsgPort *port, *back;
 static volatile u8 up, at, ready, opened, closing, shown;    /* how often the application has come up; it is at a request; its start is done; a program was launched; the end has begun; the screen is in front */
-static volatile u32 idle;
+static volatile u32 idle; static u32 quits;                  /* quits: how often the application was asked to go */
 static u8 active;
 
 /* ---- the files */
@@ -194,9 +194,10 @@ void shell_gate(struct gate *g)
 	u32 *r = g->r; char b[64];
 	switch (g->op & 15) {
 	case 0:
+		if (r[0]) { quits++; mlog("shell: the opener quits\n"); break; }
 		if (at) result(LOST, 0, 0);               /* started again by the Mac OS, after an error of its own in the middle of a request */
 		if (up++) mlog("shell: the opener is up again\n"); else { ready = 1; ext_up(); }
-		if (up > 5) mac_stop("The program in the Finder's place ends again and again");
+		if (up > 5 + quits) mac_stop("The program in the Finder's place ends again and again");
 		break;
 	case 1: r[0] = next((struct request *)r[8]); break;
 	case 2: result(r[0], r[8], r[9]); break;
