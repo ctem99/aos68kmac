@@ -1061,7 +1061,10 @@ clean:
 include deps.mk
 -include $(sort $(wildcard $(O)/*.d $(O)/hwtest/*.d $(O)/folderfs/*.d $(O)/toolboxfs/*.d out/*.d out/hwp/*.d out/fdhw/*.d))
 
-# Macintosh Software Support (macprog/), made only when asked for
+# Macintosh Software Support (macprog/, docs/macintosh-software.md): $(O)/macprog/OpenMacProgram, MacProgramNames, the preferences program
+# MacintoshCompatibility with its icon, and NoMacProgram, which stands in the first one's place where the support is not installed (install: macprog/install.py <hdf>)
 macprog:
-	$(MAKE) -C macprog
+	$(MAKE) -C macprog O=$(abspath $(O))/macprog
+	$(SCAN) $(O)/macprog/OpenMacProgram $(O)/macprog/MacProgramNames $(O)/macprog/NoMacProgram $(O)/macprog/MacintoshCompatibility
+all parts: macprog
 .PHONY: macprog

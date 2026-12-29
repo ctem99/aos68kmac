@@ -181,7 +181,7 @@ Documents: boot/docs/serial-midi.md, boot/docs/network.md.
 
 ### Programs
 
-Documents: boot/docs/cartridge.md, boot/docs/cd-hfs.md "CD32 programs".
+Documents: boot/docs/cartridge.md, boot/docs/cd-hfs.md "CD32 programs", boot/docs/macintosh-software.md.
 
 | Function | Extent |
 |---|---|
@@ -189,6 +189,7 @@ Documents: boot/docs/cartridge.md, boot/docs/cd-hfs.md "CD32 programs".
 | Save states | under WHDLoad: one state in RAM, four in files on the startup disk |
 | CD32 | start of a CD32 disc in the drive; cd.device, freeanim.library; saved games in the emulated NVRAM and through nonvolatile.library |
 | Program records | ENVARC:Records; optional |
+| Programs for the 68k Mac OS | opened from their icons on Mac volumes or by name in the Shell, with the extra Macintosh Software Support and a Mac OS 7.6.1 of the user; Mac volumes only read, documents saved on a volume of their own; no sound |
 
 ### Early Startup Control
 
@@ -226,6 +227,7 @@ Installation: installer CD, image tool, `InstallExtras`. Document: boot/docs/ins
 | Hardware Check | Workbench | recommended |
 | Macintosh Floppy Drive | Workbench | recommended |
 | Writing on HFS+ Volumes | Workbench | optional |
+| Macintosh Software Support | Software | recommended |
 | CD32 Disc Support | Software | optional |
 | AHI Sound | Software | recommended |
 | Internet (AmiTCP) | Connections | recommended |
@@ -300,6 +302,7 @@ Requirements: Python 3.7 or later; window: tkinter with Tk 8.6 or later. Packed 
 | AmigaDOS volume image (FFS or OFS) | optional for a hard drive, at least one for an installer CD |
 | Picasso96 2.0, the Aminet archive | optional; RTG screens |
 | Quadra 800 ROM image | needed for qemu only |
+| Mac OS 7.6.1 | optional; Mac programs: a System Folder on a Mac volume, a CD or in an image file |
 
 - **Volumes.** Accepted regardless of release; name, size and version numbers as read; conditions that prevent a start reported
   (wrapper/README.md "What is read from a volume").
