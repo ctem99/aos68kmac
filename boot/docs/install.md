@@ -98,6 +98,7 @@ boot/release/stock-os39, stock-cwb-advsp and stock-cwb-os39, System.hdf each. MB
 | 700 MB disc (80 minutes) | 360,000 blocks; the image fits |
 | 800 MB disc (90 minutes) | 405,000 blocks; the image fits |
 | CD image on the BlueSCSI | no size limit |
+| Added by the extra MacPrograms, 2026-12-29 | 289 KB in the partition Install |
 
 ## Extras
 
@@ -116,8 +117,8 @@ The port's additions to an AmigaDOS volume, each once on the CD, installed on th
 | Monitor | Macintosh Monitor Sizes: the chip set's monitor driver for the Mac displays | Essentials, essential | 9 | DEVS:Monitors/MacChipset | monitor/install.py |
 | Tools | Macintosh Tools: ShutDown, Floppy, LoadRecords | Essentials, essential | 65 | C:, SYS:Shut Down, SYS:Tools/Floppy; a line in S:Startup-Sequence | amiga/install.py |
 | HWProbe | Hardware Check | Workbench, recommended | 340 | C:HWProbe; a line in S:User-Startup | bench/hwprobe/install.py |
-| MacDisks | CD and Macintosh Volumes | Essentials, essential | 116 | L:MacFileSystem and its two back ends, DEVS:DOSDrivers/CD0, MAC0-MAC3; C:OpenMacProgram, which names MacPrograms as not installed, where the volume has none | cdfs/install.py |
-| MacPrograms | Macintosh Software Support (macintosh-software.md); needs MacDisks and, to open a program, a Mac OS of the user | Software, recommended | @KB@ | C:OpenMacProgram, C:MacProgramNames, DEVS:DOSDrivers/DOC0; a line in S:User-Startup. Taken off by `OpenMacProgram REMOVE` | macprog/install.py |
+| MacDisks | CD and Macintosh Volumes | Essentials, essential | 151 | L:MacFileSystem and its two back ends, DEVS:DOSDrivers/CD0, MAC0-MAC3; C:OpenMacProgram, which names MacPrograms as not installed, where the volume has none | cdfs/install.py |
+| MacPrograms | Macintosh Software Support (macintosh-software.md); needs MacDisks and, to open a program, a Mac OS of the user | Software, recommended | 289 | C:OpenMacProgram, C:MacProgramNames, DEVS:DOSDrivers/DOC0; a line in S:User-Startup. Taken off by `OpenMacProgram REMOVE` | macprog/install.py |
 | DiskImages | Disk Image Files: diskimage.device 52.35; needs MacDisks | Workbench, recommended | 283 | DEVS:, DEVS:DiskImage, LIBS:, C:, DEVS:DOSDrivers/IDF0, ICD0 | diskimage/install.py |
 | DiskImageGui | Disk Image Window: DiskImageGUI, the window for the drives of DiskImages (devices.md "Disk image files"); needs DiskImages and the volume's ReAction or ClassAct classes (its lines Files) | Workbench, optional | 85 | SYS:System/DiskImageGUI, LOCALE:Catalogs, ENVARC:DiskImage; LIBS:screennotify.library, SYS:Classes/Images/titlebar.image and png.image where the volume has none | diskimage/install.py install_gui |
 | MacFloppy | Macintosh Floppy Drive: PC and Mac disks in the Mac's own floppy drive (floppy.md "The Mac's floppy drive"); needs MacDisks | Workbench, recommended | 34 | DEVS:macfloppy.device, C:EjectFloppy, SYS:Tools/EjectFloppy, DEVS:DOSDrivers/PCFD, MACFD | macfloppy/install.py |
@@ -134,7 +135,7 @@ The port's additions to an AmigaDOS volume, each once on the CD, installed on th
 | Kermit | Kermit File Transfer: C-Kermit 5A(188) (serial-midi.md "Kermit") | Connections, optional | 278 | C:kermit | amiga/kermit_install.py |
 | AHI | AHI Sound: AHI 4.18 with the driver of the Mac's sound chip (ahi.md); an ahi.device, a preferences program and settings that the volume has stay as they are | Software, recommended | 209 | DEVS:AHI/macsound.audio, DEVS:AudioModes/MACSOUND; DEVS:ahi.device, SYS:Prefs/AHI, LIBS:bgui.library and ENVARC:Sys/ahi.prefs where the volume has none | ahi/install.py |
 
-- All twenty-one go on each volume of the reference CD.
+- All but MacPrograms go on each volume of the reference CD; MacPrograms was put on two of them, one with icon.library 40 and one with version 45 (2026-12-29).
 - A CD built with `--kickstarts` has one more, Kickstart Files (Software, recommended): the user's Kickstart and .RTB files in
   DEVS:Kickstarts, under the names WHDLoad looks for (kickstarts.py).
 - WHDLoad is not among them, and it needs no option here (cartridge.md "WHDLoad").
