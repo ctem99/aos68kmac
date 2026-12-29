@@ -199,7 +199,7 @@ static void say(const char *f, u32 n, const char *t)
 	es.es_TextFormat = (void *)f;
 	if (IntuitionBase) lc(IntuitionBase, -588, 0, 0, 0, 0, 0, (u32)&es, 0, (u32)v);                  /* EasyRequestArgs */
 }
-static const char *error_name(u32 n)      /* the names of Inside Macintosh: Operating System Utilities, "System Errors" */
+const char *error_name(u32 n)      /* the names of Inside Macintosh: Operating System Utilities, "System Errors" */
 {
 	static const char *const t[] = { "Bus error", "Address error", "Illegal instruction", "Zero divide", "Check exception", "TrapV exception", "Privilege violation",
 		"Trace exception", "A-line exception", "F-line exception", "Miscellaneous exception", "Unimplemented core routine", "Spurious interrupt", "I/O system error",

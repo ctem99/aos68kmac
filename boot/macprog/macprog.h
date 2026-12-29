@@ -99,6 +99,7 @@ void host_idle(void);                                    /* a gate: nothing to d
 enum { E_QUIT = 1, E_BREAK, E_KEY, E_TIME, E_OFF, E_RESTART, E_ERROR, E_FAULT };
 void mac_end(u32 how, u32 n);
 void mac_stop(const char *why);
+const char *error_name(u32 n);                           /* a system error's name, "": without one */
 extern volatile u32 host_ticks;
 
 /* find.c */

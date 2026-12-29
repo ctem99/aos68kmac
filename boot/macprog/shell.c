@@ -177,14 +177,14 @@ static struct say { s32 e; u32 want, least, free; char name[64]; } says[8]; stat
 static struct Window *req;
 static void result(s32 e, u32 nm, u32 room)
 {
-	struct say *s = &says[say_in & 7]; const char *l = cn_n ? cn[cn_n - 1] : cur.path; u32 i;
+	struct say *s = &says[say_in & 7]; const char *l = cn_n ? cn[cn_n - 1] : cur.path; char b[64]; u32 i;
+	if (nm) mac_name_to_latin((const u8 *)nm + 1, B(nm), b, sizeof b); else { for (i = 0; i < 63 && l[i]; i++) b[i] = l[i]; b[i] = 0; }
 	at = 0;
-	if (!e) { opened = 1; idle = 0; shown &= ~1; mlog("shell: opened\n"); return; }
+	if (!e) { opened = 1; idle = 0; shown = 0; mlog("shell: %s opened\n", b); return; }
 	if (say_in - say_out >= 8) return;
 	s->e = e; s->want = s->least = s->free = 0;
 	if (room) { s->want = L(room); s->least = L(room + 4); s->free = L(room + 8); }
-	if (nm) mac_name_to_latin((const u8 *)nm + 1, B(nm), s->name, sizeof s->name);
-	else { for (i = 0; i < 63 && l[i]; i++) s->name[i] = l[i]; s->name[i] = 0; }
+	for (i = 0; i < 64; i++) s->name[i] = b[i];
 	mlog("shell: %s: %d (%d, %d, %d)\n", s->name, e, s->want, s->least, s->free);
 	say_in++;
 }
@@ -231,7 +231,7 @@ static const char *reason(struct say *s, u32 *a)
 	case NO_VOLUME: return "\"%s\" is not on a volume that the Mac OS has.";
 	case NOT_A_FILE: return "\"%s\" is a drawer or a volume.";
 	case LOST: return "\"%s\" was not opened: the program that opens it had an error.";
-	case ENDED: a[1] = s->want; return "\"%s\" has ended with the error %ld of the Mac OS.";
+	case ENDED: a[1] = s->want; a[2] = (u32)error_name(s->want); return "\"%s\" has ended with an error: %ld.\n%s\nWhat was not saved in it is lost.";
 	case -108: case -601: a[1] = s->least >> 10; a[2] = s->free >> 10; return s->least ? "\"%s\" needs %ld KB of memory.\nThe Mac OS has %ld KB free." : "There is not enough memory for \"%s\".";
 	case -605: return "\"%s\" needs more memory than its own settings give it.";
 	case -602: return "\"%s\" is not made for 32-bit addresses.";
@@ -255,10 +255,10 @@ static void shell_tick(u32 n)
 		if (!closing) { groups++; for (i = 0; i < h->n && it_in - it_out < ITEMS; i++) { items[it_in % ITEMS] = h->it[i]; items[it_in % ITEMS].group = groups; it_in++; } mlog("shell: %d taken from a second start\n", h->n); }
 		exec(-378, 0, 0, 0, (u32)h);
 	}
-	if (!opened) since = n;
-	else if (!shown && (window() || idle > 6 || n - since > 1200)) { mlog("shell: shown, %s, Ticks %d\n", window() ? "a window" : "no window", L(mp_low + 0x16A)); show(); }
+	if (!opened) since = n;                    /* a requester of the Workbench's comes first, one that belongs to the Mac's screen after it is shown */
+	else if (!shown && !req && (window() || idle > 6 || n - since > 1200)) { mlog("shell: shown, %s, Ticks %d\n", window() ? "a window" : "no window", L(mp_low + 0x16A)); show(); }
 	if (req) { if ((s32)lc(IntuitionBase, -600, 0, 0, 0, 0, (u32)req, 0, 0, 0) != -2) { lc(IntuitionBase, -372, 0, 0, 0, 0, (u32)req, 0, 0, 0); req = 0; say_out++; } }
-	else if (say_in != say_out) {
+	else if (say_in != say_out && (shown || !opened)) {
 		struct say *s = &says[say_out & 7]; static struct EasyStruct e = { sizeof e, 0, (UBYTE *)TITLE, 0, (UBYTE *)"OK" };
 		a[0] = (u32)s->name; e.es_TextFormat = (UBYTE *)reason(s, a);
 		req = (void *)lc(IntuitionBase, -594, 0, 0, 0, 0, shown ? (u32)mac_window : 0, (u32)&e, 0, (u32)a);

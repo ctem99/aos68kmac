@@ -154,15 +154,17 @@ static int program_of(struct fsspec *doc, struct fsspec *app)
 	copy(name, doc->name, 64);
 	if (info(doc->vol, doc->dir, 0, name)) return 0;
 	type = L(pb, 32); sign = L(pb, 36);
-	for (t = 0; t < 2; t++) {
+	for (t = sign == 0x3F3F3F3F || !sign; t < 2; t++) {               /* ????: a file of no program */
+		if (t) {                           /* a text or a picture without its program: the Mac OS's own reader, as the Finder offers it */
+			if (type != 'TEXT' && type != 'ttro' && type != 'PICT') return 0;
+			sign = 'ttxt';
+		}
 		if (creator_on(doc->vol, sign, app)) return 1;
 		for (i = 1; ; i++) {
 			zero(pb, sizeof pb); L(pb, 18) = (u32)name; W(pb, 28) = i;
 			if (PBHGetVInfo(pb)) break;
 			if (W(pb, 22) != doc->vol && creator_on(W(pb, 22), sign, app)) return 1;
 		}
-		if (type != 'TEXT' && type != 'ttro' && type != 'PICT') return 0;
-		sign = 'ttxt';                     /* a text or a picture without its program: the Mac OS's own reader, as the Finder offers it */
 	}
 	return 0;
 }
