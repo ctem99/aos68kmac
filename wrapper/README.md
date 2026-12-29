@@ -394,6 +394,7 @@ Not needed for the start: the other patches of boot/qemupatches/ (list: boot/qem
 | qemu-adb-end-of-read.patch | a key pressed while the processor is held up at the end of an ADB read can be lost |
 | qemu-m68k-illegal-00c0.patch | qemu ends ("insn_opsize: code should not be reached") at one of the words $00C0-$00CF, $00D8-$00E7 and $00FC-$00FF, also in data behind a program's code; illegal instructions on the CPU. Met by some games started from their disk, not by the start |
 | qemu-m68k-interrupt-sr.patch | an interrupt in a program with the trace bit set enters its handler traced; the instructions of the handler go to the program's trace vector. Needed for programs that trace themselves, such as a loader that decodes its code |
+| qemu-m68k-stop.patch | a program in STOP goes on at an interrupt that its mask holds back |
 | qemu-tcg-code-map.patch, qemu-mutex-spin.patch | lower speed of qemu (boot/docs/bench.md "The qemu build") |
 | qemu-tcg-full-buffer.patch | rare crash of qemu when its translation buffer is full |
 | qemu-icount-warp.patch | with `-icount sleep=off` two runs from one start can differ on a loaded host |

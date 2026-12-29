@@ -10,7 +10,7 @@ OBJ    = $(PARTS:%=$(O)/%.o) $(O)/embed.o
 # the opener: a Mac application, its resource fork inside the program; linked at two addresses, which shows that it runs at any
 OPCF   = -mcpu=68040 -fno-delete-null-pointer-checks -Wno-array-bounds -mpcrel -msoft-float -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-auto-inc-dec -fomit-frame-pointer -nostdlib -Wall \
          -Wno-multichar -Wno-pointer-sign
-all: $(O)/OpenMacProgram $(O)/MacProgramNames
+all: $(O)/MacProgramCheck $(O)/OpenMacProgram $(O)/MacProgramNames
 # hook.c alone: names of Mac programs in the Shell
 $(O)/MacProgramNames: $(O)/hook.o $(B)/bench/hwprobe/hwprobe.ld $(B)/p96/elf2hunk.py
 	m68k-elf-ld -q -T $(B)/bench/hwprobe/hwprobe.ld -o $(O)/hook.elf $(O)/hook.o
@@ -53,3 +53,15 @@ $(O)/OpenMacProgram: $(OBJ) $(O)/hfsformat.o $(B)/bench/hwprobe/hwprobe.ld $(B)/
 	m68k-elf-ld -q -T $(B)/bench/hwprobe/hwprobe.ld -o $(O)/macprog.elf $(OBJ) $(O)/hfsformat.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	python3 -I $(B)/net/chkautoinc.py $(O)/macprog.elf
 	python3 -I $(B)/p96/elf2hunk.py $(O)/macprog.elf $@
+# the processor's part alone, with test code in the Mac's place (test/check.c): no Mac OS and no volume needed
+CKOBJ  = $(O)/low.o $(O)/map.o $(O)/trap.o $(O)/check.o $(O)/check_low.o
+$(O)/check.o: test/check.c macprog.h Makefile
+	@mkdir -p $(O)
+	$(CC) $(CF) -c $< -o $@
+$(O)/check_low.o: test/check_low.S Makefile
+	@mkdir -p $(O)
+	$(CC) $(CF) -c $< -o $@
+$(O)/MacProgramCheck: $(CKOBJ) $(B)/bench/hwprobe/hwprobe.ld $(B)/p96/elf2hunk.py
+	m68k-elf-ld -q -T $(B)/bench/hwprobe/hwprobe.ld -o $(O)/check.elf $(CKOBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+	python3 -I $(B)/net/chkautoinc.py $(O)/check.elf
+	python3 -I $(B)/p96/elf2hunk.py $(O)/check.elf $@

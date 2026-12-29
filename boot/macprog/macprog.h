@@ -85,12 +85,18 @@ extern struct map mp_sys, mp_mac, *mp_cur;
 extern volatile u8 mp_go;                 /* the Mac's start has come to its interrupts */
 extern volatile u8 mp_srh, mp_pend, mp_host, mp_polls, mp_sleep;
 extern u16 mp_ri;
+extern u32 mp_rlo, mp_gsp, mp_gpc, mp_gn, mp_gs, mp_swo, mp_fpo[7];      /* trap.c: the least stack pointer in the Mac's RAM; exec's Switch and the FPU's vectors */
+extern u8 mp_f7; extern u16 mp_fb[30];
+extern void mp_sw(void), mp_back(void), mp_fpv(void);
+u32 vbr_get(u32 v);
 
 /* map.c */
 extern u32 rom_copy, io_cells, tab_mem;
 int map_make(void);
+#define TAB_SIZE 0x3000u                                 /* the tables at tab_mem; behind them rom_spare, three pages */
+#define MAP_NONE 0x7FFFF000u                             /* an invalid descriptor: map.c */
 extern u32 rom_spare;
-void rom_lend(u32 a, int on);
+int map_lend(u32 a);
 
 /* rom.c */
 int rom_prepare(void);
@@ -187,7 +193,9 @@ extern volatile u8 in_h, in_t, in_move; extern volatile u16 in_x, in_y;
 int image_load(void);                                    /* the Mac's memory out of the file: 1; image_resume then sets the task, after AddTask */
 void image_resume(void);
 
-/* trap.c: where supervisor mode and the gates find an address of the Mac's: low memory, the ROM and the chips lie elsewhere for them */
+/* trap.c */
+void trap_open(void), trap_close(void);                 /* what it puts into exec and the vectors, before the Mac task is there and after it */
+/* where supervisor mode and the gates find an address of the Mac's: low memory, the ROM and the chips lie elsewhere for them */
 u32 ha(u32 a);
 void last_traps(void);                                   /* into the log: the last A-line words */
 #define MB(a) B(ha(a))
@@ -201,7 +209,7 @@ extern u32 clock_sig;                                    /* the host process wai
 void clock_due(void);
 u32 clock_next(void);                                    /* microseconds to the next vertical blank: 60.15 a second, none lost by a late waking */
 extern volatile u8 chip_open;                            /* a chip's page is open for one instruction: no interrupt now */
-int chip_fault(u32 frame), chip_step(void);              /* an access fault, a trace: 0: not of the chips */
+int chip_put(u32 a, u32 v), chip_fault(u32 frame), chip_step(void);              /* an access fault, a trace: 0: not of the chips */
 void clock_ask(void);                                    /* supervisor mode, the Mac's code lets interrupts in: the timer's end, when it has been set */
 u32 clock_set(void);                                     /* supervisor mode, the word $7105; the address to go on at */
 u32 irq_level(void);                                     /* of the interrupt that is due; 0: none */

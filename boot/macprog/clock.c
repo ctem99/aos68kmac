@@ -131,7 +131,7 @@ u32 clock_set(void)
 	V.latch = x; via_write(9, x >> 8);
 	return ROM_AT + 0xB0A8;
 }
-static u32 page_shut(u32 pg) { page(pg, 0); return 0; }
+static u32 page_shut(u32 pg) { page(pg, MAP_NONE); return 0; }
 /* the instructions by which the Mac's Time Manager and its handlers reach the registers, with the address in (An) or d16(An): MOVE.B to and from a data register, MOVE.B #,
  * SUB.B, AND.B to a data register, BTST #. Carried out here they cost one exception instead of two. 0: another one */
 static int known(u32 f, u32 reg, u32 w)
@@ -163,36 +163,35 @@ static int known(u32 f, u32 reg, u32 w)
 	L(f + 2) = pc;
 	return 1;
 }
-/* an access fault with its frame at f, supervisor mode. 0: not one of these.
- * Write-backs of the 68040: M68040 User's Manual 8.4.6.3 to 8.4.6.5 */
+/* a byte for a closed page's register: what a 68040 has still to write behind a fault (trap.c access). 0: not one of these */
+int chip_put(u32 a, u32 v)
+{
+	u32 r = a - IO_AT < IO_SIZE ? closed((a - IO_AT) & 0x1FFFF) : ~0u;
+	if (r == ~0u) return 0;
+	chip_n[0]++; section(); via_write(r, v);
+	return 1;
+}
+/* an access fault with its frame at f, supervisor mode, its write-backs made (trap.c access). 0: not one of these */
 int chip_fault(u32 f)
 {
-	static const u8 so[3] = { 0x12, 0x10, 0x0E }, ao[3] = { 0x30, 0x24, 0x18 }, dt[3] = { 0x34, 0x28, 0x1C };
-	u32 a = L(f + 0x14), o = (a - IO_AT) & 0x1FFFF, i, n = 0, w = !(W(f + 12) & 0x100);
+	u32 a = L(f + 0x14), o = (a - IO_AT) & 0x1FFFF, w = !(W(f + 12) & 0x100);
 	if (a - IO_AT >= IO_SIZE || closed(o) == ~0u) return 0;
 	chip_n[0]++;
 	section();
-	if (w) for (i = 0; i < 3; i++) {
-		u32 s = W(f + so[i]), b = L(f + ao[i]), d = L(f + dt[i]);
-		if (!(s & 0x80) || b - IO_AT >= IO_SIZE || closed((b - IO_AT) & 0x1FFFF) == ~0u) continue;
-		via_write(closed((b - IO_AT) & 0x1FFFF), i ? d & 0xFF : d >> (24 - (b & 3) * 8) & 0xFF);
-		W(f + so[i]) = s & ~0x80; n++;
-	}
-	if (n) return 1;
-	if (known(f, closed(o), w)) return 1;
+	if (W(f + 12) & 0x0200) w = 1;                         /* a locked access is checked as a write (UM 8.4.6.7) */
+	else if (known(f, closed(o), w)) return 1;
 	/* the instruction begins again, on the cell */
 	B(io_cells + o) = via_read(closed(o), w);
 	open_at = o; chip_open = w ? 2 : 1;
 	page(o >> 12, (o >> 12 == 1 ? pte : pte2) | (w ? 0 : 4));
-	W(f) |= 0x8000;
-	return 1;
+	return 1;                              /* traced: trap.c */
 }
 /* the trace behind it. 0: not of this */
 int chip_step(void)
 {
 	u32 w = chip_open;
 	if (!w) return 0;
-	chip_open = 0; page(open_at >> 12, 0);
+	chip_open = 0; page(open_at >> 12, MAP_NONE);
 	if (w == 2) via_write(closed(open_at), B(io_cells + open_at));
 	return 1;
 }
