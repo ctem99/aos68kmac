@@ -1118,25 +1118,41 @@ static __attribute__((noinline)) void cw_start(int l3)
  * the frame's list all the same, not one from the middle of the picture on, which would be drawn anew at length in its turn. A line hidden by a
  * redraw is the one expected. Above line 20 there is no picture and no sprite is fetched (HRM 4): the frame's top, so that the list is
  * the same whatever line of the blank a handler comes to. One that comes twice at about the same line, some frames between
- * them at most, is expected there again; it is forgotten after 4 frames without, for a long redraw can keep the program from its line so long */
+ * them at most, is expected there again; it is forgotten after 4 frames without, for a long redraw can keep the program from its line so long.
+ * A frame can have CJ_N of them. One off by a line from frame to frame stays where it was; two in a row at another line move it.
+ * A COPER handler's on the line of the move that raised it comes behind that move: CJ_LAT copper cycles, a 68000's 44 clocks to its handler */
 #define CJ_TOP 20
-static u32 cw_line(void)
+#define CJ_LAT 12
+#define CJ_MID 29                                /* the place else: behind what the CPU wrote on the line before (EV_AT, cw_merge) */
+static int cw_line(struct cop_s *s)
 {
-	static u32 at;                                  /* the frame of the last one */
-	struct cop_j *const j = cc->cop_j;
-	u32 ln = CW_BEAM, t = 0, f = *cc->ci_frame;
-	int known = 1;
+	struct cop_j *j = cc->cop_j, *b = 0, *o = j;
+	u32 ln = CW_BEAM, t = 0, f = *cc->ci_frame, at = CJ_MID;
+	int known = 1, i;
 	if ((*(const u16 *)*cc->trap_fr & 0x0700) == 0x0300 && (cw_own || cw_l0 == CW_NOLN)) {
 		if (cw_l0 == CW_NOLN) known = 0;
 		else t = cw_l0 + (u16)(cw_t0 - bmc->t2()) / CW_LCK;
 		ln = t <= ln + CW_NEAR ? t : 0;
 	} else if (CW_HID()) known = 0;
-	if (!known) ln = *cc->cop_jl;
+	if (!known) ln = s->line;
 	if (ln < CJ_TOP) return 0;
-	j->n = f - at <= 4 && cw_dist(ln, j->line) <= CW_NEAR ? 4 : 0;
-	if (!j->n) j->line = (u16)ln;
-	at = f;
-	return ln;
+	if (known && t && t == ln && ln == cw_l0 && (at = s->at + CJ_LAT) < CJ_MID) at = CJ_MID;
+	if (at > 110) at = 110;
+	for (i = 0; i < CJ_N; i++, j++) {
+		if (j->s.line && f - j->fr > 4) { j->s.line = 0; j->n = 0; }
+		if (!j->s.line) { if (o->s.line) o = j; continue; }
+		if (o->s.line && j->fr - o->fr > 0x80000000u) o = j;      /* the oldest */
+		if (j->fr != f && cw_dist(ln, j->s.line) <= CW_NEAR && (!b || cw_dist(ln, j->s.line) < cw_dist(ln, b->s.line))) b = j;
+	}
+	if (!b) { b = o; b->n = 0; b->s.line = b->was = (u16)ln; b->s.at = (u16)at; }
+	else {
+		b->n = 4;
+		if (cw_dist(ln, b->s.line) > 1 && cw_dist(ln, b->was) <= 1) { b->s.line = (u16)ln; b->s.at = (u16)at; }
+		b->was = (u16)ln;
+	}
+	b->fr = f; b->s.lc = s->lc;
+	*s = b->s;
+	return 1;
 }
 static void cw_write(u32 off, u16 v)
 {
