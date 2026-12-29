@@ -5696,6 +5696,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	int nlc;                                    /* moves of colours on the line (lcol) */
 	u32 lcm = 0x200;                            /* the least reg of a move that can lie within the line */
 	u32 pgn = 0;                                /* the line palette's changes in the frame */
+	u32 rgy = ~0u;                              /* the next line that is looked at for them */
 	int nrg = 0, rgk = 0;                       /* moves of other registers on the line (rg_note); 1: it is drawn by its parts all the same */
 	s32 adv1 = 0, adv2 = 0;
 	s16 mod1 = 0, mod2 = 0;
@@ -5999,7 +6000,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			if (rnd_park((int)y, r, ev + e, ev + nev, cpw != 0)) return;
 			bq = 0;
 		}
-		nlc = nrg = rgk = 0;
+		nlc = 0;
 		if (y >= nxe) {                                  /* the copper's moves of this line (nxe: the next one's line, or that of another window) */
 		while (e < nev && ev[e].line <= y) {
 			lay = 0; lm_next = 0;
@@ -6044,15 +6045,20 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			while ((int)y >= dwq[1].line) { dwq++; lay = 0; }
 			if (nxe > (u32)dwq[1].line) nxe = (u32)dwq[1].line;
 		}
+		rgy = nrg | rgk || (dwq && dwq->n) ? y : e < nev && EV_LATE(ev[e]) ? ev[e].line - 1u : ~0u;
 		}
 		LLAP(RP_LEND);
 		/* registers moved within the line, or more than one closed part of its window: laid out from what the module says, drawn by it */
-		if (co && nxe == y + 1 && e < nev && EV_LATE(ev[e]) && rg_late(&ev[e], &ev[nev], r)) rgk = 1;
-		if (dwq && dwq->n) rgk = 1;
-		if (nrg | rgk) {
-			diw_at(&win, r[0x8E >> 1], DIW_E(r[0x1E4 >> 1], r[0x90 >> 1]));
-			nrg = (y == (u32)win.vs || (vw && y != (u32)win.ve)) && y != (u32)win.ve ? co->rg_line(nrg, y, e, r, dmac, pt, win.hs, win.he, dwq, rgk) : 0;
-			if (nrg) lay = 0;
+		if (y >= rgy) {
+			const int lt = e < nev && EV_LATE(ev[e]), n = dwq && dwq->n;
+			if ((lt && ev[e].line == y + 1 && rg_late(&ev[e], &ev[nev], r)) || n) rgk = 1;
+			if (nrg | rgk) {
+				diw_at(&win, r[0x8E >> 1], DIW_E(r[0x1E4 >> 1], r[0x90 >> 1]));
+				nrg = co && (y == (u32)win.vs || vw) && y != (u32)win.ve ? co->rg_line(nrg, y, e, r, dmac, pt, win.hs, win.he, dwq, rgk) : 0;
+				if (nrg) lay = 0;
+				rgk = 0;
+			}
+			rgy = n ? y + 1 : lt && ev[e].line > y + 1 ? ev[e].line - 1u : ~0u;
 		}
 		if (!lay) {
 			npl = 0;
@@ -6562,7 +6568,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		if (nrg) {
 			for (p = 0; p < 8; p++) pt[p] = co->rg_out->pt[p];
 			co->rg_end(r);
-			lay = 0; lm_next = 0;
+			nrg = lay = 0; lm_next = 0;
 			continue;
 		}
 		/* the plane pointers moved on by a line: the odd planes (pt[0], pt[2], ...) by adv1, the even ones by adv2;
@@ -6600,7 +6606,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 
 		for (i = 0; i < 256; i++) r[i] = CR(i * 2);
 		for (p = 0; p < 8; p++) pt[p] = ((u32)r[(0xE0 >> 1) + 2 * p] << 16) | r[(0xE2 >> 1) + 2 * p];
-		e = 0; lay = 0; lm_next = 0; vfirst = VF_NONE; dmac = dma0;
+		e = 0; lay = 0; lm_next = 0; vfirst = VF_NONE; dmac = dma0; rgy = ~0u;
 	}
 	}
 	rnd_keep(r, ev + e, ev + e, cpw != 0);

@@ -1526,7 +1526,7 @@ static int rg_draw(const struct rg_in *g)
 				if (kind > 1) {
 					const u32 *const t = rg_hv, *const keep = rg_hm;
 					u8 *d = L + a; u32 *l = o + a;
-					if (by && inv) { for (; s < se; ) { c = *s++; h = (h & keep[c]) | t[c]; *d++ = inv[h]; } hp_at(h); }
+					if (by && inv) { const u32 ph = hp_ph = (hp_ph + 3) & (HP_STEP - 1); for (; s < se; ) { c = *s++; h = (h & keep[c]) | t[c]; *d++ = inv[h]; if (!(((u32)s + ph) & (HP_STEP - 1))) hp_at(h); } }
 					else if (by) for (; s < se; ) { c = *s++; h = (h & keep[c]) | t[c]; *d++ = (u8)h; }
 					else { c = 0; RG_4("move.b (%1)+,%2; and.l (%4,%2.l*4),%3; or.l (%5,%2.l*4),%3; move.l %3,(%0)+; ", b - a, "+a"(l), "+a"(s), "+d"(c), "+d"(h) : "a"(keep), "a"(t) : "cc", "memory"); }
 				} else {
@@ -1542,6 +1542,7 @@ static int rg_draw(const struct rg_in *g)
 			}
 			if (q < qe && (int)q->at <= a && a < z->b) {
 				rg_col(q->n, q->nw);
+				if (inv) hp_at(hp_key(q->nw));
 				if (hk > 1 && q->n < (hk == 3 ? 64u : 16u)) rg_ham1(q->n, q->nw);
 				q++; continue;
 			}
