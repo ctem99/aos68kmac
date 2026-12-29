@@ -1443,8 +1443,8 @@ them: chips/chips.c (out/chips.mod, index BMOD_CHIPS of the boot disk's module t
   Sources: WinUAE drawing.cpp and custom.cpp; vAmigaTS Agnus/Copper/oldJump jumpbpu1 to 3, Agnus/Registers/DMACON bpumod1 to 4 and resmod1 to 4, Denise/Registers/BPLCON1
   timing1 to 5, with their photographs. A plane that comes on in the middle of a block shows the word its BPLxDAT cell has, not the last one read.
   Cost (qemu, -icount shift=5, 640 x 480 in 32 bits, 200 such lines, the ticks included), a line more than with one value of each: BPLCON1 four times 0.50 ms,
-  BPLCON2 once over two sprites 0.42, two playfields and one 0.61, HAM and half colours 1.00. A frame without such moves: 0.28 ms at most for a
-  scrolled one, 0.4 for a full redraw.
+  BPLCON2 once over two sprites 0.42, two playfields and one 0.61, HAM and half colours 1.00. A frame without such moves: 0.37 ms at most for a
+  scrolled one, 0.46 for a full redraw. Where the planes become fewer, a colour behind the move can lie 2 to 4 clocks off (unmeasured).
   Cost (qemu, 32 ns an instruction, 640x480 at 8 bits, every frame drawn whole, the renderer's own time a frame; before -> after): 40 moves
   of COLOR00 on each of 256 lines 255 -> 295 ms, of which the lines 98 -> 141; the same without bitplanes, one colour a line before, 98 -> 173; 22
   colours on each line of 5 planes, half of them within it, 146 -> 196. A drawn line without such moves takes 7,092 instructions, before 7,055 (5 planes, a
