@@ -1,7 +1,7 @@
 /* Crash capture (level 2 of the machine reports; docs/diagnostics.md "Machine reports"). Every exception that
  * reaches exec's handler and ends a program or the system, and every dead-end Alert(), is recorded
  * with registers, exception frame, stack, code bytes, task or process, the loaded segment holding the
- * PC and the tail of the RAM log, into "Crash report.txt" (text, one 8 KB slot per entry) and "Crash
+ * PC, the places of the registers and of the addresses on the stack, and the tail of the RAM log (RELEASE: the events, events.h), into "Crash report.txt" (text, one 8 KB slot per entry) and "Crash
  * report.bin" (binary records, the same slot) on the HFS partition of the boot disk. The blocks are
  * written through the 53C96 directly (scsi.c scsi_raw), not through DOS or the device task, so the
  * report is written while DOS or the system is dead; the slot LBAs come from the report table
@@ -91,7 +91,27 @@
 #define C_TC       ", TC "
 #define C_AMIGAV   "Amiga table handler for the vector: "
 #define C_DROPPED  "Events not recorded while this one waited: "
-#define C_NOLOG    "Not recorded: RAM log (release build)"
+#define C_H_PLACE  "== Places =="
+#define C_H_EVLOG  "== Events =="
+#define C_P_PORT   "port + "
+#define C_P_KICK   "Kickstart + "
+#define C_P_KEXT   "Kickstart extension + "
+#define C_P_SEG    "segment "
+#define C_P_BYTES  " bytes) + "
+#define C_P_STACK  "stack + "
+#define C_P_TASK   "task + "
+#define C_P_REG    "chip register "
+#define C_P_RAM    "RAM"
+#define C_P_NORAM  "no RAM"
+#define C_P_ODD    ", odd address"
+#define C_P_ACCESS "Access "
+#define C_P_WORD   "Instruction word "
+#define C_P_NOWORD "Instruction word: not shown (two characters)"
+#define C_P_SIZE   "Stack size "
+#define C_P_USED   " bytes, in use "
+#define C_P_BADST  "Stack size: not plausible"
+#define C_P_AT     "Stack + "
+#define C_P_MORE   "Not listed: further addresses on the stack"
 #define C_WAITED   "Written after the SCSI bus was free again"
 #define C_FORCED   "Written after 10 s with the SCSI bus still held (its request taken as dead)"
 #define C_LATER    "Written at the next start (after a reset)"
@@ -256,6 +276,89 @@ static u32 rd_tc(void) { u32 v; __asm__ volatile("movec %%tc, %0" : "=d"(v)); re
 static u32 rd_vbr(void) { u32 v; __asm__ volatile("movec %%vbr, %0" : "=d"(v)); return v; }
 static u32 rd_usp(void) { u32 v; __asm__ volatile("move.l %%usp, %0" : "=a"(v)); return v; }
 
+/* The Places part: what the one report file for testers (reportfile.h) takes of the registers and the stack. A value is
+ * given as a place: an offset in the cartridge, Kickstart, a segment of the task's program (its number and size; its
+ * address is not named), the task's stack or its structure; a chip register; a number below 4096 either side of 0.
+ * Any other value is only said to be RAM or no RAM, as it may be four characters of a text.
+ * place_of: 1 written (or, with quiet, to be written) as cartridge, Kickstart or segment, else 0 */
+static u32 st_lo, st_up;
+static int place_of(u32 v, u32 task, int quiet)
+{
+	u32 h, o, st, nb;
+	const char *n = v - 0x00F00000u < 0x80000u ? C_P_PORT : v - 0x00F80000u < 0x80000u ? C_P_KICK : v - 0x00E00000u < 0x80000u ? C_P_KEXT : 0;
+	if (n) { if (!quiet) { ps(n); ph(v & 0x7FFFF, 6); } return 1; }
+	if (!task || !vecs_ram_addr(v) || !proc_seg(task, v, &h, &o, &st, &nb)) return 0;
+	if (!quiet) { ps(C_P_SEG); pd(h); ps(" ("); pd(L32(st - 8) - 8); ps(C_P_BYTES); ph(o, 6); }
+	return 1;
+}
+static void place(u32 v, u32 task)
+{
+	if (v + 0x1000 < 0x2000) ph(v, 8);
+	else if (place_of(v, task, 0)) ;
+	else if (v - st_lo < st_up - st_lo) { ps(C_P_STACK); ph(v - st_lo, 6); }
+	else if (task && v - task < 232) { ps(C_P_TASK); ph(v - task, 2); }
+	else if (v - 0x00DFF000u < 0x1000 || v - 0x00BF0000u < 0x10000) { ps(C_P_REG); ph(v, 6); }
+	else { ps(vecs_ram_addr(v) ? C_P_RAM : C_P_NORAM); if (v & 1) ps(C_P_ODD); }
+	nl();
+}
+#define P_MOST 40                          /* addresses of the stack in the text */
+static void places(int kind, u32 task, u32 pc_, u32 frame, u32 sp, const u32 *regs)
+{
+	u32 i, n = 0, end;
+	head_(C_H_PLACE);
+	st_lo = st_up = 0;
+	if (task) { st_lo = L32(task + 58); st_up = L32(task + 62); if (st_up - st_lo > 0x1000000) st_up = st_lo; }
+	ps("PC "); place(pc_, task);
+	if (vecs_ram_addr(pc_) && !(pc_ & 1)) {
+		u32 w = W16(pc_), a = w >> 8, b = w & 255;
+		if (a - 32 < 95 && b - 32 < 95) line(C_P_NOWORD);      /* it may be text: a wild PC */
+		else { ps(C_P_WORD); ph(w, 4); nl(); }
+	}
+	if (kind == 1 && W16(frame + 6) >> 12 == 7) { ps(C_P_ACCESS); place(L32(frame + 0x14), task); }
+	if (kind != 3) for (i = 0; i < 16; i++) { pc(i < 8 ? 'D' : 'A'); pc((char)('0' + (i & 7))); pc(' '); place(regs[i], task); }
+	if (st_up == st_lo) line(C_P_BADST);
+	else {
+		ps(C_P_SIZE); pd(st_up - st_lo);
+		if (sp - st_lo < st_up - st_lo) { ps(C_P_USED); pd(st_up - sp); }
+		nl();
+	}
+	sp &= ~1u;
+	end = sp - st_lo < st_up - st_lo && st_up - sp < 4096 ? st_up : sp + 4096;
+	for (i = sp; i + 4 <= end && vecs_ram_addr(i) && vecs_ram_addr(i + 3); i += 2)
+		if (place_of(L32(i), task, 1)) {
+			if (n++ == P_MOST) { line(C_P_MORE); break; }
+			ps(C_P_AT); ph(i - sp, 3); pc(' '); place_of(L32(i), task, 0); nl();
+		}
+	nl();
+}
+
+#ifdef RELEASE
+/* The events (events.h): a ring of numbers in place of the RAM log. An entry: the time in 1/50 s (frames_c) shifted up
+ * by 8 bits with the event's number, and its value. An interrupt between the count's read and its write puts its event
+ * into the same entry: one of the two is lost */
+static u32 ev_ring[EVT_N][2], ev_pos;
+void ev_put(u32 id, u32 val)
+{
+	u32 *e = ev_ring[ev_pos++ % EVT_N];
+	e[0] = frames_c << 8 | id; e[1] = val;
+}
+static void events(void)
+{
+	u32 p = ev_pos, k = p > EVT_TEXT_N ? p - EVT_TEXT_N : 0, n = p < EVT_N ? p : EVT_N, i;
+	u32 *d = (u32 *)(R->dump + R->dn);
+	head_(C_H_EVLOG);
+	for (; k < p; k++) {
+		const u32 *e = ev_ring[k % EVT_N];
+		u32 t = e[0] >> 8;
+		pd(t / 50); pc('.'); pd(t % 50 / 5); pc(' '); pd(e[0] & 255); pc(' '); ph(e[1], 8); nl();
+	}
+	if (R->dn + 8 + n * 8 > RPT_SLOT_BYTES) return;
+	*d++ = 0x45564E54; *d++ = n * 8;                           /* 'EVNT': the whole ring, oldest first */
+	for (k = p - n, i = 0; i < n; i++, k++) { *d++ = ev_ring[k % EVT_N][0]; *d++ = ev_ring[k % EVT_N][1]; }
+	R->dn += 8 + n * 8;
+}
+#endif
+
 /* the record for one event; supervisor, IPL 7. kind 1 exception (frame), 2 alert */
 static void build(int kind, u32 frame, u32 vec, u32 alert, u32 caller)
 {
@@ -337,10 +440,11 @@ static void build(int kind, u32 frame, u32 vec, u32 alert, u32 caller)
 	ps(C_VBR); ph(rd_vbr(), 8); ps(C_CACR); ph(rd_cacr(), 8); ps(C_TC); ph(rd_tc(), 8); nl();
 	if (kind == 1) { ps(C_AMIGAV); ph(vbr_get((int)(vec & 255)), 8); nl(); }
 	nl();
-	head_(C_H_LOG);
+	places(kind, task, pc_, frame, sp, regs);
 #ifdef RELEASE
-	line(C_NOLOG);
+	events();
 #else
+	head_(C_H_LOG);
 	{
 		u32 p = blog_pos, n = p < 1536 ? p : 1536, k;
 		k = p - n;
@@ -483,6 +587,7 @@ void crash_exc(u32 frame, u32 vec)
 	u16 sr = W16(frame), osr;
 	u32 loop = vec == 2 && crash_loop_n && L32(frame + 2) == crash_loop_pc ? crash_loop_n : 0;
 	crash_loop_n = 0;
+	ev_put(EVT_EXC, vec << 24 | (L32(frame + 2) - 0x00F00000u < 0x100000u ? L32(frame + 2) : 0));
 	if (busy) return;
 	if (loop) {                                                /* a fault loop: recorded whatever handles it */
 		if (L32(frame + 2) == loop_last_pc && frames_c - loop_last_tick < 100) return;
@@ -517,6 +622,7 @@ void crash_istack(u32 pc_, u32 lo, u32 deep)
 	said = 1; said_tick = frames_c;
 	__asm__ volatile("move.w %%sr, %0\n\tori.w #0x0700, %%sr" : "=d"(osr) :: "memory");
 	busy = 1;
+	ev_put(EVT_ISTACK, deep);
 	boot_now = boot_count();
 	if (R->magic == REC_PENDING) R->dropped++;
 	else {
@@ -540,6 +646,7 @@ static void alert_sv(void)
 }
 void crash_alert(u32 num, u32 caller)
 {
+	ev_put(EVT_ALERT, num);
 	if (!(num & 0x80000000) || busy) return;
 	if (last_vec && (num & 0x7FFFFFFF) == last_vec && frames_c - last_tick < 100) return;   /* the exception just recorded (2 s) */
 	crash_regs[15] += 20;                                      /* the caller's SP: alert_hook's 16 bytes and JSR's return address */

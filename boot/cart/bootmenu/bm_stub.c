@@ -20,6 +20,7 @@
 #include "../../drives.h"
 #include "../../cd32/akiko.h"
 #include "../../chunky/chunky.h"
+#include "../events.h"
 
 #define HWINFO   ((volatile ULONG *)0x00F7F000)
 #define HW_MAGIC 0x414F5348
@@ -250,6 +251,7 @@ ULONG *t, *f = 0, *m = 0, lba, blocks, bytes, n, *p, *end, i;
 							} else {
 								logf_("[bootmenu] \016 module: \017 bytes from block \017\n", modname[index], bytes, lba);
 								CacheClearU();
+								ev_put(EVT_MODULE, index);
 							}
 						}
 					}
@@ -264,6 +266,7 @@ ULONG *t, *f = 0, *m = 0, lba, blocks, bytes, n, *p, *end, i;
 
 static void __attribute__((noinline)) unloaded(int index, const char *why)
 {
+	ev_put(EVT_NOMODULE, index);
 	logf_("[bootmenu] Not loaded: \016 module (\016)\n", modname[index], why);
 }
 /* module index loaded, called with the call table and freed; 0: the stub's RomTag goes on */

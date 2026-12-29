@@ -406,6 +406,7 @@ static int do_scsi_ud(struct unit *u, const u8 *cdb, int clen, u8 *buf, u32 len,
 		if ((sense[2] & 15) == 2 && u->removable) break;  /* NOT READY: no medium, retry is useless */
 		if (++tries > 3) break;
 	}
+	if (r != E_NOTARGET && (r || *stat)) ev_put(EVT_SCSI, (u32)u->id << 24 | (u32)(r & 255) << 16 | (u32)*stat << 8 | cdb[0]);
 	return r;
 }
 static int do_scsi_u(struct unit *u, const u8 *cdb, int clen, u8 *buf, u32 len, u32 *act, u8 *stat)

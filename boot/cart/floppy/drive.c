@@ -383,6 +383,7 @@ COLD void fd_insert(int u, u8 *adf, int wprot, int src, int srcid, const char *n
 	struct fdrive *f = &fd[u];
 	int i;
 	dev_enter();
+	ev_put(EVT_DISK, (u32)u << 8 | 1);
 	f->adf = adf; f->inserted = 1; f->wprot = (u8)(wprot & 1); f->ext = (u8)(wprot >> 8); f->modified = 0;
 	f->src = (u8)src; f->srcid = (u8)srcid; f->kept = (u8)(kept != 0);
 	f->mfm_track = -1; f->mfm_dirty = 0; dirty_m &= (u8)~(1u << u);
@@ -403,6 +404,7 @@ COLD u8 *fd_eject(int u, int *kept)
 	b = f->adf;
 	*kept = f->kept;
 	f->adf = 0; f->inserted = 0; f->chng = 1; f->modified = 0; f->kept = 0; f->ext = 0;
+	ev_put(EVT_DISK, (u32)u << 8);
 	f->src = FD_SRC_NONE; f->name[0] = 0;
 	f->mfm_track = -1; f->mfm_dirty = 0; dirty_m &= (u8)~(1u << u);
 	f->counter++;

@@ -397,10 +397,12 @@ COLD static int vbr_taken(void)
 COLD static void vbr_moved(u32 v, u32 pc)
 {
 	if (v == (u32)vbr_tab || (v && v == (u32)vbr_os)) {  /* what it had read: the system's again */
+		ev_put(EVT_VBR, 0);
 		if (vbr_virt0) virt_off(pc); else vbr_amiga = vbr_os;
 		return;
 	}
 	if (v && !vecs_prog_ram(v)) return;
+	ev_put(EVT_VBR, 1);
 	if (v) vbr_adopt(v); else vbr_amiga = 0;
 	if (!vbr_virt0 && (!v || vbr_taken())) virt_on(pc);
 }
