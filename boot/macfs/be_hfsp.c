@@ -81,6 +81,7 @@ static void to_ent(struct vol *v, hfs_catalog_keyed_record_t *r, const hfs_unist
 		e->mtime = amiga_time(v, r->folder.date_content_mod, 1);
 		e->p1 = e->id;
 		e->prot = lock_bits(&r->folder.bsd, 0);
+		e->fflags = r->folder.user_info.finder_flags;
 		return;
 	}
 	e->p1 = r->file.cnid;                   /* of a hard link the link's own: what is removed or renamed is the link */

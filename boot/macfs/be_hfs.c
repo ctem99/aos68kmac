@@ -107,10 +107,10 @@ static void to_ent(const hfsdirent *d, struct ent *e)
 	strcpy(e->key, d->name);
 	e->pad = (u8)(latin_to_mac(e->name, back, HFS_MAX_FLEN) || strcmp(back, d->name));
 	e->mtime = amiga_time(d->mddate);
+	e->fflags = (u16)d->fdflags;
 	if (!e->isdir) {
 		e->size = (u32)d->u.file.dsize; e->rsize = (u32)d->u.file.rsize;
 		e->ftype = four(d->u.file.type); e->fcreator = four(d->u.file.creator);
-		e->fflags = (u16)d->fdflags;
 		if (d->flags & HFS_ISLOCKED) e->prot = P_WRITE | P_DELETE;
 	}
 }

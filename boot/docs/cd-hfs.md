@@ -244,7 +244,7 @@ and TD_GETGEOMETRY (diskimage.device's ICD0:).
 
 | | |
 |---|---|
-| File | out/macfs/MacFileSystem, 92,468 bytes, 84,404 in memory (release build); "Code size" below, memory.md "MacFileSystem per mount" |
+| File | out/macfs/MacFileSystem, 96,096 bytes, 87,764 in memory (release build); "Code size" below, memory.md "MacFileSystem per mount" |
 | Copies in memory | one for every mount ("Processes" below) |
 | Back ends for HFS+ and ISO 9660 | in separate load files ("Back ends loaded when used" below) |
 | Loading | from the disk; no part of it is in the cartridge |
@@ -259,7 +259,7 @@ and TD_GETGEOMETRY (diskimage.device's ICD0:).
 | File | Function |
 |---|---|
 | macfs/vfs.c | volume layer over the three: volume search, AmigaDOS paths, known objects, metadata files |
-| macfs/icons.c | icon files of Mac programs and documents ("Icons of Mac programs and documents" below) |
+| macfs/icons.c | icon files of Mac programs and documents ("Icons of Mac programs, documents and drawers" below) |
 | macfs/handler.c | packets |
 | macfs/libc.c | the C library subset that the ported code needs |
 
@@ -268,7 +268,7 @@ and TD_GETGEOMETRY (diskimage.device's ICD0:).
 | Back end | File | Bytes | In memory |
 |---|---|---|---|
 | HFS (libhfs) | in L:MacFileSystem, as MAC0 mounts the startup disk's HFS partition at every start | | |
-| HFS+ (be_hfsp.c and hfsplus/) | L:MacFileSystem.hfsplus (out/macfs/MacFileSystem.hfsplus) | 32,460 | 30,484 |
+| HFS+ (be_hfsp.c and hfsplus/) | L:MacFileSystem.hfsplus (out/macfs/MacFileSystem.hfsplus) | 32,508 | 30,532 |
 | ISO 9660 (be_iso.c) | L:MacFileSystem.iso | 7,800 | 7,456 |
 
 - Form: one hunk with RELOC32 each (macfs.ld, p96/elf2hunk.py). cdfs/install.py takes them from beside the handler's file (mkcd.py and
@@ -299,7 +299,7 @@ FileSystem = L:MacFileSystem, Device, Unit, GlobVec = -1, Control = options:
 | WRITE | HFS volumes take writes (a write-protected medium stays read only); HFS+ volumes take them by the back end that is installed, with or without this option |
 | HFSFIRST | HFS and HFS+ are looked for before ISO 9660 (the Mac side of a hybrid disc) |
 | LOWER | plain ISO 9660 names without a lower-case letter are shown in lower case |
-| NOICONS | Mac programs and documents get no icon files |
+| NOICONS | Mac programs, documents and drawers get no icon files |
 | QUIET | a disk without a volume for the handler, or one that cannot be read, counts as no disk and gets no icon: for a drive that another filesystem has too (floppy.md "The Mac's floppy drive") |
 | NORR, NOJOLIET | Rock Ridge names, Joliet names not used |
 | PART=n | the n-th Apple_HFS partition of a disk opened by SCSI ID (units 0-6); 1 = the first |
@@ -355,12 +355,12 @@ FileSystem = L:MacFileSystem, Device, Unit, GlobVec = -1, Control = options:
 - The Mac's lock: a file or folder that is locked on an HFS+ volume (the Finder's Locked, chflags uchg or schg) shows the protection "not writable,
   not deletable", with writing installed or not. A file compressed by the Mac file system shows "not writable".
 
-### Icons of Mac programs and documents
+### Icons of Mac programs, documents and drawers
 
-On an HFS or HFS+ volume "name.info" is found and listed for each file with a type and a creator (not "????") that is not invisible, where no object of
+On an HFS or HFS+ volume "name.info" is found and listed for each drawer, and each file with a type and a creator (not "????"), that is not invisible, where no object of
 that name exists. The volume is not written for it. Code: macfs/icons.c; name and listing: macfs/vfs.c lookup_icon, list_icons.
 
-| Element of the icon file | Content |
+| Element of a file's icon | Content |
 |---|---|
 | Kind | project, default tool C:OpenMacProgram, stack 65,536, no position |
 | Tool type | MACFILE=<path of the file>: a copied icon still names the original |
@@ -375,30 +375,38 @@ that name exists. The volume is not written for it. Code: macfs/icons.c; name an
 | family that its program's bundle gives its type | a document; the program: the application of that creator on the volume with the most recent creation date |
 | a sheet or a diamond of the port's | none of these |
 
+| Drawer | Icon file |
+|---|---|
+| Finder flag hasCustomIcon | the family -16455 of the invisible file "Icon\r" in it, in the form above, as a drawer's icon with a window of 400 x 100 |
+| any other | the running system's: ENV:sys/def_drawer.info as it is, without its position; where there is none, the picture of icon.library's GetDefDiskObject |
+| no icon | in a drawer that holds icon files of its own, a drawer that no Mac's Finder has placed (flag hasBeenInited clear): C, S, Libs of an Amiga system on a Mac volume |
+
+- The system's drawer icon is read by a process of its own (macfs/handler.c drawer_main), at the first listing with a drawer and again at a listing more than 5 s after that. The packets that
+  need it wait; all others are served.
 - Family: ICN# with its mask; colours from icl8, else icl4. Compressed resources ('dcmp'): method 3 is read, another counts as not there.
 - Programs of a volume: read from the catalog file as a whole when the first document's icon is opened, once for each mount.
 - An icon file that is written, copied or renamed to the name takes the place of the made one; deleted, the made one is back. Deleting the made one, its date, comment and
-  protection have no effect. Renaming it is refused (error 212); it follows its file's name.
+  protection have no effect and give no error. It stands before its file in a listing, so that Delete ALL and Workbench's Delete find both. Renaming it is refused (error 212); it follows its file's name.
 - Names of more than 25 characters: icon.library before version 44 opens no icon for them (3.1 source kickstart/icon/entry.c 43). With such a library in memory the icon stands under the
   first 25 characters, a second one alike with "~2" at its end. The file is found by that name too; a lock on it gives its own name. In a window with all files shown the file then
   stands beside its icon.
 - Names of more than 102 characters get no icon.
-- Drawers have no icons: a window that shows icons only shows the programs and documents of the volume's top level, "Window ▸ Show ▸ All Files" the drawers too.
 
 Time under qemu -icount shift=5,sleep=off, AOS_DISK_NS=30000, 2026-12-29, a drawer listed by ExNext, then each icon read by GetDiskObject (icon.library 40):
 
 | Drawer | Listed before | Listed with icons | Icons read |
 |---|---|---|---|
-| HFS, 60 documents | 20 ms | 30 ms | 242 ms (4.0 each) |
-| HFS+, 60 documents | 62 ms | 73 ms | 242 ms (4.0 each) |
-| HFS, 8 programs and documents (Utilities of a system CD) | 6 ms | 9 ms | 53 ms (6.6 each) |
-| HFS, 1,000 documents | 303 ms | 471 ms | 6.8 s (6.8 each) |
-| HFS+, 1,000 documents | 3.6 s | 3.8 s | 23.4 s (23 each) |
+| HFS, 60 documents | 20 ms | 31 ms | 256 ms (4.3 each) |
+| HFS+, 60 documents | 62 ms | 78 ms | 256 ms (4.3 each) |
+| HFS, 8 programs and documents, 3 drawers (Utilities of a system CD) | 6 ms | 11 ms | 58 ms (5.3 each) |
+| HFS, 1,000 documents | 303 ms | 504 ms | 4.4 s (4.4 each) |
+| HFS+, 1,000 documents | 3.6 s | 3.8 s | 4.4 s (4.4 each) |
 | for comparison: FFS, 16 icon files on the disk (SYS:Prefs) | 6 ms | 6 ms | 38 ms (2.4 each) |
 
-Of a drawer with more than 128 such files each further icon is looked up in the catalog again (macfs/icons.c SEEN_MAX).
-
-The first drawer with a document takes the reading of the catalog in addition: about 35 ms for the 1,000 objects of a system CD.
+- What a listing read of the files and drawers with icons is kept (macfs/icons.c struct seen), so no icon is searched in the catalog again: 49,176 bytes for the 1,000 documents. It goes with the
+  last lock on the drawer, with the next drawer listed and with any change on the volume.
+- Documents of one program and type share one finished picture (24 are kept, 2,112 bytes each).
+- The first document's icon takes the reading of the catalog in addition: about 35 ms for the 1,000 objects of a system CD.
 
 ### Names of Mac programs in the Shell
 
@@ -728,7 +736,7 @@ the order of the writes and with the one that has it, 3000 operations 114 s with
 | with the server (one process for all mounts, handler.c handler_entry to handler_main: 1,840 bytes), 2026-12-11 | 95,688; 128,308 at -O2 with every function |
 | back ends in load files, 2026-12-17 | 60,208 |
 | before the icons, 2026-12-29 | 75,440 |
-| present release build | 84,404 |
+| present release build | 87,764 |
 
 Reduction (macfs/Makefile, 2026-12-11), measured on the tree before the per-unit state:
 

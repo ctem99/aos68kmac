@@ -33,6 +33,7 @@ typedef unsigned long long u64;
 #define E_NOTDOS     225   /* ERROR_NOT_A_DOS_DISK */
 #define E_NODISK     226   /* ERROR_NO_DISK */
 #define E_NOMORE     232   /* ERROR_NO_MORE_ENTRIES */
+#define E_WAIT       (-2)  /* no result yet: the packet is served again when the system's drawer icon has been read (sys_drawer) */
 #define E_IO         E_SEEK
 
 /* Protection bits (dos/dos.h FIBF_): set = denied for the low four */
@@ -71,7 +72,7 @@ struct ent {
 	u32 prot;                       /* P_ bits */
 	u32 ftype, fcreator;            /* Mac file type and creator, 0 = none */
 	u32 p1, p2;                     /* back end's own (ISO 9660: extent and its length) */
-	u16 fflags;                     /* Finder flags of a Mac file */
+	u16 fflags;                     /* Finder flags of a file or folder */
 	u8 isdir, fork, hasmeta, pad;   /* fork: 1 = the entry is a resource fork, FORK_ICON = the icon made for the file; hasmeta: prot and comment come from the metadata file */
 	char name[108];                 /* AmigaDOS name, ISO Latin-1 */
 	char key[32];                   /* the name as the back end keeps it (HFS: Mac Roman) */
@@ -80,7 +81,7 @@ struct ent {
 
 #define FORK_ICON 2
 #define INFO      ".info"
-#define ICON_SIZE 2560                  /* bytes of every icon file made: more than any picture and path take (icons.c) */
+#define ICON_SIZE 2560                  /* bytes of an icon file made from a Mac icon: more than any picture and path take (icons.c) */
 
 struct vol;
 struct icons;
@@ -174,7 +175,7 @@ struct vol {
 	struct icons *icons;            /* what icons.c has found, 0 = nothing yet */
 	u32 noinfo;                     /* a directory whose last listing had no name ending in ".info", 0 = none: its icon files are all made ones */
 	struct ent base;                /* the file whose icon was looked up last, for icon_make; id 0 = none */
-	struct seen *seen;              /* the files with icons of the directory listed last (icons.c), 0 = none */
+	struct seen *seen;              /* the files and drawers with icons of the directory listed last (icons.c), 0 = none */
 	int be;                         /* the mounted back end: BE_HFS, or one in a load file of its own */
 };
 
@@ -205,7 +206,8 @@ struct rotext { const char *why, *help; };      /* why: the reason, in the brack
 
 struct ofile {
 	struct node *n;
-	void *fh;                       /* of an icon file: its content */
+	void *fh;                       /* of an icon file: its content, */
+	u32 size;                       /* and its length */
 	u32 pos;
 	u8 write, changed, pad[2];
 };
@@ -234,6 +236,7 @@ int  vfs_lookup(struct vol *v, struct node *from, const char *path, struct node 
 int  vfs_parent(struct vol *v, struct node *from, const char *path, struct node **dir, char *leaf);
 int  vfs_stat(struct node *n, struct ent *e);
 int  vfs_list(struct node *dir, struct ent **list);
+void vfs_left(struct node *dir);
 void vfs_freelist(struct ent *list);
 int  vfs_open(struct node *n, int write, struct ofile **of);
 int  vfs_create(struct node *dir, const char *leaf, struct node **out);
@@ -255,13 +258,15 @@ u32  parse_opts(const char *s, int *part);
 
 /* icons.c */
 int  icon_wanted(const struct vol *v, const struct ent *e);
-void icon_ent(struct ent *e);
-int  icon_make(struct node *n, u8 *buf);
+int  icon_ent(struct ent *e);
+int  icon_make(struct node *n, void **file, u32 *size);
 void icons_seen(struct vol *v, struct node *dir, const struct ent *e);
 #define ICON_NAME 25                    /* the longest name whose icon file an icon.library before version 44 opens (sys_shorticons) */
 int  seen_new(struct vol *v, u32 dir);
 int  seen_add(struct vol *v, const struct ent *e, const char *shown);
-int  seen_find(struct vol *v, u32 dir, const char *name, struct ent *e);
+int  seen_icon(struct vol *v, u32 dir, const char *name, struct ent *e);
+int  seen_real(struct vol *v, u32 dir, const char *name, char *real);
+int  seen_dir(struct vol *v, u32 dir);
 void seen_drop(struct vol *v);
 void icons_free(struct vol *v);
 
@@ -279,6 +284,8 @@ int  ci_upper(int c);
 const struct fsops *be_get(struct vol *v, int kind);       /* the back end of a kind, one more user; 0 = not there (a console line says why). v->why is
                                                             * set for one that only reads though the kind can be written */
 void be_put(int kind);                                     /* one user less */
+int  sys_drawer(int again, const u8 **file, u32 *len);     /* the icon file of a plain drawer on this system, len 0 = none; or E_WAIT. again: a listing begins, it may have
+                                                            * changed since it was read */
 int  sys_shorticons(void);                                 /* icon.library opens no icon of a name longer than ICON_NAME */
 u32  sys_time(void);                                       /* seconds since 1978-01-01, local time */
 void sys_log(const char *s);

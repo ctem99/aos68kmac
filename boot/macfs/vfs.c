@@ -411,8 +411,7 @@ static int lookup_icon(struct vol *v, struct node *dir, struct fsdb *db, const c
 	if (r) strcpy(e->name, r->aname);
 	if (!icon_wanted(v, e)) return E_NOTFOUND;
 	v->base = *e;
-	icon_ent(e);
-	return 0;
+	return icon_ent(e);
 }
 
 /* One name in a directory: the metadata file's name mapping, the back end, then the resource fork name and the icon's.
@@ -425,15 +424,17 @@ static int lookup_ent(struct vol *v, struct node *dir, const char *name, struct 
 	struct fsdb *db;
 	struct fsrec *r;
 	int err, len, seen;
+	char real[108];
 	if (!dir->isdir) return E_WRONGTYPE;
 	if (ci_eq(name, FSDB_NAME)) return E_NOTFOUND;
 	db = fsdb_get(v, dir);
-	if (!(seen = seen_find(v, dir->id, name, e))) return 0;
+	if (!(seen = seen_icon(v, dir->id, name, e)) || seen == E_WAIT) return seen;
+	if (!seen_real(v, dir->id, name, real)) return lookup_ent(v, dir, real, e, meta);
 	r = fsdb_by_aname(db, name);
 	memset(e, 0, sizeof *e);
 	/* the icon of a name that lost no characters is found without a listing of the directory */
 	if (!r && (len = (int)strlen(name)) > 5 && ci_eq(name + len - 5, INFO) && (v->noinfo == dir->id || v->ops->lookup(v, dir, name, e) == E_NOTFOUND) &&
-	    !lookup_icon(v, dir, db, name, e, v->ops->lookup)) return 0;
+	    (!(err = lookup_icon(v, dir, db, name, e, v->ops->lookup)) || err == E_WAIT)) return err;
 	memset(e, 0, sizeof *e);
 	err = back_lookup(v, dir, r ? r->nname : name, e);
 	if (err == E_NOTFOUND && (len = (int)strlen(name)) > 5 && ci_eq(name + len - 5, RSRC)) {
@@ -452,14 +453,19 @@ static int lookup_ent(struct vol *v, struct node *dir, const char *name, struct 
 			return 0;
 		}
 	}
-	if (err == E_NOTFOUND && !lookup_icon(v, dir, db, name, e, back_lookup)) return 0;
+	if (err == E_NOTFOUND && (!(len = lookup_icon(v, dir, db, name, e, back_lookup)) || len == E_WAIT)) return len;
 	if (err == E_NOTFOUND && seen == E_NODIR && v->ops->catalog && sys_shorticons()) {
 		/* a name that a listing showed for a longer one */
 		len = (int)strlen(name);
 		if (len > 5 && ci_eq(name + len - 5, INFO)) len -= 5;
 		if (len > ICON_NAME - 4 && len <= ICON_NAME) {
 			struct ent *list;
-			if (!vfs_list(dir, &list)) { vfs_freelist(list); if (!seen_find(v, dir->id, name, e)) return 0; }
+			if ((len = vfs_list(dir, &list)) == E_WAIT) return len;
+			if (!len) {
+				vfs_freelist(list);
+				if (!(len = seen_icon(v, dir->id, name, e)) || len == E_WAIT) return len;
+				if (!seen_real(v, dir->id, name, real)) return lookup_ent(v, dir, real, e, meta);
+			}
 		}
 	}
 	if (!err && (meta & LK_META)) apply_meta(v, e, r ? r : fsdb_by_nname(db, e->name));
@@ -553,7 +559,7 @@ int vfs_stat(struct node *n, struct ent *e)
 	if ((err = v->ops->stat(v, n, e))) return err;
 	strcpy(e->name, n->name);
 	e->fork = n->fork;
-	if (n->fork == FORK_ICON) { strcpy(e->name, n->name); e->name[strlen(e->name) - 5] = 0; icon_ent(e); return 0; }
+	if (n->fork == FORK_ICON) { strcpy(e->name, n->name); e->name[strlen(e->name) - 5] = 0; return icon_ent(e); }
 	if (n->fork) e->size = e->rsize;
 	if (!n->parent) { strcpy(e->name, v->name); return 0; }
 	if (n->parent) {
@@ -582,10 +588,15 @@ static int list_add(void *ctx, const struct ent *e)
 	return 0;
 }
 
-/* Each file that gets an icon is followed by the entry of its icon file, unless the directory has one of that name */
-static int list_icons(struct vol *v, struct node *dir, struct ent *head)
+#define FLAG_INITED 0x0100              /* Finder flag hasBeenInited, bit 8: the Finder has placed the folder (Macintosh Toolbox Essentials, "File Information Record") */
+#define FLAG_CUSTOM 0x0400
+
+/* The entry of its icon file stands before each file and drawer that gets one (a program that deletes a listing's names one by one, with the next in hand
+ * already, finds both), unless the directory has one of that name. Where a directory holds icon
+ * files of its own, a drawer without one that no Mac's Finder has placed stays without: an Amiga system on a Mac volume has such drawers (C, S, Libs). */
+static int list_icons(struct vol *v, struct node *dir, struct ent **list)
 {
-	struct ent *e, *i, **infos = 0;
+	struct ent *head = *list, *e, *i, **pp, **infos = 0;
 	u32 n = 0, k;
 	int err = 0, cut = sys_shorticons();
 	if (!v->ops->catalog || (v->opts & O_NOICONS)) return 0;
@@ -598,12 +609,18 @@ static int list_icons(struct vol *v, struct node *dir, struct ent *head)
 	}
 	v->noinfo = n || err ? 0 : dir->id;
 	if (!err) err = seen_new(v, dir->id);
-	for (e = head; e && !err; e = e->next) {
-		if (!icon_wanted(v, e)) continue;
+#define WANTED(e) (icon_wanted(v, e) && !(n && (e)->isdir && !((e)->fflags & FLAG_INITED)))
+	for (e = head; e && !err; e = e->next) if (e->isdir && !(e->fflags & FLAG_CUSTOM) && WANTED(e)) {
+		const u8 *b;
+		err = sys_drawer(1, &b, &k);
+		break;
+	}
+	for (pp = list; (e = *pp) && !err; pp = &e->next) {
+		if (!WANTED(e)) continue;
 		icons_seen(v, dir, e);
 		if (!(i = malloc(sizeof *i))) { err = E_NOMEM; break; }
 		*i = *e;
-		icon_ent(i);
+		if ((err = icon_ent(i))) { free(i); break; }
 		for (k = 0; k < n && !ci_eq(infos[k]->name, i->name); k++) ;
 		if (k < n) { free(i); continue; }
 		if (cut && strlen(e->name) > ICON_NAME) {
@@ -617,12 +634,12 @@ static int list_icons(struct vol *v, struct node *dir, struct ent *head)
 				if (no > 1) snprintf(name + t, 6, "~%u", no);
 				for (o = head; o && !ci_eq(o->name, name); o = o->next) ;
 				if (t > ICON_NAME - 4) t = ICON_NAME - 4;
-			} while ((o || !seen_find(v, dir->id, name, 0)) && ++no < 1000);
+			} while ((o || !seen_real(v, dir->id, name, 0)) && ++no < 1000);
 			err = seen_add(v, e, name);
 			strcpy(i->name, name); strcat(i->name, INFO);
 		} else err = seen_add(v, e, 0);
-		e->next = i;
-		e = i;
+		i->next = e;
+		*pp = i;
 	}
 	free(infos);
 	return err;
@@ -645,9 +662,16 @@ int vfs_list(struct node *dir, struct ent **list)
 	if (err) { vfs_freelist(l.head); return err; }
 	db = fsdb_get(v, dir);
 	for (e = l.head; e; e = e->next) apply_meta(v, e, fsdb_by_nname(db, e->name));
-	if ((err = list_icons(v, dir, l.head))) { vfs_freelist(l.head); return err; }
+	if ((err = list_icons(v, dir, &l.head))) { vfs_freelist(l.head); return err; }
 	*list = l.head;
 	return 0;
+}
+
+/* The last lock on a directory is given back: what its listing left behind goes */
+void vfs_left(struct node *dir)
+{
+	if (dir->isdir && dir->vol->noinfo == dir->id) dir->vol->noinfo = 0;
+	if (dir->isdir && dir->vol->seen && !seen_dir(dir->vol, dir->id)) seen_drop(dir->vol);
 }
 
 void vfs_freelist(struct ent *list)
@@ -672,7 +696,7 @@ int vfs_open(struct node *n, int write, struct ofile **of)
 	if (e.prot & P_READ) return E_READPROT;
 	if (write && (e.prot & P_WRITE)) return E_WRITEPROT;
 	if (!(f = calloc(1, sizeof *f))) return E_NOMEM;
-	if (n->fork == FORK_ICON) err = !(f->fh = malloc(ICON_SIZE)) ? E_NOMEM : icon_make(n, f->fh);
+	if (n->fork == FORK_ICON) err = icon_make(n, &f->fh, &f->size);
 	else err = v->ops->open(v, n, &f->fh);
 	if (err) { if (n->fork == FORK_ICON) free(f->fh); free(f); return err; }
 	f->n = node_ref(n);
@@ -688,7 +712,7 @@ s32 vfs_read(struct ofile *f, void *buf, u32 len, int *err)
 	*err = 0;
 	if (!LIVE(v) || f->n->gone) { *err = E_NOTMOUNTED; return -1; }
 	if (f->n->fork == FORK_ICON) {
-		n = f->pos >= ICON_SIZE ? 0 : len > ICON_SIZE - f->pos ? (s32)(ICON_SIZE - f->pos) : (s32)len;
+		n = f->pos >= f->size ? 0 : len > f->size - f->pos ? (s32)(f->size - f->pos) : (s32)len;
 		memcpy(buf, (u8 *)f->fh + f->pos, (u32)n);
 	} else n = v->ops->read(v, f->n, f->fh, f->pos, buf, len, err);
 	if (n > 0) f->pos += (u32)n;
@@ -715,7 +739,7 @@ int vfs_size(struct ofile *f, u32 *size)
 	struct ent e;
 	int err;
 	if (!LIVE(f->n->vol) || f->n->gone) return E_NOTMOUNTED;
-	if (f->n->fork == FORK_ICON) { *size = ICON_SIZE; return 0; }
+	if (f->n->fork == FORK_ICON) { *size = f->size; return 0; }
 	memset(&e, 0, sizeof e);
 	if ((err = f->n->vol->ops->stat(f->n->vol, f->n, &e))) return err;
 	*size = f->n->fork ? e.rsize : e.size;
@@ -846,7 +870,7 @@ int vfs_delete(struct node *dir, const char *leaf)
 	int err;
 	if ((err = writable_dir(dir))) return err;
 	if ((err = lookup_ent(v, dir, leaf, &e, LK_META))) return err;
-	if (e.fork == FORK_ICON) return 0;                 /* it goes with its file */
+	if (e.fork == FORK_ICON) return 0;                 /* a made icon goes with its file */
 	if (e.prot & P_DELETE) return E_DELPROT;
 	if ((n = node_find(v, e.id, e.fork)) && (n->shared || n->excl || n->refs > 0)) return E_INUSE;
 	if (!e.fork && (n = node_find(v, e.id, 1)) && n->refs > 0) return E_INUSE;

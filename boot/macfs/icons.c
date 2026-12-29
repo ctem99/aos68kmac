@@ -2,13 +2,15 @@
  * the Mac's own resources when it is opened (vfs.c vfs_open), a project icon whose default tool is C:OpenMacProgram. Nothing of it
  * is written to the volume, and an icon file that is there comes first (vfs.c lookup_ent, vfs_list).
  *
- * Which files: type and creator set, not invisible (icon_wanted); a listing names their icons without reading a resource, since every icon
- * file has the same length. Which picture, the first that is there:
+ * Which objects: files with type and creator and drawers, not invisible (icon_wanted; vfs.c list_icons); a listing names their icons without reading a
+ * resource, since the icon files have one length. Which picture, the first that is there:
  *   1. the file's own icon family -16455, where the Finder flag hasCustomIcon is set;
  *   2. for a program, and a file whose flag hasBundle is set, the family its own bundle gives its type;
  *   3. for a document the family that its program's bundle gives its type; the program is the application of its creator with the
  *      most recent creation date on the volume, as the Mac's desktop database has it;
  *   4. a sheet of paper or a plain program sign of this port's.
+ * A drawer: the family -16455 in the file "Icon\\r" in it, where the folder's flag hasCustomIcon is set (as the folders of a Mac OS CD have it); else
+ * the icon file that the system gives a drawer without one (handler.c sys_drawer), else a plain sign.
  * Sources: Inside Macintosh: Macintosh Toolbox Essentials, chapter 7 ("File Information Record", "Finder Interface Reference": Finder flags,
  * ICN#, icl4, icl8, FREF, BNDL; "Creating Customized Icons": -16455); More Macintosh Toolbox, "Resource File Format" and chapter 9 (desktop
  * database: PBDTGetAPPL); Files, "Catalog File Data Records"; Technical Notes TB06 (a creator not known: the default document icon) and
@@ -33,7 +35,7 @@ struct app { u32 creator, dir, id, date; char key[32]; };      /* date: the Mac'
 /* The picture as it stands in an icon file: the two planes, and the FORM ICON of len bytes */
 struct drawn { u8 planes[256]; u32 len; u8 form[1840]; };
 struct kept { u32 creator, ftype, age; struct drawn d; };      /* what a program gives a type of its documents */
-#define NKEPT 12
+#define NKEPT 24
 struct icons {
 	struct app *apps;                    /* one for each creator */
 	u32 napps, room, age;
@@ -47,38 +49,52 @@ static s32 sw(const u8 *p) { return (short)be16(p); }
 static void put32(u8 *p, u32 v) { p[0] = (u8)(v >> 24); p[1] = (u8)(v >> 16); p[2] = (u8)(v >> 8); p[3] = (u8)v; }
 static void put16(u8 *p, u32 v) { p[0] = (u8)(v >> 8); p[1] = (u8)v; }
 
-/* Whether a file of the volume gets an icon file; a name of more than 102 characters has no room for ".info" */
+/* Whether a file or drawer of the volume gets an icon file; a name of more than 102 characters has no room for ".info" */
 int icon_wanted(const struct vol *v, const struct ent *e)
 {
 	int n;
-	if (!v->ops->catalog || (v->opts & O_NOICONS) || e->isdir || e->fork || (e->fflags & FLAG_HIDDEN)) return 0;
-	if (!e->ftype || !e->fcreator || e->ftype == NONE || e->fcreator == NONE) return 0;
+	if (!v->ops->catalog || (v->opts & O_NOICONS) || e->fork || (e->fflags & FLAG_HIDDEN)) return 0;
+	if (!e->isdir && (!e->ftype || !e->fcreator || e->ftype == NONE || e->fcreator == NONE)) return 0;
 	n = (int)strlen(e->name);
 	return n <= 102 && (n < 5 || !ci_eq(e->name + n - 5, INFO));
 }
 
-/* The entry of a file becomes that of its icon file: the same object of the volume, fork FORK_ICON */
-void icon_ent(struct ent *e)
+/* The entry of a file or drawer becomes that of its icon file: the same object of the volume, fork FORK_ICON. 0 or E_WAIT */
+int icon_ent(struct ent *e)
 {
+	e->size = ICON_SIZE;
+	if (e->isdir && !(e->fflags & FLAG_CUSTOM)) {
+		const u8 *b;
+		u32 len;
+		int err = sys_drawer(0, &b, &len);
+		if (err) return err;
+		if (len) e->size = len;
+	}
 	strcat(e->name, INFO);
-	e->fork = FORK_ICON;
-	e->size = ICON_SIZE; e->rsize = 0;
+	e->fork = FORK_ICON; e->isdir = 0;
+	e->rsize = 0;
 	e->prot = 0; e->ftype = e->fcreator = 0; e->hasmeta = 0;
 	e->comment[0] = 0;
+	return 0;
 }
 
 /* ---- the directory listed last ---- */
 
-/* The files whose icon files a listing showed: Workbench opens those next, and finds them here without a search of the catalog. shown: the
- * name in the listing, which is not the file's own where icon.library cannot open so long a name (vfs.c list_icons); both the file
- * and its icon file are found by it. Past SEEN_MAX only files with such a name are kept. Any change on the volume drops it. */
-#define SEEN_MAX 128
-struct seen { u32 dir, n, room, next; struct { struct ent e; char shown[ICON_NAME + 1]; } *a; };      /* next: behind the one found last */
+/* What a listing read of each file and drawer whose icon file it showed: Workbench opens those next, in the listing's order, and they are found here
+ * without a search of the catalog. Records of even length, one behind the other: struct rec, the name, the name as the volume has it where it differs, and
+ * the name shown where it is not the object's own, because icon.library cannot open so long a one (vfs.c list_icons): both the
+ * object and its icon file are found by that. A change on the volume and the last lock given back on the directory (vfs_left) drop it. */
+struct rec { u16 len; u8 nl, kl, sl, isdir; u16 hash, fflags; u32 id, p1, rsize, mtime, ftype, fcreator; };
+struct seen { u32 dir, shorts, len, room, next; u8 *b; };      /* next: behind the record found last */
+#define SEEN_STEP 8192
 
 void seen_drop(struct vol *v)
 {
-	if (v->seen) { free(v->seen->a); free(v->seen); v->seen = 0; }
+	if (v->seen) { free(v->seen->b); free(v->seen); v->seen = 0; }
 }
+
+/* 0: what is kept is of this directory */
+int seen_dir(struct vol *v, u32 dir) { return v->seen->dir == dir ? 0 : E_NODIR; }
 
 int seen_new(struct vol *v, u32 dir)
 {
@@ -88,45 +104,87 @@ int seen_new(struct vol *v, u32 dir)
 	return 0;
 }
 
-/* shown: 0 = the file's own name. Without memory for one with a name of its own the listing fails (E_NOMEM) */
+static u16 name_hash(const char *s, u32 n)
+{
+	u32 h = 0;
+	while (n--) h = h * 31 + (u32)ci_upper(*s++);
+	return (u16)(h ^ h >> 16);
+}
+
+/* shown: 0 = the object's own name. Without memory the listing fails for one with a name of its own alone: any other is found in the catalog */
 int seen_add(struct vol *v, const struct ent *e, const char *shown)
 {
 	struct seen *s = v->seen;
-	if (!shown && s->n >= SEEN_MAX) return 0;
-	if (s->n == s->room) {
-		void *a = realloc(s->a, (s->room + 32) * sizeof *s->a);
-		if (!a) return shown ? E_NOMEM : 0;
-		s->a = a; s->room += 32;
+	const char *found = shown ? shown : e->name;
+	u32 nl = (u32)strlen(e->name), kl = strcmp(e->key, e->name) ? (u32)strlen(e->key) : 0, sl = shown ? (u32)strlen(shown) : 0;
+	u32 len = (sizeof(struct rec) + nl + kl + sl + 1) & ~1u;
+	struct rec *q;
+	char *p;
+	if (s->len + len > s->room) {
+		u8 *b = realloc(s->b, s->room + SEEN_STEP);
+		if (!b) return shown ? E_NOMEM : 0;
+		s->b = b; s->room += SEEN_STEP;
 	}
-	s->a[s->n].e = *e;
-	strcpy(s->a[s->n].shown, shown ? shown : "");
-	s->n++;
+	q = (struct rec *)(s->b + s->len);
+	q->len = (u16)len; q->nl = (u8)nl; q->kl = (u8)kl; q->sl = (u8)sl; q->isdir = e->isdir;
+	q->hash = name_hash(found, sl ? sl : nl);
+	q->fflags = e->fflags; q->id = e->id; q->p1 = e->p1; q->rsize = e->rsize; q->mtime = e->mtime; q->ftype = e->ftype; q->fcreator = e->fcreator;
+	p = (char *)(q + 1);
+	memcpy(p, e->name, nl); memcpy(p + nl, e->key, kl);
+	if (sl) { memcpy(p + nl + kl, shown, sl); s->shorts++; }
+	s->len += len;
 	return 0;
 }
 
-/* Whether a listing has shown the name for another file already, or, with e, the file or icon file of the name; a file is
- * found here only by a name that is not its own. E_NODIR: another directory was listed last */
-int seen_find(struct vol *v, u32 dir, const char *name, struct ent *e)
+/* The record that a listing showed under the first n characters of name */
+static struct rec *seen_at(struct seen *s, const char *name, u32 n)
+{
+	u16 h = name_hash(name, n);
+	u32 at = s->next, left;
+	for (left = s->len; left; ) {
+		struct rec *q;
+		if (at >= s->len) at = 0;
+		q = (struct rec *)(s->b + at);
+		at += q->len; left = left > q->len ? left - q->len : 0;
+		if (q->hash == h && (q->sl ? q->sl : q->nl) == n) {
+			const char *p = (const char *)(q + 1) + (q->sl ? q->nl + q->kl : 0);
+			u32 i;
+			for (i = 0; i < n && ci_upper(p[i]) == ci_upper(name[i]); i++) ;
+			if (i == n) { s->next = at; return q; }
+		}
+	}
+	return 0;
+}
+
+/* The icon file "name.info" as a listing of the directory showed it. E_NODIR: another directory was listed last */
+int seen_icon(struct vol *v, u32 dir, const char *name, struct ent *e)
 {
 	struct seen *s = v->seen;
-	char base[108];
-	int len = (int)strlen(name), info = len > 5 && ci_eq(name + len - 5, INFO);
-	u32 i, k;
+	struct rec *q;
+	const char *p;
+	u32 n = (u32)strlen(name);
 	if (!s || s->dir != dir) return E_NODIR;
-	strcpy(base, name);
-	if (info) base[len - 5] = 0;
-	for (k = 0; k < s->n; k++) {
-		const char *shown;
-		i = (s->next + k) % s->n;
-		shown = s->a[i].shown;
-		if (!(shown[0] && ci_eq(base, shown)) && !(info && ci_eq(base, s->a[i].e.name))) continue;
-		if (!e) return 0;
-		s->next = i;
-		*e = s->a[i].e;
-		if (info) { v->base = *e; strcpy(e->name, base); icon_ent(e); }
-		return 0;
-	}
-	return E_NOTFOUND;
+	if (n < 6 || !ci_eq(name + n - 5, INFO) || !(q = seen_at(s, name, n - 5))) return E_NOTFOUND;
+	p = (const char *)(q + 1);
+	memset(e, 0, sizeof *e);
+	e->id = q->id; e->p1 = q->p1; e->rsize = q->rsize; e->mtime = q->mtime; e->ftype = q->ftype; e->fcreator = q->fcreator; e->fflags = q->fflags;
+	e->isdir = q->isdir;
+	memcpy(e->name, p, q->nl);
+	if (q->kl) memcpy(e->key, p + q->nl, q->kl); else if (q->nl < sizeof e->key) memcpy(e->key, p, q->nl);
+	v->base = *e;
+	if (q->sl) { memcpy(e->name, p + q->nl + q->kl, q->sl); e->name[q->sl] = 0; }
+	return icon_ent(e);
+}
+
+/* The object's own name for one that a listing showed in its place. real = 0: only whether there is one */
+int seen_real(struct vol *v, u32 dir, const char *name, char *real)
+{
+	struct seen *s = v->seen;
+	struct rec *q;
+	if (!s || s->dir != dir) return E_NODIR;
+	if (!s->shorts || !(q = seen_at(s, name, (u32)strlen(name))) || !q->sl) return E_NOTFOUND;
+	if (real) { memcpy(real, q + 1, q->nl); real[q->nl] = 0; }
+	return 0;
 }
 
 /* ---- resources ---- */
@@ -401,15 +459,19 @@ static int program(struct vol *v, struct icons *ic, u32 creator, struct rfork *r
 
 /* ---- the picture ---- */
 
-/* A program without an icon: a diamond; a document without one: a sheet with its corner turned down */
-static void plain(struct family *f, int app)
+/* A program without an icon: a diamond; a document without one: a sheet with its corner turned down; a drawer: its front with a handle */
+enum { DOCUMENT, PROGRAM, DRAWER };
+static void plain(struct family *f, int kind)
 {
 	u32 x, y;
 	memset(f, 0, sizeof *f);
 	f->depth = 1;
 	for (y = 0; y < 32; y++) for (x = 0; x < 32; x++) {
 		u32 at = 4 * y + (x >> 3), bit = 0x80 >> (x & 7), in, line;
-		if (app) {
+		if (kind == DRAWER) {
+			in = x >= 2 && x <= 29 && y >= 9 && y <= 24;
+			line = x == 2 || x == 29 || y == 9 || y == 24 || (x >= 12 && x <= 19 && (y == 15 || y == 18)) || ((x == 12 || x == 19) && y >= 15 && y <= 18);
+		} else if (kind == PROGRAM) {
 			u32 d = (x < 16 ? 15 - x : x - 16) + (y < 16 ? 15 - y : y - 16);
 			in = d <= 15; line = d == 15;
 		} else {
@@ -481,27 +543,32 @@ static void draw(struct drawn *d, const struct family *f)
 
 /* struct DiskObject and struct Image as icon.library keeps them in a file (workbench/workbench.h, intuition/intuition.h: pointers only
  * tell whether something follows), the planes, the default tool, the tool type, the FORM; 0 up to ICON_SIZE. path: the file as AmigaDOS names it,
- * for OpenMacProgram when the icon was copied elsewhere; "" = too long */
+ * for OpenMacProgram when the icon was copied elsewhere; "" = too long; 0 = a drawer: struct DrawerData in the place of tool and path, its last 6
+ * bytes behind the planes (icon.library, entry.c; the window: its icon_def_images.c) */
 static void icon_write(u8 *b, const struct drawn *d, const char *path)
 {
 	static const char tool[] = "C:OpenMacProgram";
+	static const u8 window[48] = { 0, 50, 0, 50, 1, 144, 0, 100, 255, 255, 0, 0, 0, 0, 0x02, 0x40, 0x02, 0x7F,
+		[38] = 0, 90, 0, 40, 255, 255, 255, 255, 0, 1 };       /* NewWindow: place, size, pens, flags; least and most size, WBENCHSCREEN */
 	u8 *p;
 	memset(b, 0, ICON_SIZE);
 	put16(b, 0xE310); put16(b + 2, 1);                   /* WB_DISKMAGIC, WB_DISKVERSION */
 	put16(b + 12, 32); put16(b + 14, 32);                /* the gadget from 4 on: Width, Height */
 	put16(b + 16, 5); put16(b + 18, 3); put16(b + 20, 1);  /* GFLG_GADGIMAGE | GADGBACKFILL, RELVERIFY | IMMEDIATE, BOOLGADGET */
 	put32(b + 22, 1); put32(b + 44, 1);                  /* GadgetRender; UserData: WB_DISKREVISION */
-	b[48] = 4;                                           /* WBPROJECT */
-	put32(b + 50, 1);                                    /* do_DefaultTool */
-	put32(b + 54, path[0] ? 1 : 0);                      /* do_ToolTypes */
+	b[48] = path ? 4 : 2;                                /* WBPROJECT, WBDRAWER */
+	put32(b + 50, path ? 1 : 0);                         /* do_DefaultTool */
+	put32(b + 54, path && path[0] ? 1 : 0);              /* do_ToolTypes */
 	put32(b + 58, 0x80000000); put32(b + 62, 0x80000000);  /* NO_ICON_POSITION: Workbench finds the place */
-	put32(b + 74, 65536);                                /* do_StackSize */
 	p = b + 78;
+	if (path) put32(b + 74, 65536);                      /* do_StackSize */
+	else { put32(b + 66, 1); memcpy(p, window, sizeof window); p += 56; }      /* do_DrawerData; the window, dd_CurrentX, dd_CurrentY */
 	put16(p + 4, 32); put16(p + 6, 32); put16(p + 8, 2); put32(p + 10, 1); p[14] = 3;      /* Image: Width, Height, Depth, ImageData, PlanePick */
 	memcpy(p + 20, d->planes, 256);
 	p += 20 + 256;
-	put32(p, sizeof tool); memcpy(p + 4, tool, sizeof tool); p += 4 + sizeof tool;
-	if (path[0]) {
+	if (path) { put32(p, sizeof tool); memcpy(p + 4, tool, sizeof tool); p += 4 + sizeof tool; }
+	else p += 6;                                         /* dd_Flags, dd_ViewModes: as the drawer it stands in */
+	if (path && path[0]) {
 		u32 l = (u32)strlen(path) + 9;
 		put32(p, 8); put32(p + 4, l);                    /* (number of tool types + 1) * 4 */
 		strcpy((char *)p + 8, "MACFILE="); strcat((char *)p + 8, path);
@@ -539,18 +606,58 @@ static void picture(struct vol *v, struct node *n, const struct ent *e, struct d
 	ic->kept[slot]->d = *d;
 }
 
-/* The content of icon file n into buf, ICON_SIZE bytes */
-int icon_make(struct node *n, u8 *buf)
+/* The picture of a drawer with an icon of its own */
+static int drawer_picture(struct vol *v, u32 id, struct drawn *d)
+{
+	static const char icon[] = "Icon\r";
+	struct family f;
+	struct rfork r;
+	struct node dir, n;
+	struct ent e;
+	int err;
+	memset(&dir, 0, sizeof dir); memset(&n, 0, sizeof n);
+	dir.vol = n.vol = v; dir.id = id; dir.isdir = 1;
+	n.parent = &dir;
+	memcpy(n.key, icon, sizeof icon);                    /* HFS finds the object by this, HFS+ by its number */
+	memset(&e, 0, sizeof e);
+	if ((err = v->be == BE_HFS ? v->ops->stat(v, &n, &e) : v->ops->lookup(v, &dir, icon, &e)) || (err = rf_open(&r, v, id, e.id, icon))) return err;
+	if (!(err = family_load(&r, CUSTOM_ID, &f))) draw(d, &f);
+	rf_close(&r);
+	return err;
+}
+
+/* The content of icon file n, in memory of its own */
+int icon_make(struct node *n, void **file, u32 *size)
 {
 	struct vol *v = n->vol;
 	struct drawn d;
 	struct ent e;
 	char path[300];
+	const u8 *b;
 	int err;
 	if (v->base.id == n->id) e = v->base;
 	else {
 		memset(&e, 0, sizeof e);
 		if ((err = v->ops->stat(v, n, &e))) return err;
+	}
+	if (e.isdir && !(e.fflags & FLAG_CUSTOM)) {
+		if ((err = sys_drawer(0, &b, size))) return err;
+		if (*size) {
+			if (!(*file = malloc(*size))) return E_NOMEM;
+			memcpy(*file, b, *size);
+			return 0;
+		}
+	}
+	*size = ICON_SIZE;
+	if (!(*file = malloc(ICON_SIZE))) return E_NOMEM;
+	if (e.isdir) {
+		if (!(e.fflags & FLAG_CUSTOM) || drawer_picture(v, e.id, &d)) {
+			struct family f;
+			plain(&f, DRAWER);
+			draw(&d, &f);
+		}
+		icon_write(*file, &d, 0);
+		return 0;
 	}
 	picture(v, n, &e, &d);
 	if (vfs_path(n->parent, path, (int)(sizeof path - strlen(e.name) - 1))) path[0] = 0;
@@ -558,6 +665,6 @@ int icon_make(struct node *n, u8 *buf)
 		if (n->parent->parent) strcat(path, "/");
 		strcat(path, e.name);
 	}
-	icon_write(buf, &d, path);
+	icon_write(*file, &d, path);
 	return 0;
 }
