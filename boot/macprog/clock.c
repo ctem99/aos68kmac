@@ -13,6 +13,7 @@
 #include <devices/timer.h>
 #include <intuition/preferences.h>
 #include "macprog.h"
+#include "settings.h"
 #ifndef KEPT
 #define KEPT "SYS:Macintosh"
 #endif
@@ -284,6 +285,7 @@ static void pram_start(void)
 	pram[0x8A] = 5;                        /* 32-bit addressing */
 	for (i = 0x78; i < 0x7C; i++) pram[i] = 0;                /* the default startup drive: any in the drive queue */
 	for (i = 0; i < sizeof f; i++) ((u8 *)&f)[i] = 0;
+	if (setting(SET_INPUT)) return;        /* the Mac OS's own, as its control panels have left them */
 	lc(IntuitionBase, -132, sizeof f, 0, 0, 0, (u32)&f, 0, 0, 0);                                        /* GetPrefs */
 	if (f.DoubleClick.tv_secs | f.DoubleClick.tv_micro) pram[9] = units(&f.DoubleClick, 4) << 4 | (pram[9] & 15);
 	if (f.KeyRptDelay.tv_secs | f.KeyRptDelay.tv_micro) pram[0x1E] = units(&f.KeyRptDelay, 4) << 4 | units(&f.KeyRptSpeed, 2);
