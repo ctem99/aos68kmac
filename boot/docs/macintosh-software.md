@@ -51,7 +51,7 @@ Extra MacPrograms (install.md "Extras"). Source: ../macprog/. Icons and names of
 | Workbench | double click on the icon of a program, or of a document of a Mac volume; several icons with Shift |
 | Shell | name of the program, with documents behind it: `"Mac:Edit II" "Mac:Letter"`; or `OpenMacProgram <file> [<file>...]` |
 | Icon copied to an Amiga volume | opens the original (tool type MACFILE) |
-| Program on an Amiga volume | a MacBinary file, made by `OpenMacProgram COPY <file> <to>`; a plain copy has no resource fork and does not open |
+| Program on an Amiga volume | a program copied there by a Mac program, with its file `._<name>`; or a MacBinary file, made by `OpenMacProgram COPY <file> <to>`; a plain copy has no resource fork and does not open |
 
 - The program of a document: a running one with the document's creator, the volume's desktop database, the programs of the volume; for texts and pictures without one, SimpleText or TeachText (creator ttxt).
 - All Mac programs run in one Mac OS. The first one starts it, the last one ends it. Extensions of the System Folder are not loaded.
@@ -63,18 +63,56 @@ Extra MacPrograms (install.md "Extras"). Source: ../macprog/. Icons and names of
 | Colours | 256 with Picasso96, 16 on the chip set |
 | Other size, other colours | preferences program, page Display |
 
+## Open and save
+
+AmigaOS' file requester (asl.library) in place of the Mac's dialogs, on the Mac's screen or above the program's window. Volumes in it: those of AmigaOS, the Mac's disks, Documents.
+
+| Subject | Data |
+|---|---|
+| Files listed | those that the program opens: its list of types and its own filter |
+| Drawer at the start | the one used last; at a program's first save the volume Documents |
+| Existing file | one question before it is replaced |
+| A Mac disk that AmigaOS shows as well | once; with files kept for Mac programs alone a second time, as `<name> (Mac)`, with these files |
+| Program with a dialog of its own | the Mac's dialog, with the Amiga's volumes as disks |
+| Preferences program | page Elements, for all programs or one: AmigaOS' requester or the Mac's dialog; page Files: Amiga volumes as disks of the Mac OS or not |
+
+## Amiga volumes
+
+Each mounted volume of AmigaOS is a disk of the Mac OS, a volume mounted or taken out later included. Read and written directly: no copy, no file of changes. An assign is not a disk.
+
+| On the Mac | On the Amiga |
+|---|---|
+| Data fork | the file |
+| Resource fork; type and creator that the file's name and contents do not show; a name that AmigaOS cannot hold | file `._<name>` beside it: AppleDouble, version 2, as macOS names it. Made when one of these is there; renamed and deleted with the file by Mac programs, not by AmigaOS |
+| Type and creator without that file | by extension, else by contents: texts, IFF, GIF, JPEG, TIFF, PNG, PDF, sound, archives |
+| Text file (type TEXT) | line ends LF and characters ISO Latin-1 on the Amiga, CR and Mac Roman for the Mac program; no character is lost on the way there and back |
+| Name longer than 31 characters | cut, with `#`, four digits and the extension |
+| Name longer than the Amiga volume takes | cut, with `~` and four digits; the whole one in the file `._<name>` |
+| `/` in a name | `_`; the Mac's name in the file `._<name>` |
+| Locked | protected from deletion and writing |
+| Icon files (.info) | invisible in dialogs |
+| Creation date | the date of the last change |
+| Size shown | 2 GB at most |
+| File open on both sides | read on both; for writing as AmigaOS shares it: a file that an Amiga program holds alone is "in use" for the Mac program |
+
+| End while a file is open | File on the Amiga volume |
+|---|---|
+| Quit, crash of the program, end of the Mac OS of any kind, Ctrl-C | closed, with all that the program had written |
+| Reset, machine switched off | as with an Amiga program that has a file open |
+
 ## Documents
 
 | Volume | Saved there |
 |---|---|
 | Documents | kept in the file SYS:Macintosh/Documents, an HFS volume of a quarter of the free space, 1 to 16 MB, made at the first start. The first save dialog of each program opens on it. On the Workbench as the volume Documents (DOC0:), read and written, while no Mac program runs |
+| an Amiga volume | the file itself, for programs of both systems |
 | any other Mac volume | nothing: the change goes into a file of its own, SYS:Macintosh/Changes-<number>, and is seen by Mac programs alone. A message says so at the first save |
 
 | Volume Documents | Data |
 |---|---|
 | While a Mac OS runs | not on the Workbench (DOC0:); back after its end |
 | Copy of the image SYS:Macintosh/Documents | refused by AmigaOS while DOC0: has it open |
-| Text files | line ends of the Mac (CR) |
+| Text files | line ends of the Mac (CR); on Amiga volumes LF |
 | Files being made in SYS:Macintosh: first start, first change on a Mac volume, a file of changes grown beyond its room | a machine switched off in these seconds can leave the Amiga volume not validated at the next start, as with any program that makes a file on the Fast File System. Saving a document makes no file there |
 
 Never written: hard drive partitions, CDs and image files of Mac volumes, the System Folder in use included; the Mac's parameter RAM.
@@ -156,8 +194,7 @@ qemu, Quadra 800, Mac OS 7.6.1, 2026-12-29. "Shown": the program opened, nothing
 | Programs for PowerPC alone; programs that need 24-bit addresses | not opened, with a message |
 | Sound | silent |
 | Serial ports, printers, network, MIDI | none in Mac programs |
-| Floppy disks | not seen by Mac programs |
+| Mac floppy disks | not seen by Mac programs |
 | Programs that drive the Mac's chips: disk formatters, some copy protections | not supported |
 | Extensions and control panels that load at startup | not loaded |
 | Clipboard | not shared with AmigaOS |
-| AmigaDOS volumes | not seen by Mac programs |
