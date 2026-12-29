@@ -133,7 +133,7 @@ static void parse_end(void)
 /* two pieces of memory: the Mac's RAM from a multiple of 256 KB with the picture at its end and its low memory; the ROM's copy, the chips' cells, the map's tables.
  * The Mac's RAM is 16 MB, 8 or 4, the most that leaves AmigaOS SPARE */
 #define SPARE 0x200000
-#define MEM2  (ROM_SIZE + IO_SIZE / 2 + 0x3000 + 0x1000)
+#define MEM2  (ROM_SIZE + IO_SIZE / 2 + TAB_SIZE + 0x3000 + 0x1000)
 static const char *memory(void)
 {
 	static const char few[] = "There is not enough free memory: more than 5 MB are needed, 4 MB of it in one piece.";
@@ -145,7 +145,7 @@ static const char *memory(void)
 	}
 	if (!mem) return few;
 	ram_base = (mem + 0x3FFFF) & ~0x3FFFFu; ram_blocks = ram_size >> 18; top = ram_base + ram_size;
-	mp_low = top; rom_copy = (mem2 + 0xFFF) & ~0xFFFu; io_cells = rom_copy + ROM_SIZE; tab_mem = io_cells + IO_SIZE / 2; rom_spare = tab_mem + 0x2000;
+	mp_low = top; rom_copy = (mem2 + 0xFFF) & ~0xFFFu; io_cells = rom_copy + ROM_SIZE; tab_mem = io_cells + IO_SIZE / 2; rom_spare = tab_mem + TAB_SIZE;
 	ram_size -= pic; fb_base = ram_base + ram_size;
 	for (i = 0; i < ROM_SIZE; i += 4) L(rom_copy + i) = L(rom_from + i);
 	if (!rom_prepare() || !map_make()) return "This Macintosh ROM or this processor's address map is not known.";
@@ -243,6 +243,7 @@ int mp_main(const char *arg, u32 len)
 #ifdef SHARE
 		share_start();
 #endif
+		trap_open();
 		task();
 		run(a.secs);
 		mlog("vars: low %x regs %x ring %x fb %x\n", mp_low, (u32)mp_regs, (u32)mp_ring, fb_base);
@@ -250,6 +251,7 @@ int mp_main(const char *arg, u32 len)
 		exec(-288, 0, 0, 0, (u32)ct);
 #endif
 		exec(-288, 0, 0, 0, MT);           /* RemTask: it is not running, so the system's map is in place */
+		trap_close();
 	}
 	for (i = PARTS; i--;) if (parts[i]->close) parts[i]->close();
 	if (timer) exec(-450, 0, 0, 0, (u32)tr);
