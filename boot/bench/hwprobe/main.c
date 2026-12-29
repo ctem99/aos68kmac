@@ -4,7 +4,7 @@
 static const u16 kw_cmd[] = { K_RB, K_RW, K_RL, K_WB, K_WW, K_WL, K_DUMP, K_REGS, K_CPU, K_SCRIPT, K_HELP, K_FLOPPY,
 	K_SOUND, K_SERIAL, K_TIMERS, K_ADB, K_SCSI, K_DAYNA, K_CACHE, K_CART, K_SYSTEM, K_TEST, K_BOOTLOG, K_ALL,
 	K_SOFTWARE, K_REPORTS, K_SNAPSHOT, K_PROFILE, K_VALIDATE, K_SPEED, K_DAFB, K_DISP50, K_PDMA, K_EASC, K_NMI, K_COHER, K_FPU,
-	K_WAITTASK, K_ECHO, K_RECORDS };
+	K_WAITTASK, K_ECHO, K_RECORDS, K_FAULT };
 
 static int tokenize(char *s, char **tok, int max)
 {
@@ -196,6 +196,7 @@ static int run_line(char *line, int depth)
 	}
 	case K_REPORTS: run_set(cmd, set_reports, S_SET_REPORTS); break;
 	case K_SNAPSHOT: run_set(cmd, set_snapshot, S_SET_SNAPSHOT); if (!brk() && !O.to) snap_to_hfs(rep_path); break;
+	case K_FAULT: cmd_fault(); break;
 	case K_PROFILE: cmd_profile(np ? pos[0] : 0); break;
 	case K_VALIDATE:
 		if (O.pending && !validate_pending()) break;    /* PENDING: only after the Mac part of this startup */

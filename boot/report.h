@@ -14,6 +14,9 @@
  * Later versions: a version keeps every field of the earlier ones at its place and with its meaning
  * and adds only at the end of the header or of an entry, saying so in [8] and [9]; a reader takes
  * any version from 2 up, reads the fields it knows and skips the rest by [8] and [9] (RPT_TAB_OK).
+ * Version 3 adds to the header: [10] first block of "Fault report.txt" (the one report file for testers, reportfile.h:
+ * Mac text, padded like the others; no entry of its own, as the block holds no tenth), [11] its block count, [12][13] the
+ * build's sum (mkimage.py build_sum: the compiled parts, whatever the Kickstart), [14] first block of the payload.
  * Text files: Mac text (CR line ends, type TEXT, creator ttxt); a slotted file holds "slots" equal
  * parts, each padded with spaces and ended with CR; a dump file (.bin) holds binary records
  * (docs/diagnostics.md "Machine reports" gives their layouts) after a header of longs: [0] magic
@@ -24,10 +27,14 @@
 #ifndef REPORT_H
 #define REPORT_H
 #define RPT_MAGIC   0x52505454          /* 'RPTT' */
-#define RPT_VERSION 2
-#define RPT_HEAD    40              /* version 2: the header's length ([8]) */
+#define RPT_VERSION 3
+#define RPT_HEAD    40              /* the header's length ([8]) a reader needs: version 2's */
+#define RPT_HEAD3   60              /* version 3's */
+#define RPT_FAULT   10
+#define RPT_BUILD   12
+#define RPT_PAYLOAD 14
 #define RPT_ENTLEN  48              /* version 2: an entry's length ([9]) */
-#define RPT_MAXF    9               /* 40 + 9 * 48 bytes: the table block (508 bytes before the sum) holds no more */
+#define RPT_MAXF    9               /* 60 + 9 * 48 bytes: the table block (508 bytes before the sum) holds no more */
 #define RPT_F_PROFILE_ALWAYS 1          /* Mac profile at every Mac startup, not only with P held */
 #define RPT_F_CHECK_ONCE     2          /* Full Check: Mac part at the next Mac startup; stage 2 clears it */
 enum { RK_PROFILE = 1, RK_PROFILE_BIN, RK_CRASH, RK_CRASH_BIN, RK_DIAG, RK_DIAG_BIN, RK_SNAPSHOT, RK_CHECK, RK_HWTEST };

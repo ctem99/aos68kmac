@@ -22,12 +22,12 @@ TOP = {'wrapper.py': 'wrapper/wrapper.py', 'aos68kmac.command': 'wrapper/aos68km
        'README.txt': 'tools/pack/README.txt'}
 # what no import statement names: the commands of wrapper.py (OTHERS) and the install scripts, loaded by path (wrapper.py module, media.py, extras.py script)
 BY_PATH = ['wrapper/window.py'] + ['boot/%s.py' % n for n in (
-    'mkdisk', 'mkcd', 'blockcopy', 'amiga/install', 'amiga/midi_install', 'amiga/serial_install', 'amiga/kermit_install', 'amiga/printer_prefs', 'bench/hwprobe/install', 'cd32/install',
+    'mkdisk', 'mkcd', 'blockcopy', 'reportfile', 'amiga/install', 'amiga/midi_install', 'amiga/serial_install', 'amiga/kermit_install', 'amiga/printer_prefs', 'bench/hwprobe/install', 'cd32/install',
     'cdfs/install', 'diskimage/install', 'monitor/install', 'net/install', 'p96/install', 'toolboxfs/install',
     'macfloppy/install', 'ahi/install', 'macprog/install')]
 WITHOUT = {'qemu'}            # boot/qemu.py, for runs of the source tree: wrapper.py find_qemu does without it
-# the files that the modules read: mkimage.py report.h, kssites.py kshidden.h, monitor/install.py macmodes.h and macchipset.h, net/install.py ppp-up and ppp-down, aros.py arosfix.h, macprog/install.py DOC0
-FILES = ['boot/report.h', 'boot/cart/kshidden.h', 'boot/p96/macmodes.h', 'boot/monitor/macchipset.h', 'boot/net/ppp-up', 'boot/net/ppp-down', 'boot/arosfix.h', 'boot/macprog/DOC0']
+# the files that the modules read: mkimage.py report.h and reportfile.txt, kssites.py kshidden.h, monitor/install.py macmodes.h and macchipset.h, net/install.py ppp-up and ppp-down, aros.py arosfix.h, macprog/install.py DOC0
+FILES = ['boot/report.h', 'boot/reportfile.txt', 'boot/cart/kshidden.h', 'boot/p96/macmodes.h', 'boot/monitor/macchipset.h', 'boot/net/ppp-up', 'boot/net/ppp-down', 'boot/arosfix.h', 'boot/macprog/DOC0']
 # the files that amitools reads: the boot block of a floppy disk (amivol.floppy), the limits and relocations of known Kickstart modules (romedit.py)
 DATA = ('amitools/fs/block/bootcode/', 'amitools/data/splitdata/')
 ORIGIN = """amitools 0.10.0 by Christian Vogelgsang, https://github.com/cnvogelg/amitools
