@@ -230,7 +230,7 @@ static int layer_make(u32 v)
 {
 	struct st *s = &st[v]; u32 now[3], l;
 	if (s->lost || s->taken) { s->lost = 1; return 1; }
-	l = docs_free() / 64; if (l < 2048 || v) l = 2048; if (l > 8192) l = 8192;      /* the start volume's: a 64th of what is free, 1 to 4 MB; another's: 1 MB */
+	l = docs_free() / 64; if (l < 2048 || v) l = 2048; if (l > 4096) l = 4096;      /* the start volume's: a 64th of what is free, 1 to 2 MB; another's: 1 MB */
 	layer_name(&s->j, ".1");
 	dos(-192, (u32)now, 0, 0); s->j.gen = s->j.id ^ now[0] << 24 ^ now[1] << 13 ^ now[2]; s->j.era = 0; s->j.base = s->base; s->j.user = s->user;
 	while (l >= 256 && jr_make(&s->j, l)) l = l > 2048 ? 2048 : l / 2;

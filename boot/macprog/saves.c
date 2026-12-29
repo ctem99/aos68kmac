@@ -79,7 +79,11 @@ static void flush(void)
 		p.place = c; p.clean = !open_files(v);
 		if (host_call(disk_point, (u32 *)&p) && !(said & 1u << c)) {
 			u32 t; said |= 1u << c;
-			if ((c == DOCS || disk_state(c) & DS_USER) && (t = note())) { add(t, "The Amiga's disk is full or cannot be written: what was saved last on the disk "); { u8 vn[28]; u32 k; for (k = 0; k < 28; k++) vn[k] = MB(v + 44 + k); addp(t, vn); } add(t, " is not kept yet."); show(t); }
+			if ((c == DOCS || disk_state(c) & DS_USER) && (t = note())) {
+				u8 vn[28]; u32 k;
+				for (k = 0; k < 28; k++) vn[k] = MB(v + 44 + k);
+				add(t, "What was saved last on the disk "); addp(t, vn); add(t, " is not kept yet: the Amiga's disk is full or cannot be written");
+				add(t, c == DOCS ? "." : ", or AmigaOS has changed that disk meanwhile."); show(t); }
 		}
 	}
 }

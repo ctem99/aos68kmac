@@ -39,11 +39,11 @@ u32 docs_free(void)
 	dos(-90, l, 0, 0);
 	return n;
 }
-/* a quarter of what is free, 1 MB to 32.5 MB; the image under another name until it is whole */
+/* a quarter of what is free, 1 to 16 MB; the image under another name until it is whole */
 static int make(void)
 {
 	u32 n = docs_free() / 4 & ~1023u, b[128], i; int bad = 1;
-	if (n > 65535) n = 66560;                                /* not 65536: a check program (fsck_hfs 753.41.1) takes no volume of just that size */
+	if (n > 32768) n = 32768;
 	if (n < 2048) { mlog("documents: no room on the disk\n"); return 1; }
 	dos(-72, (u32)IMAGE ".new", 0, 0);
 	if (!(fmt_fh = dos(-30, (u32)IMAGE ".new", 1006, 0))) return 1;
