@@ -4,8 +4,8 @@ FailAt 30
 Echo >S:MacQuadra.txt "Part 1: MacProgramCheck"
 C:MacProgramCheck S:MacProgramCheck.txt
 Type >>S:MacQuadra.txt S:MacProgramCheck.txt
-Echo >>S:MacQuadra.txt "Part 2: Calculator II for 40 seconds"
-Echo "The next part shows a Macintosh program for 40 seconds."
+Echo >>S:MacQuadra.txt "Part 2: a Mac OS for 40 seconds"
+Echo "The next part starts a Mac OS for 40 seconds."
 C:OpenMacProgram 2 40
 C:HWProbe RAMLOG
 Type >>S:MacQuadra.txt S:Probe/RAMLog.txt
