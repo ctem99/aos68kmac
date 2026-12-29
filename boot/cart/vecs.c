@@ -5506,7 +5506,8 @@ static __attribute__((noinline, optimize("Os"))) const struct cop_ln *line_cop(c
 }
 /* Colours: vecs_render notes the colour that each move within a line replaces (lcol), and the chips' module gives such a line its
  * colours from one move to the next (chips/chips.c "colours within a line"). Without the module a line has its last ones. */
-/* a move of reg that the module draws at its place: a display register's, from old to v (BPLCON3: the bits that Denise's pixels go by) */
+/* a move of reg that the module draws at its place: a display register's, from old to v (BPLCON3: the bits that Denise's pixels go by). BPLxDAT with
+ * the value it has as well: the planes' DMA writes there in between */
 static __attribute__((noinline, optimize("Os"))) int rg_reg(u32 reg, u16 old, u16 v)
 {
 	return reg - 0x100 < 0x20 ? reg != 0x106 || ((old ^ v) & 0x1CC0) : reg == 0x1FC || reg - 0x092 < 4 || reg == 0x098;
@@ -5669,6 +5670,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 	int npl;                                    /* a line without bitplanes that is drawn all the same (chips/chips.c sp_line) */
 	int nlc;                                    /* moves of colours on the line (lcol) */
 	u32 lcm = 0x200;                            /* the least reg of a move that can lie within the line */
+	u32 pgn = 0;                                /* the line palette's changes in the frame */
 	int nrg = 0, rgk = 0;                       /* moves of other registers on the line (rg_note); 1: it is drawn by its parts all the same */
 	s32 adv1 = 0, adv2 = 0;
 	s16 mod1 = 0, mod2 = 0;
@@ -5977,7 +5979,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 		while (e < nev && ev[e].line <= y) {
 			lay = 0; lm_next = 0;
 			u16 reg = (u16)EV_REG(ev[e]);
-			if (ev[e].reg >= lcm && reg - 0x120u >= 0xA0 && r[reg >> 1] != ev[e].val && co && !EV_LATE(ev[e]) && nrg < RG_N && rg_reg(reg, r[reg >> 1], ev[e].val)) {
+			if (ev[e].reg >= lcm && reg - 0x120u >= 0xA0 && (r[reg >> 1] != ev[e].val || reg - 0x110u < 0x10) && co && !EV_LATE(ev[e]) && nrg < RG_N && rg_reg(reg, r[reg >> 1], ev[e].val)) {
 				co->rg_note[nrg].e = e; co->rg_note[nrg++].old = r[reg >> 1];
 			}
 			r[reg >> 1] = ev[e].val;
@@ -5986,7 +5988,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 				if (s_multi) {
 					const u32 n = ((reg - 0x180) >> 1) + (chip_aga ? r[0x106 >> 1] >> 8 & 0xE0 : 0), o = T->fpal[n];
 					if (aga_setcol(T->fpal, (u32)(reg - 0x180) >> 1, ev[e].val, r[0x106 >> 1], r[0x104 >> 1])) {
-						palok = 0;
+						palok = 0; pgn++;
 						if (ev[e].reg >= lcm) {
 							if (co && !EV_LATE(ev[e]) && nlc < LCOL_N) { struct lcol *const q = &co->lcol[nlc++]; q->rgb = o; q->nw = T->fpal[n]; q->at = EV_PL(ev[e]); q->n = n; }
 						}
@@ -6370,7 +6372,7 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 			u32 k2;
 			int lcl = 0;                                     /* a colour that shows from the line's last pixels on (EV_LATE) */
 			if (out && s_multi && nxe == y + 1) for (k2 = e; k2 < nev && ev[k2].line == nxe && EV_LATE(ev[k2]); k2++) if (EV_REG(ev[k2]) - 0x180 < 0x40) { lcl = 1; break; }
-			if (out && xs == 2 && !dbl && ((sm && (pw < (4 >> res) || (spr_fr & (0x10 >> res)))) || ((nlc || lcl || nrg) && chip_aga))) {
+			if (out && xs == 2 && !dbl && ((sm && (pw < (4 >> res) || (spr_fr & (0x10 >> res)))) || ((nlc || lcl || (nrg && co->rg_out->fine)) && chip_aga))) {
 				fs = 1; st = lay = 0; xs = 1; res++;
 				w *= 2; wd *= 2; cut *= 2; cx *= 2; g0 *= 2; g1 *= 2; e0 *= 2; e1 *= 2;
 			}
@@ -6414,10 +6416,9 @@ __attribute__((optimize("Os"))) void vecs_render(void)
 					struct rg_in g;
 					if (direct == 2) xm_line(T->fpal, ehb, 0);
 					g.raw = raw; g.skip = skip; g.w = w; g.x0 = x0 + 4; g.res = res; g.hs = win.hs; g.sm = sm; g.clx = cxr || clx_rd; g.b0 = b0; g.out = out;
-					g.bs = bs; g.e0 = e0; g.e1 = e1; g.nlc = lc; g.hb = fbdepth == 8 && clut_mode == 1; g.lp = lp;
+					g.bs = bs; g.e0 = e0; g.e1 = e1; g.nlc = lc; g.hb = fbdepth == 8 && clut_mode == 1; g.lp = lp; g.pg = pgn;
 					if (co->rg_draw(&g)) Lh = rgbl + skip;
-					palok = 0; pal_ehb = -1;
-					if (!s_multi) pal_valid = 0;
+					if (co->rg_out->pal) { palok = pal_valid = 0; pal_ehb = -1; }
 					goto drawn;
 				}
 				/* the playfield pixels: for the display, or for collisions (cxp) */

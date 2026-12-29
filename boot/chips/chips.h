@@ -79,12 +79,14 @@ struct lcol { u32 rgb, nw, at, n; };
 /* registers changed within the line being drawn (chips.c "registers within a line"): the move's number in the frame's list, the value before it */
 #define RG_N 60                                 /* a move takes 4 of a line's 227 colour clocks at least */
 struct rg_note { u32 e; u16 old; };
-struct rg_out { int hs, he, planes, cut; u32 pt[8]; };   /* the line's window and planes; the plane pointers behind it */
+struct rg_out { int hs, he, planes, cut, fine, pal; u32 pt[8]; };        /* the line's window and planes; a move counts from half a lores pixel on;
+                                                 * rtab's pal and t4 have other colours now; the plane pointers behind it */
 struct rg_in {
 	u8 *raw; int skip, w, x0, res;                  /* the line: w pixels from raw + skip on, the first at x0 in 35 ns from the counter's 0; */
 	int hs, sm, clx, b0, out;                       /* the window's start; the sprites; collisions wanted, bit 0 with them; to be shown */
 	int bs, e0, e1, nlc, hb;                        /* BRDSPRT with the window's pixels [e0, e1); lc_set's moves; HAM in bytes */
-	const u32 *lp;                                  /* the palette at the line's end */
+	const u32 *lp;                                  /* the palette at the line's end, */
+	u32 pg;                                         /* and a number that is another when it has changed within the frame */
 };
 #define SPR_AT 8
 struct spr_at { short p; u16 m; };              /* a pair's attach bit moved at lores pixel p: the four pairs' from there on, bits 0-3 */

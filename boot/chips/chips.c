@@ -1164,6 +1164,7 @@ static void rg_end(u16 *r);
 static int rg_line(int n, u32 y, u32 e, u16 *r, u32 dm, const u32 *pt, int hs, int he, const struct dw_run *dq, int force)
 {
 	const struct cev *q, *const qe = cw_ev + cw_en;
+	const struct cop_ln *l = 0;
 	int i, k, m = 0, c, was = 0, s, d, np, res, bw, x, hit = force;
 	u16 v[RG_V];
 	rg_o.cut = 0; *cc->spr_atn = 0;
@@ -1177,9 +1178,13 @@ static int rg_line(int n, u32 y, u32 e, u16 *r, u32 dm, const u32 *pt, int hs, i
 		if (k < n) w = cw_ev + rg_note[k].e;
 		else { if (q >= qe || !EV_LATE(*q) || q->line != (u16)(y + 1)) break; w = q++; }
 		i = rg_ix(EV_REG(*w));
-		if (i < 0 || v[i] == w->val || m == RG_N + RG_N) continue;
-		for (c = 0; c < 4; c++) { static const u8 by[4] = { V_C0, V_FM, V_DS, V_DE }; rg_rr[rg_reg[by[c]] >> 1] = v[by[c]]; }
-		c = cc->cop_at(cc->line_cop(rg_rr, (u16)dm, y), (int)EV_PL(*w) - 1);
+		if (i < 0 || (v[i] == w->val && i < V_DAT) || m == RG_N + RG_N) continue;
+		if (!l) {
+			for (c = V_C0; c <= V_DE; c++) if (c == V_C0 || c >= V_FM) rg_rr[rg_reg[c] >> 1] = v[c];
+			l = cc->line_cop(rg_rr, (u16)dm, y);
+		}
+		c = cc->cop_at(l, (int)EV_PL(*w) - 1);
+		if (i == V_C0 || (i >= V_FM && i <= V_DE)) l = 0;
 		if (c < was) c = was;
 		was = c;
 		rg_m[m].c = (s16)c; rg_m[m].i = (u8)i; rg_m[m++].v = v[i] = w->val;
@@ -1238,6 +1243,7 @@ static int rg_line(int n, u32 y, u32 e, u16 *r, u32 dm, const u32 *pt, int hs, i
 	}
 	if (!hit) { rg_o.cut = 1; goto back; }
 	rg_fetch(s, r, pt);
+	for (rg_o.fine = k = 0; k < m; k++) if (rg_m[k].i == V_C4) rg_o.fine = 1;
 	rg_o.hs = hs; rg_o.he = he; rg_o.planes = np; rg_o.cut = 1;
 	return 1;
 back:
@@ -1275,12 +1281,25 @@ static void rg_segs(void)
 	}
 	rg_s[rg_sn].t = 0x7FFF;
 }
+/* loops over n pixels, four in a round */
+#define RG_4(one, n, ...) do { int n_ = (n); for (; n_ >= 4; n_ -= 4) __asm__ volatile(one one one one : __VA_ARGS__); for (; n_ > 0; n_--) __asm__ volatile(one : __VA_ARGS__); } while (0)
+/* the longs t[s[]] to d; the bytes to s itself */
+static void rg_l(u32 *d, const u8 *s, int n, const u32 *t)
+{
+	u32 v = 0;
+	RG_4("move.b (%1)+,%2; move.l (%3,%2.l*4),(%0)+; ", n, "+a"(d), "+a"(s), "+d"(v) : "a"(t) : "cc", "memory");
+}
+static void rg_b(u8 *s, int n, const u32 *t)
+{
+	u32 v = 0;
+	RG_4("move.b (%0),%1; move.b (3,%2,%1.l*4),(%0)+; ", n, "+a"(s), "+d"(v) : "a"(t) : "cc", "memory");
+}
 /* n pixels from s to d, each 1 << f of the line's, the planes m of them; or: beside those that stand there */
 static void rg_put(u8 *d, const u8 *s, int n, int f, u32 m, int or)
 {
 	if (n <= 0) return;
 	if (m == ~0u) {
-		if (f == 1) for (; n; n--) { const u8 c = *s++; *d++ = c; *d++ = c; }
+		if (f == 1) RG_4("move.b (%1),(%0)+; move.b (%1)+,(%0)+; ", n, "+a"(d), "+a"(s) : : "cc", "memory");
 		else if (f) for (; n; n--) { const u32 c = *s++ * 0x01010101u; *(u32 *)(void *)d = c; d += 4; }
 		else {
 			for (; n >= 4; n -= 4) { u32 c = *(const u32 *)(const void *)s; s += 4; __asm__("" : "+d"(c)); *(u32 *)(void *)d = c; d += 4; }
@@ -1294,6 +1313,7 @@ static void rg_put(u8 *d, const u8 *s, int n, int f, u32 m, int or)
 		for (k = 1 << f; k; k--, d++) *d = or ? *d | c : c;
 	}
 }
+static void rg_zero(u8 *d, int n) { for (; n >= 4; n -= 4) { *(u32 *)(void *)d = 0; d += 4; } for (; n > 0; n--) *d++ = 0; }
 /* the shifters' pixels: line L, w pixels of resolution rg_res, the first at place x0 */
 static void rg_shift(u8 *L, int w, int x0)
 {
@@ -1301,10 +1321,10 @@ static void rg_shift(u8 *L, int w, int x0)
 	int g, gn, r, i, j, k;
 	for (k = 0; k < rg_rn; k++) cc->c2p_line(rg_c32 + (rg_r[k].at >> 2), rg_r[k].base, rg_r[k].np, rg_r[k].n * (2 << rg_r[k].bw), 0);
 	for (k = 0, gn = 1; k < rg_sn; k++) if (rg_s[k].d[0] != rg_s[k].d[1]) gn = 2;
-	for (k = 0; k < w; k += 4) *(u32 *)(void *)(L + k) = 0;
 	for (g = 0; g < gn; g++) {
 		const u32 m = gn == 1 ? ~0u : g ? 0xAA : 0x55;
 		u32 pm = m;                                     /* the load before: the planes it took, */
+		int z0 = 0;                                     /* the line is made up to here, */
 		int px = 0, pn = 0;                             /* its place, */
 		const u8 *ps = 0;                               /* its pixels */
 		for (r = 0, i = 0, j = 0; ; ) {
@@ -1340,6 +1360,7 @@ static void rg_shift(u8 *L, int w, int x0)
 					px += k * z; pn -= k;
 					if (y < 0) { const int o = (-y + (1 << f) - 1) >> f; c -= o; y += o << f; ps += o; k -= o; if (c <= 0) { ps += k; continue; } }
 					if (y + (c << f) > w) c = (w - y) >> f;
+					if (!g && c > 0) { rg_zero(L + z0, y - z0); z0 = y + (c << f); }      /* no load: colour 0 */
 					rg_put(L + y, ps, c, f, pm, g);
 					ps += k;
 				}
@@ -1350,11 +1371,26 @@ static void rg_shift(u8 *L, int w, int x0)
 			i += n;
 			if (i >= rg_r[r].n) { r++; i = 0; }
 		}
+		if (!g) rg_zero(L + z0, w - z0);
 	}
 }
 /* the line's colours. Each table with the palette it is made from */
-static u32 rg_src[256], rg_px[256], rg_eh[32];
-static u8 rg_ok, rg_24;                         /* they stand for this frame; pixels in 24 bits (cart/vecs.c ham_nat) */
+static u32 rg_src[256], rg_px[256], rg_eh[32], rg_pg[2];     /* rg_pg: rg_in's pg as they were made, of the first 32 colours and the others */
+static u32 rg_hv[256], rg_hm[256], rg_hs[64];    /* HAM's tables (cart/vecs.c ham_tab) and the colours in them; */
+static u8 rg_hk;                                /* 2: of six planes, 3: eight, 0: none yet */
+static u8 rg_dp[4][256];                        /* the last two playfields' colours (dpf_map), by their registers */
+static u32 rg_dk[4], rg_dn;
+static const u8 *rg_dual(u16 c2, u16 c3, u16 c4)
+{
+	const u32 k = 1u << 31 | (u32)(c2 & 0x7F) | (c4 & 0xFF00u) | (u32)(c3 & 0x1C00) << 8;
+	const u8 *t;
+	int i;
+	for (i = 0; i < 4; i++) if (rg_dk[i] == k) return rg_dp[i];
+	i = (int)(rg_dn++ & 3); rg_dk[i] = k; t = cc->dpf_map(c2, c3, c4);
+	{ int j; for (j = 0; j < 256; j++) rg_dp[i][j] = t[j]; }
+	return rg_dp[i];
+}
+static u8 rg_ok[2], rg_24;                         /* they stand for this frame; pixels in 24 bits (cart/vecs.c ham_nat) */
 static u32 rg_pix(u32 c) { return rg_24 ? c : pix24(c); }
 #define RG_HALF(c) (*cc->chip_aga ? (c) >> 1 & 0x7F7F7F : ((c) >> 5 & 0x070707) * 17)      /* half24 */
 static void rg_col(u32 n, u32 c)
@@ -1371,6 +1407,25 @@ static void rg_col(u32 n, u32 c)
 		if (n < 32) rg_eh[n] = rg_pix(h);
 	}
 }
+/* colour n of HAM's table (lc_tab) */
+static void rg_ham1(u32 n, u32 c)
+{
+	const u32 v = fbdepth < 16 && *cc->clut_inv ? hp_key(c) : rg_pix(c);
+	u32 i;
+	rg_hs[n] = c;
+	if (rg_hk == 3) rg_hv[n << 2] = v; else for (i = n; i < 256; i += 64) rg_hv[i] = v;
+}
+static void rg_hamt(int kind)
+{
+	struct rtab *const T = *cc->rtab;
+	const u32 n = kind == 3 ? 64 : 16;
+	u32 i;
+	if (rg_hk != kind) {
+		cc->ham_tab(rg_src, kind == 3, 1); rg_hk = (u8)kind; rg_o.pal = 1;
+		for (i = 0; i < 256; i++) { rg_hv[i] = T->pal[i]; rg_hm[i] = T->t4[i]; }
+		for (i = 0; i < n; i++) rg_hs[i] = rg_src[i];
+	} else for (i = 0; i < n; i++) if (rg_hs[i] != rg_src[i]) rg_ham1(i, rg_src[i]);
+}
 struct rg_pc { s16 b; u8 k, l; u16 s; };         /* a piece: its end, its kind as pal_ehb, its last playfield pixel, the sprites' pixels up to its end */
 #define RG_E (4 * RG_N + 2 * DW_G + SPR_AT + 4)
 static struct rg_pc rg_p[RG_E + 1];
@@ -1383,8 +1438,8 @@ static int rg_draw(const struct rg_in *g)
 	static struct rg_e { s16 x; u8 i; u16 v; } es[RG_E];
 	struct rg_e *en = es, *e;
 	u16 v[V_WIN + 1];
-	int i, k, a, b, np = 0, nsp = 0, res, fw, ham = 0;
-	rg_res = g->res;
+	int i, k, a, b, np = 0, nsp = 0, res, fw, ham = 0, high = 0;             /* high: colours from 32 on */
+	rg_res = g->res; rg_o.pal = 0;
 	rg_segs();
 	rg_shift(L, w, g->x0);
 	/* the cuts, by their pixels */
@@ -1418,7 +1473,7 @@ static int rg_draw(const struct rg_in *g)
 			kind = (c0 & 0x0C00) == 0x0800 && (np == 5 || np == 6 || np == 8) ? 2 + (np == 8) : np == 6 && !(c0 & 0x0C00) && !(c2 & 0x0200);
 			sres = aga ? c3 >> 6 & 3 : 0;
 			pw = sres == 3 ? 1 : sres == 2 || (!sres && res == 2) ? 2 : 4;
-			if (!open) for (k = a; k < b; k++) L[k] = 0;
+			if (!open) rg_zero(L + a, b - a);
 			if (g->sm && (open || g->bs)) {
 				if (*cc->spr_atn) cc->spr_attach(v[V_ATT]);
 				k = cc->spr_pixels(g->sm, L + a, b - a, 0, 0, g->x0 - 4 + (a << sh), g->res, pw, c2, v[V_C4], dpf, 0, T->spx + nsp, pc + nsp, MAXSP - nsp);
@@ -1428,10 +1483,11 @@ static int rg_draw(const struct rg_in *g)
 			if (g->out) {
 				if (!open) kind = 0;                /* colour 0 */
 				else if (dpf) {
-					const u8 *const t = cc->dpf_map(c2, c3, v[V_AM]);
-					for (k = a; k < b; k++) L[k] = t[L[k]];
+					lc_map(L + a, b - a, rg_dual(c2, c3, v[V_AM]));
+					high = 1;
 				} else if (!aga && kind < 2 && np >= 5 && (c2 >> 3 & 7) >= 5) { for (k = a; k < b; k++) if (L[k] & 0x10) L[k] = 0x10; }
-				else if (am) for (k = a; k < b; k++) L[k] ^= am;
+				else if (am) { for (k = a; k < b; k++) L[k] ^= am; high = 1; }
+				if (np > 5) high = 1;
 				p->l = L[b - 1];
 				if (kind < 2) {
 					for (k = s0; k < nsp; k++) L[T->spx[k]] = pc[k];
@@ -1452,41 +1508,45 @@ static int rg_draw(const struct rg_in *g)
 	{
 		const int by = fbdepth == 8 && (!ham || g->hb), n = aga ? 256 : 32;
 		const u8 *const inv = *cc->clut_inv;
-		const u32 *const keep = T->t4;
 		const struct lcol *q = lc_c, *const qe = lc_c + g->nlc;
 		u32 had[8] = { 0, 0, 0, 0, 0, 0, 0, 0 }, h = 0, c;
 		u32 *const o = *cc->rgbl + g->skip;
 		int hk = 0;
-		if (rg_24 != (fbdepth < 8 || (fbdepth == 8 && !by))) { rg_24 = !rg_24; rg_ok = 0; }
-		for (i = 0; i < n; i++) if (g->lp[i] != rg_src[i] || !rg_ok) rg_col((u32)i, g->lp[i]);
-		rg_ok = 1;
+		if (rg_24 != (fbdepth < 8 || (fbdepth == 8 && !by))) { rg_24 = !rg_24; rg_ok[0] = rg_ok[1] = rg_hk = 0; }
+		for (k = 0; k < (n > 32 && (high | nsp) ? 2 : 1); k++) {
+			if (rg_ok[k] && rg_pg[k] == g->pg) continue;
+			for (i = 32 * k; i < (k ? n : 32); i++) if (g->lp[i] != rg_src[i] || !rg_ok[k]) rg_col((u32)i, g->lp[i]);
+			rg_ok[k] = 1; rg_pg[k] = g->pg;
+		}
 		for (; q < qe; q++) if (!(had[q->n >> 5] >> (q->n & 31) & 1)) { had[q->n >> 5] |= 1u << (q->n & 31); rg_col(q->n, q->rgb); }
 		for (a = 0, q = lc_c, e = 0, i = 0; i < (int)(p - rg_p); ) {
 			const struct rg_pc *const z = rg_p + i;
 			const int kind = z->k;
 			b = z->b;
 			if (q < qe && (int)q->at < b) b = (int)q->at;
-			if (kind > 1 && hk != kind) { cc->ham_tab(rg_src, kind == 3, 1); hk = kind; if (!i) h = T->pal[0]; }
+			if (kind > 1 && hk != kind) { rg_hamt(kind); hk = kind; if (!i) h = rg_hv[0]; }
 			if (a < b) {
 				const u8 *s = L + a, *const se = L + b;
 				if (kind > 1) {
-					const u32 *const t = T->pal;
+					const u32 *const t = rg_hv, *const keep = rg_hm;
 					u8 *d = L + a; u32 *l = o + a;
 					if (by && inv) { for (; s < se; ) { c = *s++; h = (h & keep[c]) | t[c]; *d++ = inv[h]; } hp_at(h); }
 					else if (by) for (; s < se; ) { c = *s++; h = (h & keep[c]) | t[c]; *d++ = (u8)h; }
-					else for (; s < se; ) { c = *s++; h = (h & keep[c]) | t[c]; *l++ = h; }
+					else { c = 0; RG_4("move.b (%1)+,%2; and.l (%4,%2.l*4),%3; or.l (%5,%2.l*4),%3; move.l %3,(%0)+; ", b - a, "+a"(l), "+a"(s), "+d"(c), "+d"(h) : "a"(keep), "a"(t) : "cc", "memory"); }
 				} else {
 					if (kind) {                         /* half colours: 32 to 63 */
-						if (by) for (k = a; k < b; k++) { c = L[k]; L[k] = (u8)(c - 32 < 32 ? rg_eh[c - 32] : rg_px[c]); }
-						else for (k = a; k < b; k++) { c = L[k]; o[k] = c - 32 < 32 ? rg_eh[c - 32] : rg_px[c]; }
-					} else if (by) { u8 *d = L + a; for (; s < se; ) *d++ = (u8)rg_px[*s++]; }
-					else { u32 *l = o + a; for (; s < se; ) *l++ = rg_px[*s++]; }
+						u32 keep[32];
+						for (k = 0; k < 32; k++) { keep[k] = rg_px[32 + k]; rg_px[32 + k] = rg_eh[k]; }
+						if (by) rg_b(L + a, b - a, rg_px); else rg_l(o + a, s, b - a, rg_px);
+						for (k = 0; k < 32; k++) rg_px[32 + k] = keep[k];
+					} else if (by) rg_b(L + a, b - a, rg_px);
+					else rg_l(o + a, s, b - a, rg_px);
 				}
 				a = b;
 			}
 			if (q < qe && (int)q->at <= a && a < z->b) {
 				rg_col(q->n, q->nw);
-				if (hk > 1) { lc_k = hk | (g->hb ? LC_HB : 0); lc_tab(q->n, q->nw); }
+				if (hk > 1 && q->n < (hk == 3 ? 64u : 16u)) rg_ham1(q->n, q->nw);
 				q++; continue;
 			}
 			if (a >= z->b) {
@@ -1504,6 +1564,8 @@ static int rg_draw(const struct rg_in *g)
 				i++;
 			}
 		}
+		/* the palette of the line's end: what is moved behind the pixels counts, the late ones are the next line's */
+		for (q = lc_c; q < qe; q++) if (rg_src[q->n] != g->lp[q->n]) rg_col(q->n, g->lp[q->n]);
 		return !by;
 	}
 }
@@ -2152,7 +2214,7 @@ static u16 *cx_new(void)
 	const u32 f = *cc->ci_frame;
 	u16 *h = 0;
 	int i;
-	rg_ok = 0;
+	rg_ok[0] = rg_ok[1] = rg_hk = 0;
 	if (*cc->clx_rd) {
 		if (f != cx_f && f - cx_rd < CX_KEEP) cx_to(f, 0);
 		if (f - cx_half < CX_KEEP) { cx_lines(1); for (i = 0; i < MAXROWS; i++) cx_old[i] = cx_hit[i]; }
