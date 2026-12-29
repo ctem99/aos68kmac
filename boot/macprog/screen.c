@@ -14,7 +14,7 @@
 #define MIN_H 342
 #define NOID  0xFFFFFFFFu
 #ifndef CHIP_BITS
-#define CHIP_BITS 1                       /* colours on a chip set screen, bits */
+#define CHIP_BITS 4                       /* colours on a chip set screen, bits */
 #endif
 struct Window *mac_window;
 static struct Screen *scr;
@@ -193,13 +193,22 @@ static void colours(void)
 	if (((struct Library *)GfxBase)->lib_Version >= 39) gfx(-882, 0, 0, (u32)&scr->ViewPort, (u32)t);                /* LoadRGB32 */
 	else for (i = 0; i < n && i < 32; i++) lc(GfxBase, -288, i, pic_rgb[i][0] >> 4, pic_rgb[i][1] >> 4, pic_rgb[i][2] >> 4, (u32)&scr->ViewPort, 0, 0, 0);
 }
-/* another screen covers this one: what changes meanwhile is drawn when it is seen again */
+/* is another screen in front, and does it cover this one: then what changes is drawn when it is seen again. Over another screen the Amiga's pointer is seen:
+ * Intuition shows that of the active window, which is still this one until the user has clicked there */
+static void pointer(int amiga)            /* SetPointer, ClearPointer: over its own screen the Mac draws its own */
+{
+	if (amiga) intui(-60, 0, 0, (u32)mac_window, 0);
+	else lc(IntuitionBase, -270, 1, 16, 0, 0, (u32)mac_window, (u32)none, 0, 0);
+}
 static int covered(void)
 {
-	struct Screen *s; int c = 0;
+	static u8 behind; struct Screen *s; int c = 0; u8 b;
 	exec(-132, 0, 0, 0, 0);                   /* Forbid */
-	for (s = ((struct IntuitionBase *)IntuitionBase)->FirstScreen; s && s != scr; s = s->NextScreen) if (s->TopEdge <= 0) c = 1;
+	s = ((struct IntuitionBase *)IntuitionBase)->FirstScreen;
+	b = s != scr;
+	for (; s && s != scr; s = s->NextScreen) if (s->TopEdge <= 0) c = 1;
 	exec(-138, 0, 0, 0, 0);
+	if (b != behind) pointer(behind = b);
 	return c;
 }
 static s32 draw(u32 *a)
@@ -243,7 +252,7 @@ static const char *screen_start(void)
 	if (P96) gfx(-234, 255, 0, 0, (u32)&scr->RastPort);                     /* SetRast: black round a smaller picture (the Mac's last colour) */
 	w[0].ti_Data = (u32)scr;
 	if (!(mac_window = (void *)intui(-606, 0, 0, 0, (u32)w))) return "The window for Macintosh programs could not be opened.";
-	lc(IntuitionBase, -270, 1, 16, 0, 0, (u32)mac_window, (u32)none, 0, 0);                  /* SetPointer: the Mac draws its own */
+	pointer(0);
 #ifdef DRAWTIME
 	TB = (void *)exec(-276, 0, 0, (u32)SysBase + 350, (u32)"timer.device");
 	mlog("picture at %d,%d of its screen; bitplanes %x, a row %d\n", left, top, P96 ? 0 : (u32)scr->RastPort.BitMap->Planes, P96 ? 0 : scr->RastPort.BitMap->BytesPerRow);
