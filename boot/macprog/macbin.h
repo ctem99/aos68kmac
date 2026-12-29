@@ -1,11 +1,13 @@
 /* MacBinary II (docs: "Macintosh Binary Transfer Format 'MacBinary II'", the standard's text): a Mac file with both forks in one file. Used by
- * hook.c, copy.c */
+ * hook.c, copy.c, ../amiga/macprefs.c */
 #ifndef MACBIN_H
 #define MACBIN_H
+#ifndef MACPROG_H
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
 typedef int s32;
+#endif
 typedef u32 APTR_;
 u32 lc(void *base, s32 lvo, u32 d0, u32 d1, u32 d2, u32 d3, u32 a0, u32 a1, u32 a2, u32 a3);
 #define MB_HEAD 128

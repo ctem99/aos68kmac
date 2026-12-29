@@ -31,7 +31,7 @@ STARTUP = b'C:Copy ENVARC: RAM:ENV ALL\nC:Assign ENV: RAM:ENV\n'
 GROUPS = (('Essentials', (('Tools', 'essential'), ('MacDisks', 'essential'), ('Monitor', 'essential'))),
           ('Workbench', (('Graphics', 'recommended'), ('DiskImages', 'recommended'), ('DiskImageGui', 'optional'), ('MacFloppy', 'recommended'), ('HFSPlusWrite', 'optional'),
                          ('HWProbe', 'recommended'))),
-          ('Software', (('AHI', 'recommended'), ('CD32', 'optional'))),
+          ('Software', (('MacPrograms', 'recommended'), ('AHI', 'recommended'), ('CD32', 'optional'))),
           ('Connections', (('AmiTCP', 'recommended'), ('Ethernet', 'recommended'), ('WiFi', 'network'), ('SharedFolder', 'toolbox'), ('MIDI', 'optional'), ('Printer', 'optional'),
                            ('Modem', 'optional'), ('Serial', 'optional'), ('Kermit', 'optional'))))
 
@@ -113,11 +113,11 @@ def table(build, amiga, p96_files=None):
     b = lambda *p: os.path.join(build, *p)
     a = lambda *p: os.path.join(amiga, *p)
     serial, kermit = script('amiga', 'serial_install.py'), script('amiga', 'kermit_install.py')
-    p96, mon, tools, probe, cdfs, di, cd32, net, midi, prn, tbfs, mfd, ahi = (
+    p96, mon, tools, probe, cdfs, di, cd32, net, midi, prn, tbfs, mfd, ahi, prog = (
         script(*p) for p in (('p96', 'install.py'), ('monitor', 'install.py'), ('amiga', 'install.py'), ('bench', 'hwprobe', 'install.py'),
                              ('cdfs', 'install.py'), ('diskimage', 'install.py'), ('cd32', 'install.py'), ('net', 'install.py'),
                              ('amiga', 'midi_install.py'), ('amiga', 'printer_prefs.py'), ('toolboxfs', 'install.py'),
-                             ('macfloppy', 'install.py'), ('ahi', 'install.py')))
+                             ('macfloppy', 'install.py'), ('ahi', 'install.py'), ('macprog', 'install.py')))
     fast, pipe = tools.TEMPLATE, 'Devs/DOSDrivers/PIPE.info'
     mount = lambda *names: [('Take', 'Devs/DOSDrivers/%s.info' % n, 'Mount', pipe) for n in names]
     driver = 'Devs/Printers/ImagewriterII'
@@ -139,7 +139,7 @@ def table(build, amiga, p96_files=None):
          [('Mark', 'C/HWProbe'), ('Line', probe.LINE)]),
         ('MacDisks', 'CD and Macintosh Volumes', 'Read access to CDs and Macintosh volumes',
          lambda v: cdfs.install(v, b('macfs', 'MacFileSystem')),
-         [('Mark', 'L/MacFileSystem'), ('With', 'HFSPlusWrite')] + mount('CD0', 'MAC0', 'MAC1', 'MAC2', 'MAC3')),
+         [('Mark', 'L/MacFileSystem'), ('With', 'HFSPlusWrite'), ('Take', cdfs.OPENER, 'Copy', cdfs.OPENER)] + mount('CD0', 'MAC0', 'MAC1', 'MAC2', 'MAC3')),
         ('DiskImages', 'Disk Image Files', 'ADF, HDF and ISO files as drives',
          lambda v: di.install(v),
          [('Mark', 'Devs/diskimage.device'), ('Needs', 'MacDisks')] + mount('IDF0', 'ICD0')),
@@ -154,6 +154,9 @@ def table(build, amiga, p96_files=None):
         ('HFSPlusWrite', 'Writing on HFS+ Volumes', 'Write access to HFS+ volumes; a backup is to be made first',
          lambda v: cdfs.install_hfsplus_write(v, b('macfs', 'MacFileSystem' + cdfs.WRITER)),
          [('Mark', 'L/MacFileSystem' + cdfs.WRITER), ('Needs', 'MacDisks')]),
+        ('MacPrograms', 'Macintosh Software Support', 'Programs for the 68k Mac OS, with a Mac OS of the user',
+         lambda v: prog.install(v, b('macprog')),
+         [('Mark', prog.MARK), ('Needs', 'MacDisks'), ('Line', prog.LINE)] + mount('DOC0')),
         ('CD32', 'CD32 Disc Support', 'cd.device and a drawer for saved games',
          lambda v: cd32.install(v, lambda f: a(f) if f == 'cdtest' else b(f)),
          [('Mark', 'Devs/cd.device'), ('Drawer', cd32.NV_DRAWER, cd32.NV_LOCATION), ('Take', cd32.NV_LOCATION, 'Copy', cd32.NV_LOCATION)]),

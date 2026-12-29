@@ -3085,6 +3085,18 @@ extern int tracing; extern void trace_off(u32 frame);       /* chip.c */
 #define TRAP_MARK 0x42455252u                 /* "BERR" */
 extern int nothing_take(u32 frame);
 extern u32 nothing_c;
+#ifndef RELEASE
+/* a is a return address into the cartridge's code: right behind a JSR or BSR. A long of the stack read across two values is none (the
+ * coordinates $00F4 and $0000: $00F40000). The code ends at cart_data (link.ld) */
+static COLD int cart_ret(u32 a)
+{
+	const volatile u16 *p = (const volatile u16 *)a;
+	if (a & 1 || a - (MM_BLOCK + 6) >= (u32)cart_data - (MM_BLOCK + 6)) return 0;
+	if ((p[-1] & 0xFFF8) == 0x4E90 || ((p[-1] & 0xFF00) == 0x6100 && p[-1] & 0xFF && p[-1] != 0x61FF)) return 1;     /* JSR (An), BSR.B */
+	if ((p[-2] & 0xFFF8) == 0x4EA8 || ((p[-2] & 0xFFF8) == 0x4EB0) || p[-2] == 0x4EB8 || p[-2] == 0x4EBA || p[-2] == 0x4EBB || p[-2] == 0x6100) return 1;
+	return p[-3] == 0x4EB9 || p[-3] == 0x61FF;                /* JSR xxx.L, BSR.L */
+}
+#endif
 static COLD __attribute__((noinline)) int nothing_there(u32 frame)
 {
 	u32 eb = *(volatile u32 *)4, t, tc;
@@ -3093,7 +3105,7 @@ static COLD __attribute__((noinline)) int nothing_there(u32 frame)
 #ifndef RELEASE
 		u32 sp, i;
 		__asm__ volatile("move.l %%usp, %0" : "=a"(sp));
-		for (i = 0; i < 48; i++, sp += 2) if (!(sp & 1) && ram_addr(sp) && *(volatile u32 *)sp - MM_BLOCK < MM_CUSTOM_CELLS - MM_BLOCK) return 0;
+		for (i = 0; i < 48; i++, sp += 2) if (!(sp & 1) && ram_addr(sp) && cart_ret(*(volatile u32 *)sp)) return 0;
 #endif
 		if (ram_addr(eb) && (t = *(volatile u32 *)(eb + 0x114)) && ram_addr(t)) {
 			tc = *(volatile u32 *)(t + 50);

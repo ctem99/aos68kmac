@@ -44,7 +44,7 @@ static const char *const text[] = {
 struct sys {
 	struct IOStdReq *io; u32 unit; struct image *img;        /* the unit, or the image file */
 	u32 start, blocks;                       /* the volume's first block on the medium, its size */
-	u32 made; u8 name[28];                   /* drCrDate and drVN: what a kept choice is known by */
+	u32 made, id; u8 name[28];                   /* drCrDate and drVN: what a kept choice is known by */
 	u8 vers[32]; u32 num;                    /* the System file's version: its short string, its number */
 	u8 why;
 	char file[256];                          /* the image file's name; "": a unit */
@@ -192,7 +192,7 @@ static int volume_at(struct sys *s)
 	if (be2(mdb) != 0x4244) return 0;
 	al_size = be4(mdb + 20) / 512; al_first = be2(mdb + 28);
 	if (!al_size) return 1;
-	s->made = be4(mdb + 2); s->blocks = al_first + be2(mdb + 18) * al_size + 2;
+	s->made = be4(mdb + 2); s->id = volume_id(mdb); s->blocks = al_first + be2(mdb + 18) * al_size + 2;
 	for (i = 0; i <= mdb[36] && i < 28; i++) s->name[i] = mdb[36 + i];
 	if (s->name[0] > 27) s->name[0] = 27;
 	s->why = be2(mdb + 124) == 0x482B ? HFS_PLUS : STARTABLE;
@@ -428,24 +428,6 @@ static void scan(int whole, const char *place)
 	for (i = 0; i < UNITS; i++) if (!place || n == order[i]) if ((m.io = unit_open(order[i]))) { m.unit = order[i]; medium(&m, whole); }
 	if (!place) for (i = 0; i < images_n; i++) image_add(images[i], whole);
 }
-static struct sys *kept_one(void)              /* the kept choice, where it was or anywhere, still startable; 0: gone */
-{
-	u32 i, turn; const u32 no_rom = !rom_version;
-	if (!kept_name || !kept_place || no_rom) return 0;
-	for (turn = 0; turn < 2; turn++) {
-		scan(0, turn ? 0 : kept_place);
-		for (i = 0; i < sys_n; i++) if (is_kept(all + i)) { volume_at(all + i); folder_of(all + i); if (all[i].why == STARTABLE) return all + i; }
-	}
-	return 0;
-}
-/* place 0: the Mac OS; place 1: the volume of the first program or document named that lies on another one */
-static void take(const struct sys *s)
-{
-	u32 i, u;
-	mlog("Mac OS: volume %s, System %s, unit %d, block %d of %s\n", s->name + 1, s->vers + 1, s->unit, s->start, s->file[0] ? s->file : "macscsi.device");
-	vols[0].unit = s->unit; vols[0].image = used = s->img; vols[0].off = s->start; vols[0].blocks = s->blocks;
-	for (i = 0; i < 32; i++) if ((u = shell_unit(i)) != NO_UNIT && u != s->unit) { vols[1].unit = u; break; }
-}
 /* the ROM: the machine's own, where this port runs (macscsi.device is its). */
 static void rom_look(void)
 {
@@ -510,6 +492,7 @@ void systems_scan(const struct settings *s) { kept_read(s); scan(1, 0); lines();
 int systems_image(const char *file) { u32 was = sys_n; if (was == MANY) return -1; image_name(file); image_add(file, 1); lines(); return sys_n > was ? (int)was : -1; }
 struct List *systems_list(void) { return &list; }
 u32 systems_n(void) { return sys_n; }
+int systems_ready(void) { return rom_version != 0; }
 s32 systems_chosen(const struct settings *s)
 {
 	u32 i; s32 at = -1; static char p[256];
@@ -521,6 +504,9 @@ int systems_startable(s32 n) { return n >= 0 && n < (s32)sys_n && all[n].why == 
 const char *systems_place(s32 n) { static char t[256]; t[0] = 0; if (n >= 0 && n < (s32)sys_n) place_text(all + n, t, sizeof t); return t; }
 const char *systems_rom(void) { return rom_text(); }
 int systems_choose(struct settings *s, s32 n) { room = 1; write_down(s, n < 0 ? 0 : all + n); return room; }
+s32 systems_volume(u32 id) { u32 i; for (i = 0; i < sys_n; i++) if (all[i].made && all[i].id == id) return i; return -1; }
+const char *systems_name(s32 n) { static char t[32]; char *p; t[0] = 0; if (n >= 0 && n < (s32)sys_n) { p = latin(t, all[n].name, all[n].name[0]); *p = 0; } return t; }
+int systems_blocks(void *u, u32 block, u32 n, void *to) { const struct sys *s = all + (s32)u; return blocks_in(s, s->start + block, n, to); }
 void systems_close(void)
 {
 	media_close();
@@ -530,6 +516,24 @@ void systems_close(void)
 }
 #endif
 #ifndef PREFS
+static struct sys *kept_one(void)              /* the kept choice, where it was or anywhere, still startable; 0: gone */
+{
+	u32 i, turn; const u32 no_rom = !rom_version;
+	if (!kept_name || !kept_place || no_rom) return 0;
+	for (turn = 0; turn < 2; turn++) {
+		scan(0, turn ? 0 : kept_place);
+		for (i = 0; i < sys_n; i++) if (is_kept(all + i)) { volume_at(all + i); folder_of(all + i); if (all[i].why == STARTABLE) return all + i; }
+	}
+	return 0;
+}
+/* place 0: the Mac OS; place 1: the volume of the first program or document named that lies on another one */
+static void take(const struct sys *s)
+{
+	u32 i, u;
+	mlog("Mac OS: volume %s, System %s, unit %d, block %d of %s\n", s->name + 1, s->vers + 1, s->unit, s->start, s->file[0] ? s->file : "macscsi.device");
+	vols[0].unit = s->unit; vols[0].image = used = s->img; vols[0].off = s->start; vols[0].blocks = s->blocks;
+	for (i = 0; i < 32; i++) if ((u = shell_unit(i)) != NO_UNIT && u != s->unit) { vols[1].unit = u; break; }
+}
 /* ---- the window: one is chosen */
 #define GT(o, d, a0, a1, a2, a3)  lc(GadToolsBase, o, d, 0, 0, 0, (u32)(a0), (u32)(a1), (u32)(a2), (u32)(a3))
 #define IN(o, d, a0, a1, a2, a3)  lc(IntuitionBase, o, d, 0, 0, 0, (u32)(a0), (u32)(a1), (u32)(a2), (u32)(a3))

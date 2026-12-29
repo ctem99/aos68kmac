@@ -8,7 +8,8 @@
  * | main.c     | start, memory, the two tasks, the tick, the end, the log           |                                        |       |
  * | find.c     | which ROM and which volumes: rom_from, vols[].unit                 | main.c, the first part to open         |       |
  * | disk.c     | the volumes, the layer over them, the Mac's disk driver            | main.c; the Mac's Device Manager       | $1x   |
- * | documents.c| the volume Documents: its image file, how blocks come into it         | disk.c                                 |       |
+ * | documents.c, kept.c | the volume Documents: its image file, how blocks come into it, where it lies | disk.c        |       |
+ * | settings.c, setpart.c | the preferences' settings (settings.h)                     | every part that has one                |       |
  * | saves.c    | what the Mac OS is told and asked about its volumes                | disk.c; gate.c; the Mac's _Pack3, _Write | $15, $16 |
  * | drives.c   | the Amiga's volumes as disks of the Mac OS                          | main.c; the Mac's File Manager; saves.c, shell.c | $9x |
  * | requester.c| AmigaOS' file requester for the Mac's open and save dialogs         | saves.c's gate before _Pack3; the processes of its own |  |
@@ -149,6 +150,14 @@ void drives_idle(void), drives_gate(struct gate *g);
 extern const struct part requester_part;
 int requester_gate(struct gate *g);
 int requester_disk(u32 port);                            /* a disk of the Mac's, shown to AmigaOS by requester.c: this process must not ask it, it would wait for itself */
+/* kept.c */
+u32 volume_id(const u8 *mdb);                            /* the number of a volume, by its master directory block: a layer's file is Changes-NUMBER.1, .2 or, put aside, .old */
+struct layer { char name[32]; u32 id, kb, user; u8 old, busy; };      /* user: a program's file is in it */
+u32 layers_list(struct layer *l, u32 max);
+s32 layer_drop(const struct layer *l);
+#define DOCS_NAME 52                                     /* the image's name with its 0; with ".journal" it fits struct jr and filedev.c */
+void docs_where(char *to);                               /* of DOCS_NAME bytes: by the mount entry of DOC0: */
+s32 docs_moved(const char *path);                        /* the entry names path from now on; 0 or dos.library's error */
 /* documents.c: the image Documents, 0 or its file */
 u32 docs_open(u32 *blocks);
 u32 docs_free(void);                                     /* what is free on the system's disk, in blocks of 512 bytes; makes the drawer KEPT */
