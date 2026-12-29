@@ -5,7 +5,7 @@ OS31SRC ?= /Volumes/osport/resources/os/src/amigaos/amiga-os-src-3.1
 CC     = m68k-elf-gcc
 CF     = -mcpu=68040 -O2 -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-delete-null-pointer-checks -nostdlib -Wall \
          -Wno-array-bounds -fno-auto-inc-dec -fomit-frame-pointer $(CDEF) -I$(OS31SRC)/v40/include -Wno-int-conversion -Wno-pointer-sign
-PARTS  = low drivers main find disk screen video changes clock input adb scsi shell image gate rom map trap copy charset
+PARTS  = low drivers main find disk documents saves screen video changes clock input adb scsi shell image gate rom map trap copy charset
 OBJ    = $(PARTS:%=$(O)/%.o) $(O)/embed.o
 # the opener: a Mac application, its resource fork inside the program; linked at two addresses, which shows that it runs at any
 OPCF   = -mcpu=68040 -fno-delete-null-pointer-checks -Wno-array-bounds -mpcrel -msoft-float -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-auto-inc-dec -fomit-frame-pointer -nostdlib -Wall \
@@ -20,12 +20,24 @@ $(O)/hook.o $(O)/copy.o: macbin.h
 $(O)/charset.o: $(B)/macfs/charset.c Makefile
 	@mkdir -p $(O)
 	$(CC) $(CF) -I$(B)/macfs/libc -I$(B)/macfs -c $< -o $@
-$(O)/%.o: %.c macprog.h Makefile
+$(O)/%.o: %.c macprog.h journal.h journalw.h Makefile
 	@mkdir -p $(O)
 	$(CC) $(CF) -c $< -o $@
 $(O)/%.o: %.S Makefile
 	@mkdir -p $(O)
 	$(CC) $(CF) -c $< -o $@
+# the maker of the volume Documents: libhfs's hfs_format and what it needs of the library and of macfs/libc.c, in one object
+LHFS   = block btree data file hfs low medium mend node record volume version
+LF     = -mcpu=68040 -Os -ffunction-sections -fdata-sections -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-auto-inc-dec \
+         -fno-delete-null-pointer-checks -fomit-frame-pointer -nostdlib -w -I$(B)/macfs/libc -I$(B)/macfs -I$(B)/macfs/libhfs
+$(O)/lh_%.o: $(B)/macfs/libhfs/%.c Makefile
+	@mkdir -p $(O)
+	$(CC) $(LF) -c $< -o $@
+$(O)/lh_libc.o: $(B)/macfs/libc.c Makefile
+	@mkdir -p $(O)
+	$(CC) $(LF) -Dmemcpy=lib_memcpy -c $< -o $@
+$(O)/hfsformat.o: $(LHFS:%=$(O)/lh_%.o) $(O)/lh_libc.o
+	m68k-elf-ld -r --gc-sections -u hfs_format -e hfs_format -o $@ $^
 $(O)/shell.o: opener/opener.h
 $(O)/opener.rsrc: opener/opener.c opener/glue.S opener/opener.h opener/opener.ld opener/mkopener.py test/mkapp.py Makefile
 	@mkdir -p $(O)
@@ -37,8 +49,8 @@ $(O)/opener.rsrc: opener/opener.c opener/glue.S opener/opener.h opener/opener.ld
 	python3 -I opener/mkopener.py $(O)/opener_0.bin $@
 $(O)/embed.o: opener/embed.S $(O)/opener.rsrc
 	$(CC) $(CF) -I$(O) -c $< -o $@
-$(O)/OpenMacProgram: $(OBJ) $(B)/bench/hwprobe/hwprobe.ld $(B)/p96/elf2hunk.py
-	m68k-elf-ld -q -T $(B)/bench/hwprobe/hwprobe.ld -o $(O)/macprog.elf $(OBJ) $$($(CC) -mcpu=68040 -print-libgcc-file-name)
+$(O)/OpenMacProgram: $(OBJ) $(O)/hfsformat.o $(B)/bench/hwprobe/hwprobe.ld $(B)/p96/elf2hunk.py
+	m68k-elf-ld -q -T $(B)/bench/hwprobe/hwprobe.ld -o $(O)/macprog.elf $(OBJ) $(O)/hfsformat.o $$($(CC) -mcpu=68040 -print-libgcc-file-name)
 	python3 -I $(B)/net/chkautoinc.py $(O)/macprog.elf
 	python3 -I $(B)/p96/elf2hunk.py $(O)/macprog.elf $@
 # the processor's part alone, with test code in the Mac's place (test/check.c): no Mac OS and no volume needed

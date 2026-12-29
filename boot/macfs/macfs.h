@@ -290,4 +290,8 @@ int  sys_shorticons(void);                                 /* icon.library opens
 u32  sys_time(void);                                       /* seconds since 1978-01-01, local time */
 void sys_log(const char *s);
 void sys_lognum(const char *s, u32 v);
+/* filedev.c: an image file in the place of a device */
+struct IOStdReq;
+int file_dev(const char *name, struct IOStdReq *io);
+void file_out(struct IOStdReq *io);
 #endif
