@@ -8,7 +8,7 @@ static const char head[] = "Macintosh Compatibility ";
 static const char am[] = "AMIGA MACINTOSH", on[] = "ON OFF";
 const struct set_def set_defs[SETTINGS] = {
 	[SET_MEMORY]     = { "MEMORY", "AUTOMATIC 4 8 16", 0, T | S },
-	[SET_EXTENSIONS] = { "EXTENSIONS", on, 0, S },
+	[SET_EXTENSIONS] = { "EXTENSIONS", on, 0, T | S },
 	[SET_WINDOWS]    = { "WINDOWS", am, 0, P },
 	[SET_SIZE]       = { "SCREENSIZE", 0, 0, T | S },
 	[SET_DEPTH]      = { "SCREENDEPTH", "AUTOMATIC 1 2 4 8", 0, T | S },

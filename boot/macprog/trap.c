@@ -277,6 +277,10 @@ void trap_c(u32 vec, struct frame *f)
 		op = 0x7144; f->pc -= 2; gate(f, op); mp_polls = 0; trap_n[7]++;
 		return;
 	}
+	if (vec == 10 && !mp_host && mp_ext && f->pc != (u32)mp_finfo && W(ha(f->pc)) == 0xA20C && !(MW(R[8] + 28) & 0x8000) && MW(R[8] + 28)) {      /* extensions.c */
+		ext_back = f->pc + 2; f->pc = (u32)mp_finfo;
+		goto out;
+	}
 	if (vec == 4) {
 		op = W(ha(f->pc));
 		if (op == 0x71FF) {                            /* the end of a gate */

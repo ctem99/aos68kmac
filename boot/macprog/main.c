@@ -27,7 +27,7 @@ static struct { s32 (*volatile fn)(u32 *a); u32 *volatile a; volatile s32 err; }
 static volatile struct { u32 how, n; const char *why; } over;            /* the end: E_... */
 volatile u32 host_ticks;
 /* the order of the opening; the closing goes backwards */
-static const struct part *const parts[] = { &settings_part, &shell_part, &find_part, &disk_part, &clock_part, &screen_part, &input_part, &image_part };
+static const struct part *const parts[] = { &settings_part, &shell_part, &find_part, &disk_part, &ext_part, &clock_part, &screen_part, &input_part, &image_part };
 #define PARTS (sizeof parts / sizeof *parts)
 
 void *memcpy(void *d, const void *s, unsigned long n) { u8 *a = d; const u8 *b = s; while (n--) *a++ = *b++; return d; }
@@ -80,6 +80,7 @@ void mac_end(u32 how, u32 n)
 	for (;;) Wait(S_DONE);
 }
 void mac_stop(const char *why) { if (!over.how) over.why = why; mac_end(E_FAULT, 0); }
+u32 mac_how(void) { return over.how; }
 static struct MsgPort *port;
 static struct timerequest *tr;
 static u32 mem, mem2, memsz, timer;
@@ -266,6 +267,7 @@ int mp_main(const char *arg, u32 len)
 	if (!a.secs) {
 		if (no && *no) say("The Macintosh program cannot be opened.\n\n%s%s", (u32)"", no);
 		if (over.how == E_ERROR) say("The Macintosh system has stopped: system error %ld.\n%s\n\nWhat was not saved is lost.", over.n, error_name(over.n));
+		if (ext_told()) say("%s%s", (u32)ext_told(), "");
 		if (over.how == E_FAULT) say("The Macintosh system has stopped%s:\n%s.\n\nWhat was not saved is lost.", (u32)"", over.why);
 	}
 libs:	mlog("program ended; free memory %d, before %d\n", exec(-216, 0, 0, 0, 0), avail); lflush();

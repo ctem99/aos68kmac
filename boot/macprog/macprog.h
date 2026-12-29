@@ -18,6 +18,7 @@
  * | adb.c      | keys and mouse out of inq into the Mac                             | the ROM's copy                         | $6x   |
  * | scsi.c     | the SCSI Manager: a bus with nothing on it                         | the ROM's copy                         | $5x   |
  * | shell.c    | which programs to open, the last one's end                         | main.c; the program in the Finder's place (opener/) | $8x |
+ * | extensions.c, extlist.c | what the Mac OS loads at its start, which of it is on    | main.c, shell.c; the Mac's _HGetFileInfo | $70 |
  * | image.c    | the started Mac OS as a file                                       | main.c                                 |       |
  * | gate.c     | the table of the gates, calls of the Mac's routines                | trap.c                                 | $4x   |
  * | rom.c      | the ROM's copy and its changed places                              | main.c                                 |       |
@@ -25,7 +26,7 @@
  * | trap.c, low.S | exceptions, interrupts, tc_Launch and tc_Switch                 | exec                                   | $Fx   |
  * | drivers.S  | what of the drivers and of ADBOp the Mac's code enters             | the Mac's code                         |       |
  *
- * Free groups of gates: 3, 7, 9 to E. */
+ * Free groups of gates: 3, 9 to E. */
 #ifndef MACPROG_H
 #define MACPROG_H
 typedef unsigned char u8;
@@ -65,7 +66,7 @@ struct part {
 	const char *(*open)(const struct args *a), *(*start)(void);
 	void (*tick)(u32 n), (*close)(void);
 };
-extern const struct part find_part, disk_part, clock_part, screen_part, input_part, shell_part, image_part;
+extern const struct part find_part, disk_part, clock_part, screen_part, input_part, shell_part, image_part, ext_part;
 
 struct gate;
 struct map { u32 urp, itt0, itt1, dtt0, dtt1; };
@@ -111,6 +112,7 @@ void host_idle(void);                                    /* a gate: nothing to d
 enum { E_QUIT = 1, E_BREAK, E_KEY, E_TIME, E_OFF, E_RESTART, E_ERROR, E_FAULT };
 void mac_end(u32 how, u32 n);
 void mac_stop(const char *why);
+u32 mac_how(void);                                       /* the end that has begun: E_, 0: none */
 const char *error_name(u32 n);                           /* a system error's name, "": without one */
 extern volatile u32 host_ticks;
 
@@ -157,6 +159,12 @@ void screen_now(void);                                   /* a gate: what has cha
 /* shell.c; the screen is opened behind the others: shell.c brings it to the front with the first Mac window */
 u32 shell_unit(u32 i);                                   /* the unit of macscsi.device that file i lies on, after shell_part.open, which comes first; NO_UNIT: none */
 void shell_lay(u32 v, u32 b, u32 n, u32 to);             /* disk.c has read n blocks of volume v from block b */
+void shell_show(void);                                   /* the Mac's screen to the front */
+/* extensions.c, extlist.c: which files of the System Folder the Mac OS loads at its start */
+extern volatile u8 mp_ext; extern u32 ext_back; extern u16 mp_finfo[];
+void ext_gate(struct gate *g), ext_up(void);
+int ext_shift(void);                                     /* host process: no extensions, the Mac OS is to see the Shift key */
+const char *ext_told(void);                              /* after the end: which one has stopped the start; 0: none */
 /* video.c: the picture's form now and its colours (8 bits a part); pic_rgb_new: they have changed */
 extern u32 pic_depth, pic_bpr;
 extern u8 pic_rgb[256][3]; extern volatile u8 pic_rgb_new;
