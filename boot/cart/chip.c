@@ -1962,6 +1962,7 @@ void trace_c(u32 frame)
 	if (void_tr) {
 		*void_tr = void_old;
 		if (void_tr2) { *void_tr2 = void_old2; void_tr2 = 0; }
+		if (vbr_w[9] != (u32)trace_hook) { vbr_w[2] = (u32)acc_fault; vbr_w[9] = (u32)trace_hook; }      /* another exception ended it: cart.S prot_v9 did not run */
 		if (nt_on) nt_end();
 		if (ak_acc) ak->traced(tr_drop);
 		void_tr = 0;

@@ -98,7 +98,7 @@
 #define C_FORCED   "Written after 10 s with the SCSI bus still held (its request taken as dead)"
 #define C_LATER    "Written at the next start (after a reset)"
 #define C_H_WRITES "== Writes =="
-#define C_PROT     "Writes into protected memory (Kickstart, the Kickstart extension, the vectors at address 0) dropped; the programs ran on"
+#define C_PROT     "Dropped writes into protected memory (Kickstart, cartridge, vectors at address 0)"
 #define C_AT       " s: address "
 #define C_SIZE     ", size "
 #define C_FULL     "Not recorded: further places"
@@ -513,14 +513,12 @@ static int waits(void)
 
 /* chip.c: a write of n bytes at a by the code at pc, dropped at a protected page (supervisor, IPL 7). A place is an instruction: a loop is
  * one, with the first address it reached. The PC is the instruction's, or on a 68040 whose write was pending that of one behind it
- * (M68040 UM 8.4.6). PROT_N places a start; with a crash waiting in the record the place is taken at its next write */
+ * (M68040 UM 8.4.6). At most PROT_N places a start; while a crash waits in the record a place is taken at its next write */
 #define PROT_N 32
 static u32 prot_at[PROT_N][2], prot_n;
-u32 prot_c;
 COLD void crash_prot(u32 pc_, u32 sr, u32 a, u32 n)
 {
 	u32 i, eb, task, op = vecs_ram_addr(pc_) ? L32(pc_) : 0;
-	prot_c++;
 	for (i = 0; i < prot_n; i++) if (prot_at[i][0] == pc_ && prot_at[i][1] == op) return;
 	if (busy || prot_n == PROT_N || (R->magic == REC_PENDING && !R->prot)) return;
 	busy = 1;
