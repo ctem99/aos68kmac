@@ -5,12 +5,15 @@ OS31SRC ?= /Volumes/osport/resources/os/src/amigaos/amiga-os-src-3.1
 CC     = m68k-elf-gcc
 CF     = -mcpu=68040 -O2 -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-delete-null-pointer-checks -nostdlib -Wall \
          -Wno-array-bounds -fno-auto-inc-dec -fomit-frame-pointer $(CDEF) -I$(OS31SRC)/v40/include -Wno-int-conversion -Wno-pointer-sign
-PARTS  = low drivers main find disk screen video clock input adb scsi shell image gate rom map trap
+PARTS  = low drivers main find charset disk screen video clock input adb scsi shell image gate rom map trap
 OBJ    = $(PARTS:%=$(O)/%.o)
 all: $(O)/OpenMacProgram
 $(O)/%.o: %.c macprog.h Makefile
 	@mkdir -p $(O)
 	$(CC) $(CF) -c $< -o $@
+$(O)/charset.o: $(B)/macfs/charset.c Makefile
+	@mkdir -p $(O)
+	$(CC) $(CF) -I$(B)/macfs/libc -c $< -o $@
 $(O)/%.o: %.S Makefile
 	@mkdir -p $(O)
 	$(CC) $(CF) -c $< -o $@

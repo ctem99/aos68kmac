@@ -97,11 +97,12 @@ void mac_stop(const char *why);                          /* a gate: the end of t
 
 /* find.c */
 extern u32 rom_from;                                     /* the ROM's address */
-/* disk.c. A volume: its unit (find.c; NO_UNIT: none), its first byte and its blocks (disk.c; 0: none); its drive number on the Mac is DRIVE + its place */
+s32 image_read(u32 fh, u32 off, u32 len, u32 to);        /* of an image file; 0: read */
+/* disk.c. A volume: its unit or its image file's handle (find.c; NO_UNIT, 0: none), its first byte and its blocks (find.c, or disk.c where only the unit is named; 0: none); its drive number on the Mac is DRIVE + its place */
 #define VOLS    2
 #define DRIVE   5
 #define NO_UNIT 0xFFFFFFFFu
-extern struct vol { u32 unit, off, blocks; } vols[VOLS];
+extern struct vol { u32 unit, off, blocks, file; } vols[VOLS];
 extern u32 layer_n, disk_n, disk_bytes;                  /* for the log: blocks in the layer, requests, bytes */
 /* screen.c. fb_w to fb_bpr are set by its open; main.c takes fb_bpr * fb_h bytes for the picture and sets fb_base before start */
 extern u32 fb_base, fb_w, fb_h, fb_bpr;
