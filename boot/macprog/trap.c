@@ -107,7 +107,7 @@ void launch_c(u32 task)
 static int control(u32 op, u32 x)
 {
 	u32 r = x >> 12, c = x & 0xFFF, i = c & 0x800 ? 8 + (c & 7) : c & 7;
-	if (op & 1) { ctl[i] = R[r]; if (c == 2) cache_push(0); } else R[r] = c == 0x801 ? 0 : ctl[i];
+	if (op & 1) { ctl[i] = R[r]; if (c == 2) cache_push(0); } else R[r] = c == 0x801 ? 0 : c == 3 ? 0x8000 : ctl[i];      /* TC: low.S mp_quick */
 	return 1;
 }
 static u8 fbuf[128] __attribute__((aligned(4))), fver;             /* fver: the version byte of this FPU's frames */
@@ -121,6 +121,15 @@ static u32 fsize(u32 w)
 static u32 bad;                           /* the operand's address that is not the Mac's */
 static int rd(u32 a, u32 n) { return (mine(a) && mine(a + n - 1)) || (in_rom(a) && in_rom(a + n - 1)) ? 1 : (bad = a, 0); }
 static int wr(u32 a, u32 n) { return mine(a) && mine(a + n - 1) ? 1 : (bad = a, 0); }
+#ifdef HIST                               /* make CDEF=-DHIST: which privileged instructions come to trap_c, how often, the last place of each: at the end into the log */
+static struct { u32 op, n, pc; } hist[64];
+static void hist_op(u32 op, u32 pc)
+{
+	u32 i;
+	for (i = 0; i < 63 && hist[i].n && hist[i].op != op; i++) ;
+	hist[i].op = op; hist[i].n++; hist[i].pc = pc;
+}
+#endif
 /* 1: carried out; 0: no such instruction; 2: its operand is not the Mac's: a bus error, the instruction not begun */
 static int privileged(struct frame *f)
 {
@@ -155,7 +164,8 @@ static int privileged(struct frame *f)
 	} else if ((op & 0xFFF0) == 0x4E60) {                  /* MOVE USP: the Mac has no use of it */
 		if (op & 8) R[8 + r] = ctl[15]; else ctl[15] = R[8 + r];
 	} else if (op == 0x4E72) { setsr(f, W(ha(pc))); pc += 2;   /* STOP: goes on */
-	} else if (op == 0x4E70 || (op & 0xFF00) == 0xF500) ;  /* RESET, PFLUSH, PTEST */
+	} else if ((op & 0xFFD8) == 0xF548) ctl[13] = (R[8 + r] & ~0xFFFu) | 1;                      /* PTEST: every address its own */
+	else if (op == 0x4E70 || (op & 0xFF00) == 0xF500) ;    /* RESET, PFLUSH */
 	else if ((op & 0xFF00) == 0xF400) cache_push(0);       /* CINV too: what it would throw away of the data cache may be AmigaOS's */
 	else if ((op & 0xFFC0) == 0xF300) {                    /* FSAVE: no FPU instruction has run since the Mac's last, so the state is still its own */
 		do_fsave(fbuf); if (fbuf[0]) fver = fbuf[0];
@@ -362,6 +372,9 @@ void trap_close(void)
 {
 	u32 now;
 	mlog("guard: %d of %d switches, stacks elsewhere %d; writes dropped %d\n", mp_gn, mp_nsw, mp_gs, trap_n[6]);
+#ifdef HIST
+	for (now = 0; now < 64 && hist[now].n; now++) mlog("hist %x: %d, last at %x\n", hist[now].op, hist[now].n, hist[now].pc);
+#endif
 	super(vecs, 0);
 	if (!sw_at) return;
 	now = exec(-420, mp_swo, 0, (u32)-54, (u32)SysBase);
