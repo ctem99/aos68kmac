@@ -51,7 +51,7 @@ extern void *SysBase, *DOSBase, *IntuitionBase, *GfxBase;
 #define FreeMem(p, s)   exec(-210, s, 0, 0, (u32)(p))
 
 /* the command: UNIT [SECONDS [UNIT2 [KEEP]]] for tests (units of macscsi.device, the run's length, when the image is kept; test is 1), or files: their
- * names, 0 behind the last, from the Shell or from the Workbench (there with the whole path) */
+ * names, 0 behind the last, from the Shell (there also behind the numbers) or from the Workbench (there with the whole path) */
 struct args { u32 unit, secs, unit2, keep, test; char **files; };
 
 /* A part: what main.c calls of a file, in the host process.
@@ -103,6 +103,7 @@ void host_idle(void);                                    /* a gate: nothing to d
 enum { E_QUIT = 1, E_BREAK, E_KEY, E_TIME, E_OFF, E_RESTART, E_ERROR, E_FAULT };
 void mac_end(u32 how, u32 n);
 void mac_stop(const char *why);
+const char *error_name(u32 n);                           /* a system error's name, "": without one */
 extern volatile u32 host_ticks;
 
 /* find.c */
@@ -114,11 +115,11 @@ extern u32 rom_from;                                     /* the ROM's address */
 #define DOCS    (VOLS - 1)
 #define DRIVE   5
 #define NO_UNIT 0xFFFFFFFFu
+#define DOCS_UNIT 0xFFFFFFFEu                          /* Documents, where a file's unit is asked for (shell.c) */
 #define KEPT    "SYS:Macintosh"                        /* the drawer of the layers and of Documents */
 extern struct vol { u32 unit; const char *file; u32 off, blocks; } vols[VOLS];
 extern u32 layer_n, disk_n, disk_bytes;                  /* for the log: blocks in the layers, requests, bytes */
-int disk_cover(u32 place, u32 block, const void *b);     /* host process: a block laid over a volume for this run alone, in no file; 0: no memory */
-int disk_look(u32 place, u32 block, u32 n, void *to);    /* host process: blocks as the Mac OS sees them; 0: read */
+int disk_read(u32 v, u32 off, u32 len, u32 to);          /* host process: bytes as the Mac OS sees them, whole blocks; 0: read */
 int disk_forget(void);                                   /* host process, no Mac OS running: the layers thrown away; how many */
 struct point { u32 place, clean; };
 s32 disk_point(u32 *a), disk_saved(u32 *a);              /* by host_call, from saves.c: all is written that belongs together (struct point); a program has saved a file on place a[0] */
@@ -140,6 +141,9 @@ void saves_gate(struct gate *g);
 /* screen.c. fb_w to fb_bpr are set by its open; main.c takes fb_bpr * fb_h bytes for the picture and sets fb_base before start */
 extern u32 fb_base, fb_w, fb_h, fb_bpr;
 extern struct Window *mac_window;                        /* 0: none */
+/* shell.c; the screen is opened behind the others: shell.c brings it to the front with the first Mac window */
+u32 shell_unit(u32 i);                                   /* the unit of macscsi.device that file i lies on, after shell_part.open, which comes first; NO_UNIT: none */
+void shell_lay(u32 v, u32 b, u32 n, u32 to);             /* disk.c has read n blocks of volume v from block b */
 /* video.c */
 void video_declaration(void);                            /* into the end of the ROM's copy; by rom.c */
 /* input.c, adb.c: key 1 a key (bit 7: up), 2 the button (bit 7: up); the pointer's place, in_move when it is new */

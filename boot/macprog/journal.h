@@ -3,19 +3,20 @@
  * defined, a call of dos.library.
  *
  * | Block       | Contents                                                                                                                        |
- * | 0           | header: JR_HEAD, generation, sum of the volume's block 2 below the groups, the volume's sum, user, whole; long 127 the sum of the rest |
+ * | 0           | header: JR_HEAD, generation, sum of the volume's block 2 below the groups, the volume's sum, user, whole, era; long 127 the sum of the rest |
  * | from 1      | groups, one behind the other: a head, then up to 120 blocks                                                                     |
  * | a head      | JR_GROUP, count, 1 = a point, sum of the blocks, sum of the head before (the first: jr_seed), the block numbers; long 127 its own sum |
  *
  * A group counts when its sums are right and it is followed, or is itself, a point: a state in which the Mac OS had written everything of the volume. So a
  * group half written, or one of an earlier generation behind the end, is never taken. whole: the program that wrote it has come to its end, the blocks'
- * sums need not be looked at. The file grows in steps ahead of its use, closed and opened at each, so the filesystem has no change of its own pending
- * while blocks go into it. */
+ * sums need not be looked at.
+ * The file never grows: a file system may link a file's last block of block numbers to the next one before that is written (seen with the Fast File
+ * System), and a stop then takes the file and the volume's validation with it. A larger one is made beside it (journalw.h jr_new), era tells the later. */
 #define JR_HEAD   0x4D504A31
 #define JR_GROUP  0x4D504731
 #define JR_MAX    120
 #define JR_BUF    ((JR_MAX + 1) * 512)
-struct jr { char name[60]; u32 fh, gen, base, id, user, whole, at, size, chain, last2; };
+struct jr { char name[60]; u32 fh, gen, base, id, user, whole, era, at, size, chain, last2; };
 
 static u32 jr_sum(const u32 *p, u32 n) { u32 c = 0x4D61634F; while (n--) c = (c << 1 | c >> 31) + *p++; return c; }
 static int jr_io(u32 fh, int write, u32 block, void *b, u32 n)
@@ -37,7 +38,7 @@ static int jr_header(struct jr *j)
 {
 	u32 h[128], i;
 	for (i = 0; i < 128; i++) h[i] = 0;
-	h[0] = JR_HEAD; h[1] = j->gen; h[2] = j->base; h[3] = j->id; h[4] = j->user; h[5] = j->whole; h[127] = jr_sum(h, 127);
+	h[0] = JR_HEAD; h[1] = j->gen; h[2] = j->base; h[3] = j->id; h[4] = j->user; h[5] = j->whole; h[6] = j->era; h[127] = jr_sum(h, 127);
 	if (jr_io(j->fh, 1, 0, h, 1)) return 1;
 	jr_flush(j->fh);
 	return 0;
@@ -50,7 +51,7 @@ static int jr_open(struct jr *j)
 	JD(-66, j->fh, 0, 1);
 	j->size = JD(-66, j->fh, 0, -1) >> 9;
 	if (jr_io(j->fh, 0, 0, h, 1) || h[0] != JR_HEAD || h[127] != jr_sum(h, 127)) { JD(-36, j->fh, 0, 0); j->fh = 0; return 2; }
-	j->gen = h[1]; j->base = h[2]; j->id = h[3]; j->user = h[4]; j->whole = h[5];
+	j->gen = h[1]; j->base = h[2]; j->id = h[3]; j->user = h[4]; j->whole = h[5]; j->era = h[6];
 	jr_first(j);
 	return 0;
 }

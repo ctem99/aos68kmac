@@ -1,6 +1,7 @@
 /* This program's host process: a Mac OS in a task of its own beside AmigaOS's programs. The Mac's code runs on the CPU as it is, in user
  * mode (trap.c); this process does what needs AmigaOS. Here: the start, the memory, the two tasks, the tick, the end, the log; the rest is in the parts (macprog.h).
- * Usage: OpenMacProgram UNIT [SECONDS [UNIT2 [KEEP]]]: the units of macscsi.device that hold the Mac volumes; or OpenMacProgram FILE ..., from the Shell or an icon.
+ * Usage: OpenMacProgram FILE ...: programs and documents of the Mac volumes, from the Shell or an icon; for tests alone or before them UNIT [SECONDS [UNIT2 [KEEP]]]:
+ * the units of macscsi.device that hold the Mac volumes.
  * Ends: by the last program (shell.c), Ctrl-C, Ctrl Amiga Esc (input.c), the Mac's shutting down, restart or system error (gate.c), a fault that comes back (trap.c). */
 #include <exec/types.h>
 #include <dos/dosextens.h>
@@ -24,7 +25,7 @@ static struct { s32 (*volatile fn)(u32 *a); u32 *volatile a; volatile s32 err; }
 static volatile struct { u32 how, n; const char *why; } over;            /* the end: E_... */
 volatile u32 host_ticks;
 /* the order of the opening; the closing goes backwards */
-static const struct part *const parts[] = { &find_part, &disk_part, &clock_part, &screen_part, &input_part, &shell_part, &image_part };
+static const struct part *const parts[] = { &shell_part, &find_part, &disk_part, &clock_part, &screen_part, &input_part, &image_part };
 #define PARTS (sizeof parts / sizeof *parts)
 
 void *memcpy(void *d, const void *s, unsigned long n) { u8 *a = d; const u8 *b = s; while (n--) *a++ = *b++; return d; }
@@ -79,7 +80,7 @@ void mac_end(u32 how, u32 n)
 void mac_stop(const char *why) { if (!over.how) over.why = why; mac_end(E_FAULT, 0); }
 static struct MsgPort *port;
 static struct timerequest *tr;
-static u32 mem, memsz, timer;
+static u32 mem, mem2, memsz, timer;
 static u32 bit(u32 m) { u32 n = 0; while (m >>= 1) n++; return n; }
 static void tick(void) { tr->tr_node.io_Command = TR_ADDREQUEST; tr->tr_time.tv_secs = 0; tr->tr_time.tv_micro = 16667; exec(-462, 0, 0, 0, (u32)tr); }
 #ifdef SHARE
@@ -109,6 +110,7 @@ static void parse(struct args *a, const char *arg)
 		if (x) a->files = wb->files;
 		return;
 	}
+	if ((rdargs = dos(-798, (u32)"FILE/M", (u32)res, 0))) a->files = (char **)res[0];        /* ReadArgs */
 	while (*arg == ' ') arg++;
 	if (*arg >= '0' && *arg <= '9') {
 		a->test = 1;
@@ -117,26 +119,30 @@ static void parse(struct args *a, const char *arg)
 			*n[i] = x;
 			while (*arg == ' ') arg++;
 		}
-	} else if ((rdargs = dos(-798, (u32)"FILE/M", (u32)res, 0))) a->files = (char **)res[0];        /* ReadArgs */
+		if (a->files && !*(a->files += i)) a->files = 0;               /* the numbers are the first of the names */
+	}
 }
 static void parse_end(void)
 {
 	if (rdargs) dos(-858, rdargs, 0, 0);                         /* FreeArgs */
 	if (wb) FreeMem(wb, sizeof *wb);
 }
-/* one piece of memory: the Mac's RAM from a page's start with the picture at its end, its low memory, the ROM's copy, the chips' cells, the map's tables.
+/* two pieces of memory: the Mac's RAM from a multiple of 256 KB with the picture at its end and its low memory; the ROM's copy, the chips' cells, the map's tables.
  * The Mac's RAM is 16 MB, 8 or 4, the most that leaves AmigaOS SPARE */
 #define SPARE 0x200000
+#define MEM2  (ROM_SIZE + IO_SIZE / 2 + 0x3000 + 0x1000)
 static const char *memory(void)
 {
+	static const char few[] = "There is not enough free memory: more than 5 MB are needed, 4 MB of it in one piece.";
 	u32 i, mb, top, pic = (fb_bpr * fb_h + 0xFFFF) & ~0xFFFFu;
+	if (!(mem2 = AllocMem(MEM2, 0x10001))) return few;
 	for (mb = 16; mb >= 4 && !mem; mb >>= 1) {
-		ram_size = mb << 20; memsz = ram_size + LOW_SIZE + ROM_SIZE + IO_SIZE / 2 + 0x3000 + 0x40000;
+		ram_size = mb << 20; memsz = ram_size + LOW_SIZE + 0x40000;
 		if (exec(-216, 0, 0, 0, 0) >= memsz + SPARE) mem = AllocMem(memsz, 0x10001);                /* AvailMem */
 	}
-	if (!mem) return "There is not enough free memory: 8 MB in one piece are needed.";
+	if (!mem) return few;
 	ram_base = (mem + 0x3FFFF) & ~0x3FFFFu; ram_blocks = ram_size >> 18; top = ram_base + ram_size;
-	mp_low = top; rom_copy = mp_low + LOW_SIZE; io_cells = rom_copy + ROM_SIZE; tab_mem = io_cells + IO_SIZE / 2; rom_spare = tab_mem + 0x2000;
+	mp_low = top; rom_copy = (mem2 + 0xFFF) & ~0xFFFu; io_cells = rom_copy + ROM_SIZE; tab_mem = io_cells + IO_SIZE / 2; rom_spare = tab_mem + 0x2000;
 	ram_size -= pic; fb_base = ram_base + ram_size;
 	for (i = 0; i < ROM_SIZE; i += 4) L(rom_copy + i) = L(rom_from + i);
 	if (!rom_prepare() || !map_make()) return "This Macintosh ROM or this processor's address map is not known.";
@@ -196,7 +202,7 @@ static void say(const char *f, u32 n, const char *t)
 	es.es_TextFormat = (void *)f;
 	if (IntuitionBase) lc(IntuitionBase, -588, 0, 0, 0, 0, 0, (u32)&es, 0, (u32)v);                  /* EasyRequestArgs */
 }
-static const char *error_name(u32 n)      /* the names of Inside Macintosh: Operating System Utilities, "System Errors" */
+const char *error_name(u32 n)      /* the names of Inside Macintosh: Operating System Utilities, "System Errors" */
 {
 	static const char *const t[] = { "Bus error", "Address error", "Illegal instruction", "Zero divide", "Check exception", "TrapV exception", "Privilege violation",
 		"Trace exception", "A-line exception", "F-line exception", "Miscellaneous exception", "Unimplemented core routine", "Spurious interrupt", "I/O system error",
@@ -221,7 +227,7 @@ int mp_main(const char *arg, u32 len)
 	for (i = 0; i < PARTS && !no; i++) if (parts[i]->open) no = parts[i]->open(&a);
 	if (!no) no = memory();
 	for (i = 0; i < PARTS && !no; i++) if (parts[i]->start) no = parts[i]->start();
-	if (no) mlog("not started: %s\n", no);
+	if (no) { if (*no) mlog("not started: %s\n", no); }
 	else {
 #ifdef SHARE
 		share_start();
@@ -240,6 +246,7 @@ int mp_main(const char *arg, u32 len)
 	if (port) exec(-672, 0, 0, (u32)port, 0);
 	lc(SysBase, -336, bit(my_req), 0, 0, 0, 0, 0, 0, 0);
 	if (mem) FreeMem(mem, memsz);
+	if (mem2) FreeMem(mem2, MEM2);
 	parse_end();
 	lflush();
 	if (!a.secs) {
@@ -252,5 +259,5 @@ libs:	mlog("program ended; free memory %d, before %d\n", exec(-216, 0, 0, 0, 0),
 	if (IntuitionBase) exec(-414, 0, 0, 0, (u32)IntuitionBase);
 	if (DOSBase) exec(-414, 0, 0, 0, (u32)DOSBase);
 	if (wbmsg) { exec(-132, 0, 0, 0, 0); exec(-378, 0, 0, 0, wbmsg); }                               /* Forbid, ReplyMsg: the program's memory goes with it */
-	return no ? 20 : 0;
+	return no && *no ? 20 : 0;
 }

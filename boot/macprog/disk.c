@@ -16,7 +16,7 @@ u32 disk_n, disk_bytes, layer_n;
 static struct MsgPort *port;
 
 /* ---- blocks in memory: those of the layers, and those on their way into Documents ---- */
-struct ent { struct ent *next, *later; u32 key, pos, *d; u8 fresh, cover; };   /* pos: the block's place in the layer's file, 0 none; fresh: since the last point */
+struct ent { struct ent *next, *later; u32 key, pos, next_pos, *d; u8 fresh, cover; };   /* pos: the block's place in the layer's file, 0 none; fresh: since the last point */
 #define KEY(v, b) ((v) << 28 | (b))
 #define LH 4096
 #define SLAB 126
@@ -30,7 +30,7 @@ static u32 held;                                         /* blocks with their co
 static struct st {
 	struct IOStdReq *io; u32 fh, change; struct jr j;
 	struct ent *first, *last; u32 fresh, loose, tried;          /* loose: groups in the file behind its last point */
-	u32 base, n; u8 is_open, use32, gone, mdb, quiet, lost, old, user, removable, idle;
+	u32 base, n; u8 is_open, use32, gone, mdb, quiet, lost, old, user, removable, idle, taken;
 } st[VOLS];
 static u32 *gb;                                          /* JR_BUF bytes: a group */
 
@@ -133,16 +133,18 @@ static int look(u32 v, u32 b, u32 n, u8 *to)
 		if (e->d) copy(to + i * 512, e->d, 512);
 		else if (jr_io(st[v].j.fh, 0, e->pos, to + i * 512, 1)) return -36;
 	}
+	shell_lay(v, b, n, (u32)to);                         /* the opener in the Finder's place: read, never written */
 	return 0;
 }
-int disk_look(u32 place, u32 block, u32 n, void *to) { return look(place, block, n, to); }
-int disk_cover(u32 place, u32 block, const void *b)
+#ifdef COVER
+static int disk_cover(u32 place, u32 block, const void *b)      /* a block laid over a volume for this run alone, in no file */
 {
 	struct ent *e = ent(KEY(place, block));
 	if (!e || !hold(e)) return 0;
 	copy(e->d, b, 512); if (!e->pos) e->cover = 1;
 	return 1;
 }
+#endif
 
 /* ---- the layers' files ---- */
 static void hex(char *p, u32 x) { u32 i; for (i = 0; i < 8; i++, x <<= 4) p[i] = "0123456789ABCDEF"[x >> 28]; p[8] = 0; }
@@ -155,7 +157,43 @@ static u32 volume_id(const u8 *m)
 	for (i = 0; i < 28; i += 4) id[2 + i / 4] = i > (u32)m[36] ? 0 : L(m + 36 + i);
 	return jr_sum(id, 9);
 }
+/* a layer's file: Changes-ID.1 or .2, by turns: the next one is whole before the one in use is deleted */
 static void layer_name(struct jr *j, const char *end) { char *p = put(j->name, KEPT "/Changes-"); hex(p, j->id); put(p + 8, end); }
+static int layer_next(struct st *s, struct jr *n, u32 blocks)
+{
+	u32 i;
+	*n = s->j; n->era++;
+	for (i = 0; n->name[i]; i++) ;
+	n->name[i - 1] ^= '1' ^ '2';
+	return jr_new(n, blocks);
+}
+static void layer_turn(struct st *s, struct jr *n)
+{
+	dos(-36, s->j.fh, 0, 0); dos(-72, (u32)s->j.name, 0, 0);
+	s->j = *n;
+}
+/* the same groups in a larger file */
+static int layer_grow(struct st *s, u32 need)
+{
+	struct jr n; u32 *b, at, k, bad = 0, more = s->j.size < 32768 ? s->j.size : 32768;
+	if (more < need) more = need;
+	if (layer_next(s, &n, s->j.size + more) && layer_next(s, &n, s->j.at + need)) return 1;
+	if (!(b = (u32 *)AllocMem(JR_BUF, 1))) bad = 1;
+	for (at = 1; at < s->j.at && !bad; at += k) {
+		k = s->j.at - at < JR_MAX ? s->j.at - at : JR_MAX;
+		bad = jr_io(s->j.fh, 0, at, b, k) || jr_io(n.fh, 1, at, b, k);
+	}
+	if (b) FreeMem(b, JR_BUF);
+	if (!bad) { jr_flush(n.fh); bad = jr_header(&n); }
+	if (bad) { dos(-36, n.fh, 0, 0); dos(-72, (u32)n.name, 0, 0); return 1; }
+	layer_turn(s, &n);
+	return 0;
+}
+static int layer_put(struct st *s, u32 n, u32 point)
+{
+	int r = jr_put(&s->j, gb, n, point);
+	return r == 2 ? layer_grow(s, n + 1) || jr_put(&s->j, gb, n, point) : r;
+}
 static int layer_read(u32 v)                /* the blocks' places out of the file */
 {
 	struct jr *j = &st[v].j; struct ent *e; u32 end, at, i;
@@ -173,31 +211,29 @@ static int layer_read(u32 v)                /* the blocks' places out of the fil
 }
 static void layer_open(u32 v)
 {
-	struct st *s = &st[v]; struct jr *j = &s->j; char name[60]; int r;
-	layer_name(j, "");
-	r = jr_open(j);
-	if (r == 1) {                                           /* the end while the file was made anew (layer_pack): the new one is whole */
-		put(name, j->name); layer_name(j, ".new");
-		r = jr_open(j);
-		if (!r) { jr_scan(j, gb); r = j->at == 1; dos(-36, j->fh, 0, 0); j->fh = 0; if (!r) dos(-78, (u32)j->name, (u32)name, 0); }
-		layer_name(j, "");
-		if (!r) r = jr_open(j);
-	} else { layer_name(j, ".new"); dos(-72, (u32)j->name, 0, 0); layer_name(j, ""); }
-	if (r) return;
+	struct st *s = &st[v]; struct jr *j = &s->j, o; char name[60]; int r, r2;
+	layer_name(j, ".1"); r = jr_open(j); if (r == 1 && dos(-132, 0, 0, 0) != 205) s->taken = 1;       /* there, but not to be had: another run's */
+	o = *j; layer_name(&o, ".2"); r2 = jr_open(&o); if (r2 == 1 && dos(-132, 0, 0, 0) != 205) s->taken = 1;
+	if (s->taken) { if (!r) dos(-36, j->fh, 0, 0); if (!r2) dos(-36, o.fh, 0, 0); j->fh = 0; mlog("disk: %s is in use\n", j->name); return; }
+	if (!r2 && (r || (s32)(o.era - j->era) > 0)) { struct jr t = *j; int k = r; *j = o; r = r2; o = t; r2 = k; }
+	if (!r2) dos(-36, o.fh, 0, 0);
+	if (r2 != 1) dos(-72, (u32)o.name, 0, 0);                /* the elder, or one that a stop has left without a header */
+	if (r) { if (r == 2) dos(-72, (u32)j->name, 0, 0); return; }
 	if (j->base == s->base && !layer_read(v)) { s->user = j->user; mlog("disk: %s: %d blocks\n", j->name, s->n); return; }
 	/* the volume was written by somebody else since: its blocks and these do not make a volume together */
 	mlog("disk: %s does not fit its volume any more, put aside\n", j->name);
 	s->old = j->user; dos(-36, j->fh, 0, 0); j->fh = 0;
-	put(name, j->name); layer_name(j, ".old"); dos(-72, (u32)j->name, 0, 0); dos(-78, (u32)name, (u32)j->name, 0); layer_name(j, "");
+	put(name, j->name); layer_name(j, ".old"); dos(-72, (u32)j->name, 0, 0); dos(-78, (u32)name, (u32)j->name, 0); layer_name(j, ".1");
 	{ u32 i; struct ent *e, *n; for (i = 0; i < LH; i++) for (e = lh[i]; e; e = n) { n = e->next; if (e->key >> 28 == v) drop(e); } }
 }
 static int layer_make(u32 v)
 {
-	struct st *s = &st[v]; u32 now[3], l = dos(-120, (u32)KEPT, 0, 0);
-	if (l) dos(-90, l, 0, 0);
-	if (s->lost) return 1;
-	dos(-192, (u32)now, 0, 0); s->j.gen = s->j.id ^ now[0] << 24 ^ now[1] << 13 ^ now[2]; s->j.base = s->base; s->j.user = s->user;
-	if (jr_make(&s->j, 64)) { s->j.fh = 0; s->lost = 1; mlog("disk: no file %s: the layer is in memory alone\n", s->j.name); return 1; }
+	struct st *s = &st[v]; u32 now[3], l;
+	if (s->lost || s->taken) { s->lost = 1; return 1; }
+	if ((l = dos(-120, (u32)KEPT, 0, 0))) dos(-90, l, 0, 0);
+	layer_name(&s->j, ".1");
+	dos(-192, (u32)now, 0, 0); s->j.gen = s->j.id ^ now[0] << 24 ^ now[1] << 13 ^ now[2]; s->j.era = 0; s->j.base = s->base; s->j.user = s->user;
+	if (jr_make(&s->j, 1024)) { s->j.fh = 0; s->lost = 1; mlog("disk: no file %s: the layer is in memory alone\n", s->j.name); return 1; }
 	return 0;
 }
 /* the fresh blocks of a volume into its file, in the order they came */
@@ -211,7 +247,7 @@ static int layer_write(u32 v, u32 point, u32 clean)
 			if (gb[5 + n] == 2 && clean) W((u32)(gb + 128 + n * 128) + 10) |= 0x0100;      /* drAtrb, bit 8: unmounted properly */
 		}
 		at = s->j.at + 1;
-		if (v == DOCS ? docs_put(gb, n, point && !e) : jr_put(&s->j, gb, n, point && !e)) return 1;
+		if (v == DOCS ? docs_put(gb, n, point && !e) : layer_put(s, n, point && !e)) return 1;
 		s->loose = 1;
 		if (v != DOCS) for (; n--; a = a->later) a->pos = at++;
 	} while (e);
@@ -225,24 +261,23 @@ static void aged(u32 v, int gone)           /* the fresh blocks are none any mor
 	for (e = s->first; e; e = n) { n = e->later; e->later = 0; e->fresh = e->cover = 0; if (gone) drop(e); else if (held > HELD_MAX) let_go(e); }
 	s->first = s->last = 0; s->fresh = 0;
 }
-/* the file without the blocks written over since, under another name, then in the place of the first */
+/* the blocks that count alone into a new file, when they are less than half of it */
 static void layer_pack(u32 v)
 {
-	struct st *s = &st[v]; struct jr n; struct ent *e; u32 i, k = 0, bad, end = s->j.at, live = 0; char name[60];
+	struct st *s = &st[v]; struct jr n; struct ent *e; u32 i, k = 0, bad, end = s->j.at, live = 0;
 	for (i = 0; i < LH; i++) for (e = lh[i]; e; e = e->next) if (e->key >> 28 == v && e->pos) live++;
-	if (!live || end < 512 || end < live * 2) return;
-	n = s->j; layer_name(&n, ".new"); n.gen++;
-	if (jr_make(&n, live + live / JR_MAX + 3)) return;
+	if (!live || end < 1024 || end < live * 2 || layer_next(s, &n, live * 2 < 1024 ? 1024 : live * 2)) return;
+	n.gen++; jr_first(&n);
 	for (bad = i = 0; i < LH && !bad; i++) for (e = lh[i]; e && !bad; e = e->next) if (e->key >> 28 == v && e->pos) {
 		gb[5 + k] = e->key & 0xFFFFFFF; bad = jr_io(s->j.fh, 0, e->pos, gb + 128 + k * 128, 1);
+		e->next_pos = n.at + 1 + k;
 		if (++k == JR_MAX && !bad) { bad = jr_put(&n, gb, k, 0); k = 0; }
 	}
 	if (!bad) bad = jr_put(&n, gb, k, 1);
-	put(name, n.name);
-	if (bad) { dos(-36, n.fh, 0, 0); dos(-72, (u32)name, 0, 0); return; }
-	jr_close(&n);
-	dos(-36, s->j.fh, 0, 0); s->j.fh = 0;
-	if (dos(-72, (u32)s->j.name, 0, 0)) dos(-78, (u32)name, (u32)s->j.name, 0);
+	if (!bad) { jr_flush(n.fh); bad = jr_header(&n); }
+	if (bad) { dos(-36, n.fh, 0, 0); dos(-72, (u32)n.name, 0, 0); return; }
+	for (i = 0; i < LH; i++) for (e = lh[i]; e; e = e->next) if (e->key >> 28 == v && e->pos) e->pos = e->next_pos;
+	layer_turn(s, &n);
 	mlog("disk: %s: %d blocks of %d\n", s->j.name, live, end);
 }
 
@@ -303,6 +338,7 @@ static int point(u32 v, u32 clean)
 	if (layer_write(v, 1, clean)) { if (!s->lost) mlog("disk: %s cannot be written\n", s->j.name); s->lost = 1; return 1; }
 	s->lost = 0; s->tried = 0;
 	aged(v, 0);
+	if (s->j.at > 16384 && s->j.at > s->j.size / 4 * 3) layer_pack(v);        /* before it has to grow */
 	return 0;
 }
 /* too many blocks since the last point, or no memory for more */
@@ -338,6 +374,7 @@ static s32 serve(u32 *a)
 	if ((a[2] | a[3]) & 511 || b + n > vols[v].blocks || b + n < b) return -50;      /* paramErr */
 	return a[1] ? write(v, b, n, (u8 *)a[4]) : look(v, b, n, (u8 *)a[4]);
 }
+int disk_read(u32 v, u32 off, u32 len, u32 to) { u32 a[5] = { v, 0, off, len, to }; return serve(a); }
 s32 disk_point(u32 *a) { struct point *p = (struct point *)a; return point(p->place, p->clean); }
 s32 disk_saved(u32 *a)
 {
@@ -421,7 +458,7 @@ static const char *disk_open(const struct args *a)
 	if (!enter(0, 0)) return "No Macintosh volume was found.";
 	others();
 	for (v = 0; v < DOCS; v++) if (vols[v].blocks) layer_open(v);
-	st[DOCS].fh = docs_open(&vols[DOCS].blocks);
+	st[DOCS].fh = docs_open(&vols[DOCS].blocks); vols[DOCS].unit = DOCS_UNIT;
 #ifdef COVER
 	/* make CDEF=-DCOVER, for tests: SYS:Layer, blocks laid over the first volume: LAYR, a count, the block numbers, the blocks */
 	{
