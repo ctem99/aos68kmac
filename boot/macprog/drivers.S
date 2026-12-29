@@ -66,6 +66,16 @@ mp_write:
 	.word	0x7116
 	move.l	mp_oldw, -(%sp)
 	rts
+/* asl.library's filter hook: a1 the AnchorPath, a2 the requester */
+	.globl	mp_aslhook
+	.balign	4
+mp_aslhook:
+	move.l	%a2, -(%sp)
+	move.l	%a1, -(%sp)
+	jsr	requester_filter
+	addq.l	#8, %sp
+	tst.l	%d0
+	rts
 /* at ToExtFS ($3F2): the File Manager's call for a volume of drives.c; a0 the parameter block, d0 a selector, the result back in d0 */
 	.globl	mp_extfs
 	.balign	4

@@ -64,7 +64,7 @@ static void to_latin(const u8 *m, char *out)             /* any Mac name; plain 
 	if (out[0] == '.' && out[1] == '_') out[0] = '_';
 }
 static void cut(char *s, u32 max) { u32 n = len(s), h = hash(s); if (n <= max) return; s[max - 5] = '~'; hex4(s + max - 4, h); }
-static void to_mac(const char *s, u8 *m, u32 max)        /* a Latin 1 name of any length */
+void to_mac(const char *s, u8 *m, u32 max)        /* a Latin 1 name of any length */
 {
 	u32 n, i, e, x; char one[2], o[2];
 	if (!latin_to_mac(s, (char *)m + 1, max)) { m[0] = len((char *)m + 1); return; }
@@ -75,7 +75,7 @@ static void to_mac(const char *s, u8 *m, u32 max)        /* a Latin 1 name of an
 	m[++m[0]] = '#'; hex4((char *)m + 1 + m[0], hash(s)); m[0] += 4;
 	for (i = e; i < n; i++) PUT(s[i]);
 }
-static int mac_eq(const u8 *a, const u8 *b)
+int mac_eq(const u8 *a, const u8 *b)
 {
 	u32 i;
 	if (a[0] != b[0]) return 0;
@@ -393,15 +393,16 @@ static s32 may_write(void)                               /* of the volume: Info 
 	if (!dos(-114, drives[q.drv].root, (u32)id, 0)) return failed();
 	return id[2] == 82 ? 0 : -44;                          /* ID_VALIDATED */
 }
+static char wanted[NAMES]; static u8 wanted_mac[32];
 static void settle(struct note *n);
 static s32 h_create(void)
 {
-	char t[NAMES], full[NAMES]; u32 l, old, fh, i; s32 e; struct note *n; u8 lossy;
+	char t[NAMES], full[NAMES]; u32 l, old, fh, i; s32 e; struct note *n; u8 lossy, whole;
 	if (!(e = walk(q.mac, 0))) return -48;
 	if (e != -43) return e;
 	if ((e = may_write())) return e;
 	if (!q.mac[0] || q.mac[0] > 31) return -37;
-	to_latin(q.mac, full);
+	to_latin(q.mac, full); whole = wanted[0] && mac_eq(q.mac, wanted_mac); if (whole) cpy(full, wanted);
 	for (i = 0; i < 2; i++) {
 		cpy(t, full); cut(t, drives[q.drv].max);
 		if (!(l = dir_lock(q.drv, q.parent))) { failed(); return -120; }
@@ -415,7 +416,7 @@ static s32 h_create(void)
 	}
 	if (e) return e > 0 ? -37 : e;
 	list_forget(q.drv, q.parent);
-	lossy = !mac_plain(q.mac) || !ci_eq(full, q.name);
+	lossy = whole ? !ci_eq(full, q.name) : !mac_plain(q.mac) || !ci_eq(full, q.name);
 	if (!q.wr) {
 		note_drop(q.drv, q.parent, q.name);
 		if ((n = note_of(q.drv, q.parent, q.name, 1))) { L(n->finfo) = L(n->finfo + 4) = 0; n->dirty = n->lossy = lossy; for (i = 0; i <= q.mac[0]; i++) n->real[i] = q.mac[i]; }
@@ -804,6 +805,7 @@ extern u32 mp_extfs[], mp_oldfs; u32 mp_oldfs;
 static u32 hooked, blocks, reqst;
 static const u16 t_NewPtrSysClear[] = { 0xA71E, 0x4E75 }, t_AddDrive[] = { 0xA04E, 0x4E75 }, t_MountVol[] = { 0xA00F, 0x4E75 };
 #define ask(o) (q.op = (o), host_call(serve, 0))
+int drives_ours(u32 vcb) { return vcb && MW(vcb + 76) == FSID; }
 static int ours(u32 vcb) { return vcb && MW(vcb + 76) == FSID; }
 static u32 drive_of(u32 vcb) { return ML(vcb + 72) >> 16 ? MW(vcb + 72) - DRIVE - VOLS : ~0u; }
 static u32 wd_at(u32 n) { u32 t = ML(0x372); n = (n & 0xFFFF) - 0x8001; return n - 2 < MW(t) - 2u && !((n - 2) & 15) && ML(t + n) ? t + n : 0; }
@@ -1066,6 +1068,14 @@ static void trace(u32 pb, u32 sel, s32 e)
 	mlog("fs %x.%x v %x r %d ix %d d %d \"%s\" : %d\n", MW(pb + 6), sel & 0xFF, MW(pb + 22), MW(pb + 24), (s16)MW(pb + 28), ML(pb + 48), n, e);
 }
 #endif
+u32 drives_path(u32 vcb, u32 dir, char *to, u32 max)      /* the drawers down to a directory of one of these volumes, "a/b" */
+{
+	u32 n; to[0] = 0; if (drive_of(vcb) >= MAXD || !path_of(drive_of(vcb), dir, to, max)) { to[0] = 0; return 0; }
+	n = len(to); if (n) to[n - 1] = 0;
+	return 1;
+}
+/* a name typed into AmigaOS' requester that a Mac program can only be told cut: the file that it makes by the cut one gets the whole */
+void drives_want(const char *s) { cpy(wanted, s); to_mac(s, wanted_mac, 31); }
 void drives_gate(struct gate *g)
 {
 	s32 e = 0; u32 sel = g->r[0], pb = g->r[8];

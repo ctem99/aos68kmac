@@ -159,10 +159,11 @@ void saves_gate(struct gate *g)
 	static u32 seen[16][2], at; u32 i, v, f, b, c; struct wrote *w;
 	if ((g->op & 15) == 5) {                                /* 1 SFPutFile, 3 SFPPutFile, 5 StandardPutFile, 7 CustomPutFile */
 		i = MW(g->r[15] + 4);
-		if (i > 7 || !(i & 1) || !(v = vcb_of(DOCS)) || mac_trap(mp_psn, ANS, 0) & 0xFFFF) return;
-		for (i = 0; i < 16; i++) if (seen[i][0] == ML(ANS) && seen[i][1] == ML(ANS + 4)) return;
-		seen[at][0] = ML(ANS); seen[at][1] = ML(ANS + 4); at = (at + 1) & 15;
-		MW(0x214) = -MW(v + 78); ML(0x398) = 2;
+		if (i <= 7 && i & 1 && (v = vcb_of(DOCS)) && !(mac_trap(mp_psn, ANS, 0) & 0xFFFF)) {
+			for (i = 0; i < 16 && !(seen[i][0] == ML(ANS) && seen[i][1] == ML(ANS + 4)); i++) ;
+			if (i == 16) { seen[at][0] = ML(ANS); seen[at][1] = ML(ANS + 4); at = (at + 1) & 15; MW(0x214) = -MW(v + 78); ML(0x398) = 2; }
+		}
+		requester_gate(g);
 		return;
 	}
 	if ((g->op & 15) != 6) mac_stop("a gate word without a meaning");

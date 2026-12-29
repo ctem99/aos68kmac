@@ -11,6 +11,7 @@
  * | documents.c| the volume Documents: its image file, how blocks come into it         | disk.c                                 |       |
  * | saves.c    | what the Mac OS is told and asked about its volumes                | disk.c; gate.c; the Mac's _Pack3, _Write | $15, $16 |
  * | drives.c   | the Amiga's volumes as disks of the Mac OS                          | main.c; the Mac's File Manager; saves.c, shell.c | $9x |
+ * | requester.c| AmigaOS' file requester for the Mac's open and save dialogs         | saves.c's gate before _Pack3; the processes of its own |  |
  * | screen.c   | the Amiga's screen and window, the picture drawn on it             | main.c, adb.c                          |       |
  * | video.c    | the display as the Mac has it: declaration ROM, driver, colours    | rom.c; the Mac's Device Manager        | $2x   |
  * | changes.c  | what of the picture has changed since the last look                | screen.c                               |       |
@@ -143,6 +144,10 @@ extern u32 disk_ref;                                     /* the driver's referen
 /* drives.c: the Amiga's volumes as disks of the Mac OS, drives DRIVE + VOLS and on. In the Mac task: new ones mounted, those that are gone let go of */
 extern const struct part drives_part;
 void drives_idle(void), drives_gate(struct gate *g);
+#define NAMES_MAX 108                                    /* a name of AmigaOS' with its 0 */
+/* requester.c: before the Mac's _Pack3; 1: AmigaOS' file requester has answered, the gate goes back to the program */
+extern const struct part requester_part;
+int requester_gate(struct gate *g);
 /* documents.c: the image Documents, 0 or its file */
 u32 docs_open(u32 *blocks);
 u32 docs_free(void);                                     /* what is free on the system's disk, in blocks of 512 bytes; makes the drawer KEPT */
