@@ -61,6 +61,7 @@
 #include "../../autocfg.h"
 #include "../../boards.h"
 #include "../../drives.h"
+#include "../../partunit.h"
 #include "../../kickfile/kickfile.h"
 #include "../../drives/hfscat.h"
 #include "../../cd32/akiko.h"
@@ -2932,7 +2933,7 @@ struct BootNode *bn;
         dev  = (UBYTE *)((ULONG)fssm->fssm_Device * 4);
         env  = (struct DosEnvec *)((ULONG)fssm->fssm_Environ * 4);
         if (!dev || !env || Strnicmp(dev + 1,"macscsi.device",14) || dev[0] < 14 || dev[0] > 15 ||
-            env->de_SizeBlock != 128 || fssm->fssm_Unit > 6)
+            env->de_SizeBlock != 128 || (fssm->fssm_Unit > 6 && fssm->fssm_Unit < PU_FIRST))
             continue;
         spc    = env->de_Surfaces * env->de_BlocksPerTrack;
         *unit  = fssm->fssm_Unit;
