@@ -162,6 +162,31 @@ Long moves against word moves, HWProbe SPEED SCSI:
 | host clock (a loaded host, runs alternated), CMD_READ | 630-756 KB/s | 1091-1339 KB/s |
 | host clock (the same), CMD_WRITE | 660-951 KB/s | 1087-1172 KB/s |
 
+## Partition units
+
+Unit of macscsi.device that shows blocks of a drive as a disk of its own, block 0 the first of them (cart/scsi.c part_unit, partunit.h).
+
+| Subject | Data |
+|---|---|
+| Use | AmigaDOS partition (AOS31_FFS entry of the partition map) that ends past the first 4 GB of its drive; the drive has up to 2 TB |
+| Reason | FFS of Kickstart 3.1: byte offsets from the start of the unit, 32 bits |
+| Unit number | n x 100 + SCSI ID, n from 1 on in the order of the partition map: 100, 200 (ID 0), 103 (ID 3) |
+| Mount entry | LowCyl 0, HighCyl from the partition's size; device name DHn as for any other partition |
+| Partition that ends within the first 4 GB | the drive's unit (0-6), LowCyl = its place, as before |
+| Size of an FFS partition | up to 4 GB |
+| Partition map | unchanged: places on the drive |
+| Commands | CMD_READ, CMD_WRITE, TD_READ64, TD_WRITE64: offsets from the partition's start; a request that leaves the partition: error 26, nothing moved. TD_GETGEOMETRY: 512-byte blocks of the partition. Medium state, change interrupts, write protection: the drive's |
+| HD_SCSICMD | error -3: SCSI commands address the whole drive (units 0-6) |
+| Disk image files, Kickstart files and system folders on such a partition | read and written through its unit |
+| Other filesystems | 64-bit commands on the drive's unit (0-6), on an image file's unit (16-19) and on a partition unit |
+
+Commands of macscsi.device alone (partunit.h), in 512-byte blocks:
+
+| Command | Unit | Function |
+|---|---|---|
+| $8001 PU_MAKE | 0-6 | unit of the io_Length blocks from block io_Offset on; its number in io_Actual. The same place: the same unit. Error -4: blocks not on the drive, or no whole blocks of it |
+| $8002 PU_PLACE | partition unit | first block on the drive in io_Actual, number of blocks in io_Length |
+
 ## 512-byte blocks on drives with larger blocks
 
 Blocks: 512 bytes in the AmigaDOS partitions of the installer CD, 2048 bytes on the CD-ROM drive. macscsi.device (cart/scsi.c rw512) serves such
