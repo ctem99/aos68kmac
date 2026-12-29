@@ -221,7 +221,7 @@ void shell_show(void)
 	lc(IntuitionBase, -252, 0, 0, 0, 0, (u32)mac_window->WScreen, 0, 0, 0);
 	lc(IntuitionBase, -450, 0, 0, 0, 0, (u32)mac_window, 0, 0, 0);
 }
-static int window(void)                      /* has the running Mac program a window that is seen? WindowList; WindowRecord: visible 110, nextWindow 144 */
+int shell_window(void)                      /* has the running Mac program a window that is seen? WindowList; WindowRecord: visible 110, nextWindow 144 */
 {
 	u32 w = L(mp_low + 0x9D6), i;
 	for (i = 0; i < 32 && !(w & 1) && w - ram_base < ram_size - 156; i++, w = L(w + 144)) if (B(w + 110)) return 1;
@@ -263,7 +263,7 @@ static void shell_tick(u32 n)
 		exec(-378, 0, 0, 0, (u32)h);
 	}
 	if (!opened) since = n;                    /* a requester of the Workbench's comes first, one that belongs to the Mac's screen after it is shown */
-	else if (!shown && !req && (window() || idle > 6 || n - since > 1200)) { mlog("shell: shown, %s, Ticks %d\n", window() ? "a window" : "no window", L(mp_low + 0x16A)); shell_show(); }
+	else if (!shown && !req && (shell_window() || idle > 6 || n - since > 1200)) { mlog("shell: shown, %s, Ticks %d\n", shell_window() ? "a window" : "no window", L(mp_low + 0x16A)); shell_show(); }
 	if (req) { if ((s32)lc(IntuitionBase, -600, 0, 0, 0, 0, (u32)req, 0, 0, 0) != -2) { lc(IntuitionBase, -372, 0, 0, 0, 0, (u32)req, 0, 0, 0); req = 0; say_out++; } }
 	else if (say_in != say_out && (shown || !opened)) {
 		struct say *s = &says[say_out & 7]; static struct EasyStruct e = { sizeof e, 0, (UBYTE *)TITLE, 0, (UBYTE *)"OK" };

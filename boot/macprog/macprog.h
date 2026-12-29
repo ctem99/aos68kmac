@@ -171,6 +171,7 @@ void screen_now(void);                                   /* a gate: what has cha
 /* shell.c; the screen is opened behind the others: shell.c brings it to the front with the first Mac window */
 u32 shell_unit(u32 i);                                   /* the unit of macscsi.device that file i lies on, after shell_part.open, which comes first; NO_UNIT: none */
 void shell_lay(u32 v, u32 b, u32 n, u32 to);             /* disk.c has read n blocks of volume v from block b */
+int shell_window(void);                                  /* the running Mac program has a window that is seen */
 void shell_show(void);                                   /* the Mac's screen to the front */
 /* extensions.c, extlist.c: which files of the System Folder the Mac OS loads at its start */
 extern volatile u8 mp_ext; extern u32 ext_back; extern u16 mp_finfo[], mp_dead[]; extern u32 ext_dead;

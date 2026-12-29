@@ -88,9 +88,10 @@ void ext_gate(struct gate *g)
 	u32 pb = g->r[8], type = ML(pb + 32), nm = ML(pb + 18); struct ext *e; s32 i; u8 name[32]; char l[64];
 	if (g->op & 15) mac_end(E_ERROR, ext_dead);
 	g->pc = ext_back;
-	/* its start code alone: a2 is 0, in its first pass, for writing systems alone, 'scri'; an extension that looks through the folders is not answered otherwise */
 	if (!vectors[0]) for (i = 0; i < 4; i++) vectors[i] = L(mp_low + 8 + i * 4);
-	if (up || off || (g->r[10] && g->r[10] != 0x73637269)) return;
+	/* the start code alone, whose parameter block lies 400 bytes below a5 (7.6.1: 'boot' 3, $E50); a2 is 0, in its first pass, for writing systems alone, 'scri'. An extension that looks through
+	 * the folders gets the true answer */
+	if (up || off || pb != g->r[13] - 400) return;
 	if (g->r[0] & 0xFFFF) {                                       /* the end of a folder */
 		if (m.state == 1) { m.state = 2; host_call(mark, 0); }
 		return;
@@ -112,15 +113,19 @@ void ext_up(void) { up = 1; mp_ext = 0; mlog("extensions: %d loaded, system heap
 int ext_shift(void) { return off || held; }
 static void ext_tick(u32 n)
 {
-	static u32 at, asked; u32 w = trap_n[7];
+	static u32 at, asked, first; u32 w = trap_n[7];
 	now = n;
 	if (up) { if (!seen) { seen = 1; m.state = 0; mark(0); } return; }
 	held = shift() != 0;
 	if (disk_n != last_disk || count != at) { last_disk = disk_n; at = count; since = n; last_wait = w; return; }
 	if (w - last_wait > 120 && n - since > 150) {
-		since = n; last_wait = w; if (asked == count + 1) return;
-		asked = count + 1; mlog("extensions: it asks: its picture to the front\n"); shell_show(); return;
-	}        /* it asks something: its picture to the front */
+		since = n; last_wait = w;
+		if (asked == count + 1) {            /* on the public screen there are the Mac's windows alone: what it has drawn elsewhere, nobody sees */
+			if (win_on && !shell_window() && n - first > 20 * 60 && m.state == 1) mac_stop("It waits for an answer, without a window");
+			return;
+		}
+		asked = count + 1; first = n; mlog("extensions: it asks: its picture to the front\n"); shell_show(); return;                       /* it asks something: its picture to the front */
+	}
 	if (n - since > STILL && m.state == 1) mac_stop("Its start stands still");
 }
 static void ext_close(void)
