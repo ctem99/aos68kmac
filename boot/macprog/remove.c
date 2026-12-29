@@ -1,5 +1,5 @@
 /* OpenMacProgram REMOVE [ALL]: takes Macintosh Software Support off the system that runs, as it came by the extra (install.py):
- * the line of MacProgramNames in S:User-Startup, the files of the support and what it has kept (KEPT, ENVARC:). The volume Documents holds the user's own
+ * the line of MacProgramNames in S:User-Startup, the files of the support and what it has kept (KEPT, ENVARC:Macintosh). The volume Documents holds the user's own
  * files: it stays, with its journal and its mount entry, and is named, unless ALL is given. In the place of the program comes the one that says what is
  * missing (missing.c), which L:MacFileSystem's icons need; without that handler nothing.
  * The program itself goes last: after a failure it is there for another run.
@@ -92,7 +92,8 @@ static void layers(void)
 
 s32 mac_remove(void *sys, void *dos, int all)
 {
-	static const char *const files[] = { LINE, "ENVARC:MacintoshSystem", "ENV:MacintoshSystem", KEPT "/ParameterRAM" };
+	static const char *const files[] = { LINE, "ENVARC:Macintosh/System", "ENVARC:Macintosh/Screen", "ENVARC:Macintosh", "ENV:Macintosh/System", "ENV:Macintosh/Screen", "ENV:Macintosh",
+		KEPT "/ParameterRAM" };
 	static const char *const docs[] = { KEPT "/Documents", KEPT "/Documents.new", KEPT "/Documents.journal", "SYS:Devs/DOSDrivers/DOC0", "SYS:Devs/DOSDrivers/DOC0.info", KEPT };
 	u32 i, busy, *win; int stays;
 	sysb = sys; dosb = dos; rc = 0;

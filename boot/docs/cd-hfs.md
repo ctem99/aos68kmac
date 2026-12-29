@@ -383,6 +383,7 @@ that name exists. The volume is not written for it. Code: macfs/icons.c; name an
 
 - The system's drawer icon is read by a process of its own (macfs/handler.c drawer_main), at the first listing with a drawer and again at a listing more than 5 s after that. The packets that
   need it wait; all others are served.
+- C:OpenMacProgram: the extra Macintosh Software Support (macintosh-software.md). Without it cdfs/install.py puts a program there that names the extra as not installed (macprog/missing.c).
 - Family: ICN# with its mask; colours from icl8, else icl4. Compressed resources ('dcmp'): method 3 is read, another counts as not there.
 - Programs of a volume: read from the catalog file as a whole when the first document's icon is opened, once for each mount.
 - An icon file that is written, copied or renamed to the name takes the place of the made one; deleted, the made one is back. Deleting the made one, its date, comment and
@@ -410,7 +411,7 @@ Time under qemu -icount shift=5,sleep=off, AOS_DISK_NS=30000, 2026-12-29, a draw
 
 ### Names of Mac programs in the Shell
 
-macprog/hook.c, out/MacProgramNames (`make macprog`), run once from the startup: LoadSeg of dos.library is led through it by exec's SetFunction. A second start changes nothing.
+macprog/hook.c, out/macprog/MacProgramNames (`make macprog`), run once from the startup: LoadSeg of dos.library is led through it by exec's SetFunction. A second start changes nothing.
 
 | Step | Data |
 |---|---|

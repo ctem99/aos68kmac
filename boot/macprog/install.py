@@ -5,7 +5,7 @@
   S/User-Startup          the line "C:MacProgramNames" (added once)
   Devs/DOSDrivers/DOC0    the mount entry of DOC0:, the volume Documents (documents.c), + .info: the volume's own PIPE.info without its tool type ACTIVATE,
                           left out without one
-L/MacFileSystem has to be there (../cdfs/install.py). What the programs keep is made by themselves: SYS:Macintosh, ENVARC:MacintoshSystem. The way back:
+L/MacFileSystem has to be there (../cdfs/install.py). What the programs keep is made by themselves: SYS:Macintosh, ENVARC:Macintosh. The way back:
 OpenMacProgram REMOVE on the system itself (remove.c).
 Written in this process through amitools' Python modules (../amivol.py).
 Usage: python3 -I macprog/install.py work/test.hdf"""
