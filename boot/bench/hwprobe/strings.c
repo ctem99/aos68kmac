@@ -2027,6 +2027,8 @@ const char *const str_tab[S__COUNT] = {
 	[S_DX_S_LINK] = "on the Wi-Fi link", [S_DX_SL_DROP] = "Wi-Fi link: bytes received while unit 0 was closed",
 	[S_DX_RENDER_CUR] = "Render rate in effect (3: 2 of 3, 5: 2 of 5)",
 	[S_DX_NTSC] = "Agnus NTSC",
+	[S_DX_DCACHE] = "disk cache: on, bytes held, reads, reads without a command, READs, blocks read ahead, given back, dropped",
+	[S_SPI_S_CACHED] = "512-byte reads from the disk cache",
 	[S_DX_ESP_CLK] = "53C96 clock: VIA clocks measured, kHz, registers 9, 5, 12",
 	[S_SC_CLOCK] = "53C96 clock: %u kHz, by %u VIA clocks (%u us) for 655360 of its own\n",
 	[S_SC_CLOCK0] = "53C96 clock: not measured (%u VIA clocks for 655360 of its own); set as the Macintosh ROM sets it\n",
@@ -2272,6 +2274,7 @@ const unsigned short dx_label[D_COUNT] = {
 	[D_NTSC] = S_DX_NTSC,
 	[D_ADB_LOST] = S_DX_ADB_LOST, [D_ADB_DROP] = S_DX_ADB_DROP,
 	[D_ESP_CLK] = S_DX_ESP_CLK,
+	[D_DCACHE] = S_DX_DCACHE,
 };
 
 /* custom register names by offset / 2 (hardware/custom.h) */

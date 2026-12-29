@@ -1,6 +1,6 @@
 # Memory: layout and Memory Options
 
-Memory layout in the Mac's RAM, MMU tables, ColdReboot, RAM use by part, Memory Options page (fast RAM limit, chip RAM size, 24-bit addressing).
+Memory layout in the Mac's RAM, MMU tables, ColdReboot, RAM use by part, Memory Options page (fast RAM limit, chip RAM size, Disk Cache, 24-bit addressing).
 Index: ../README.md.
 
 ## Memory layout
@@ -569,6 +569,9 @@ Chip RAM (cycle gadget below the list; HWINFO[17] bits 29-31, settings block [14
 | Test build | `make S2FLAGS=-DMMCHIP=<bytes>`; on the -kernel bench `-append chipram=<MB>` |
 
 Picasso96 Memory (cycle gadget on the same page): p96.md "Picasso96 Memory".
+
+Disk Cache (cycle gadget on the same page; On, Off): devices.md "Disk cache". HWX[7] bit 9, settings block [53] bit 9, 1 off; 0 in blocks written before
+the setting. No Automatic. In effect from the next ColdReboot on.
 
 ### Chip RAM above 2 MB: results
 

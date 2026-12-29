@@ -68,7 +68,7 @@
  * Early Startup Control's file picker search choices ('PICK', cart/bootmenu/bootmenu.c PickRecord;
  * their own sum; also kept in the handoff page at $F7F700); from version 4 also [51] the profile it
  * was set from (Set As Default: 0 Automatic, 1-8 a profile; $FF none) and [52] ~[51]; [53] the
- * RAM layout's word as HWX[7] (bits 0-2 Picasso96 memory, bit 8 24-bit addressing; memmap.h) and [54]
+ * RAM layout's word as HWX[7] (bits 0-2 Picasso96 memory, bit 8 24-bit addressing, bit 9 Disk Cache off; memmap.h) and [54]
  * ~[53]; from version 7 also [55] the settings record's length in bytes (512: this block, all of it;
  * magic, version and length as in the report formats, report.h) and [56] ~[55]; version 8 has the layout of version 7,
  * [9] bit 21 (the Wi-Fi link; in versions 1-7 it is 0) and [40] the link's peer as HWINFO[49] with [41] ~[40] (a block
