@@ -875,7 +875,7 @@ static u8 cop_jc;                            /* frames in which one can be expec
 static u16 cop_kl;                           /* cop_keep has made the moves above this line in this frame: the CPU has written since */
 static u8 cop_at_c;                          /* the place on its line of the move that set COPER last (cop_ln) */
 #define COP_JN 8
-static __attribute__((noinline, optimize("Os"))) void cop_del(int i) { for (cop_sn--; i < cop_sn; i++) cop_s[i] = cop_s[i + 1]; }
+static __attribute__((noinline, optimize("Os"))) void cop_del(int i) { if (i < cop_sn) for (cop_sn--; i < cop_sn; i++) cop_s[i] = cop_s[i + 1]; }
 static __attribute__((noinline, optimize("Os"))) void cop_ins(int i, const struct cop_s *s)
 {
 	int k = cop_sn < CJ_N ? cop_sn++ : CJ_N - 1;
