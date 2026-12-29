@@ -55,7 +55,7 @@ Extra MacPrograms (install.md "Extras"). Source: ../macprog/. Icons and names of
 
 - The program of a document: a running one with the document's creator, the volume's desktop database, the programs of the volume; for texts and pictures without one, SimpleText or TeachText (creator ttxt).
 - All Mac programs run in one Mac OS. The first one starts it, the last one ends it. Extensions of the System Folder are not loaded.
-- Display: a screen of its own, behind the Workbench until the program shows a window. Changing the screen: as for any screen (Left Amiga M).
+- Display: a screen of its own, behind the Workbench until the program shows a window. Control Tab: from the Mac's screen to the Workbench and back.
 
 | Screen | Data |
 |---|---|
@@ -69,6 +69,13 @@ Extra MacPrograms (install.md "Extras"). Source: ../macprog/. Icons and names of
 |---|---|
 | Documents | kept in the file SYS:Macintosh/Documents, an HFS volume of a quarter of the free space, 1 to 16 MB, made at the first start. The first save dialog of each program opens on it. On the Workbench as the volume Documents (DOC0:), read and written, while no Mac program runs |
 | any other Mac volume | nothing: the change goes into a file of its own, SYS:Macintosh/Changes-<number>, and is seen by Mac programs alone. A message says so at the first save |
+
+| Volume Documents | Data |
+|---|---|
+| While a Mac OS runs | not on the Workbench (DOC0:); back after its end |
+| Copy of the image SYS:Macintosh/Documents | refused by AmigaOS while DOC0: has it open |
+| Text files | line ends of the Mac (CR) |
+| Files being made in SYS:Macintosh: first start, first change on a Mac volume, a file of changes grown beyond its room | a machine switched off in these seconds can leave the Amiga volume not validated at the next start, as with any program that makes a file on the Fast File System. Saving a document makes no file there |
 
 Never written: hard drive partitions, CDs and image files of Mac volumes, the System Folder in use included; the Mac's parameter RAM.
 
@@ -90,7 +97,7 @@ Never written: hard drive partitions, CDs and image files of Mac volumes, the Sy
 |---|---|
 | `OpenMacProgram [<file>...]` | opens programs and documents; without a file: the choice of the Mac OS |
 | `OpenMacProgram COPY <file> <to>` | writes a Mac file with both forks as a MacBinary file |
-| `OpenMacProgram DISCARDCHANGES` | deletes the files Changes-<number> |
+| `OpenMacProgram DISCARDCHANGES` | deletes the changes of the Mac volumes (Changes-<number>); the volume Documents stays |
 | `OpenMacProgram REMOVE [ALL]` | takes the extra off the running system, as in the table above. Refused while a Mac program runs. Return code 5: the volume Documents stays, with its path in the output |
 | `MacProgramNames` | run once by S:User-Startup |
 
