@@ -11,7 +11,8 @@ without a drive or volume opens as an empty drive, so its entry stays empty and 
 Handler: L:MacFileSystem (macfs/, built by "make macfs"; --handler names another build's file): ISO 9660
 with Rock Ridge and Joliet, HFS and HFS+. Its back ends for HFS+ and ISO 9660 are load files of their own,
 L:MacFileSystem.hfsplus and L:MacFileSystem.iso, which the handler loads while such a volume is mounted
-(macfs/becalls.h); they are taken from beside the handler's file. Options in the Control field (macfs/macfs.h):
+(macfs/becalls.h); they are taken from beside the handler's file. C:OpenMacProgram, which the icons of Mac programs name, is put there where the
+volume has none: a program that says what is missing (macprog/missing.c, NoMacProgram in the drawer macprog beside the handler's). Options in the Control field (macfs/macfs.h):
   CD0:        unit 7, "LOWER" (plain ISO 9660 names in lower case; ISO 9660 before HFS on a hybrid disc)
   MAC0..MAC3: units 8..11, "HFSFIRST"; with --write "HFSFIRST WRITE": HFS volumes take writes
 Without --write every HFS volume is read only.
@@ -33,6 +34,7 @@ import amivol, hostpaths
 AMICDROM_LHA = os.environ.get('AMICDROM_LHA', hostpaths.AMINET + 'AmiCDROM-1.15.lha')
 HANDLER = os.path.join(os.path.dirname(HERE), 'out', 'macfs', 'MacFileSystem')
 BACK_ENDS = ('.hfsplus', '.iso')      # L:MacFileSystem.hfsplus, L:MacFileSystem.iso: the handler's file name and these
+OPENER = 'C/OpenMacProgram'           # what the icons of Mac programs name (macfs/icons.c): without the extra Macintosh Software Support a program that says so (macprog/missing.c)
 WRITER = '.hfspluswrite'              # L:MacFileSystem.hfspluswrite, the HFS+ back end that also writes: install_hfsplus_write
 
 def amicdrom(unit, opts):
@@ -74,6 +76,10 @@ def install(vol, handler=HANDLER, write=False, old=False):
         put(open(handler, 'rb').read(), 'L/MacFileSystem')
         for s in BACK_ENDS:
             put(open(handler + s, 'rb').read(), 'L/MacFileSystem' + s)
+        if not vol.exists(OPENER):
+            missing = os.path.join(os.path.dirname(os.path.dirname(handler)), 'macprog', 'NoMacProgram')
+            if not os.path.exists(missing): raise amivol.VolError('Not found: %s (make macprog)' % missing)
+            with open(missing, 'rb') as f: put(f.read(), OPENER)
         if vol.exists('L/MacFileSystem' + WRITER): install_hfsplus_write(vol, handler + WRITER)      # of one build with the handler
         mac = 'HFSFIRST WRITE' if write else 'HFSFIRST'
         entries = [('CD0', macfs(7, 'LOWER'))] + [('MAC%d' % k, macfs(8 + k, mac)) for k in range(4)]

@@ -2,7 +2,7 @@
  * on it: into a screen of a graphics card by Picasso96, into the bitplanes of a chip set screen by the CPU.
  * The Mac does not draw into the card's memory itself: Picasso96 gives its address only under a lock, moves the bit map between two locks, and
  * switches no screen while one is held (Picasso96API autodoc, "bitmaps").
- * ENV:MacPrograms/Screen, "WIDTHxHEIGHT" or "WIDTHxHEIGHTxBITS" (1, 2, 4 or 8 bits; 0x0: the Workbench's size): another size, fewer or more colours */
+ * ENV:Macintosh/Screen, "WIDTHxHEIGHT" or "WIDTHxHEIGHTxBITS" (1, 2, 4 or 8 bits; 0x0: the Workbench's size): another size, fewer or more colours */
 #include <exec/types.h>
 #include <intuition/intuition.h>
 #include <intuition/intuitionbase.h>
@@ -42,7 +42,7 @@ static u32 num(const char **s) { u32 v = 0; while (**s >= '0' && **s <= '9') v =
 static u32 p96_id(u32 i, u32 what) { return lc(P96, -84, i, what, 0, 0, 0, 0, 0, 0); }                 /* p96GetModeIDAttr: 0 width, 1 height, 2 depth, 6 a card's */
 static const char *screen_open(const struct args *a)
 {
-	char v[32]; const char *s = v; struct Screen *wb; u32 own, w = 0, h = 0, bits = 0, wid = NOID, card = 0, wbh = 0, var[11] = { 0, (u32)"MacPrograms/Screen", (u32)v, 31 };
+	char v[32]; const char *s = v; struct Screen *wb; u32 own, w = 0, h = 0, bits = 0, wid = NOID, card = 0, wbh = 0, var[11] = { 0, (u32)"Macintosh/Screen", (u32)v, 31 };
 	(void)a;
 	if (!IntuitionBase || !GfxBase) return "";
 	if ((s32)lcr(DOSBase, -906, var) > 0) { w = num(&s); h = num(&s); bits = num(&s); }                              /* GetVar */

@@ -1,7 +1,7 @@
 /* This program's host process: a Mac OS in a task of its own beside AmigaOS's programs. The Mac's code runs on the CPU as it is, in user
  * mode (trap.c); this process does what needs AmigaOS. Here: the start, the memory, the two tasks, the tick, the end, the log; the rest is in the parts (macprog.h).
  * Usage: OpenMacProgram FILE ...: programs and documents of the Mac volumes, from the Shell or an icon; for tests alone or before them UNIT [SECONDS [UNIT2 [KEEP]]]:
- * the units of macscsi.device that hold the Mac volumes. OpenMacProgram COPY FILE TO: copy.c, without the Mac OS. OpenMacProgram DISCARDCHANGES: what Mac
+ * the units of macscsi.device that hold the Mac volumes. OpenMacProgram COPY FILE TO: copy.c, without the Mac OS; so is OpenMacProgram REMOVE [ALL]: remove.c. OpenMacProgram DISCARDCHANGES: what Mac
  * programs have changed on Mac volumes is thrown away (disk.c).
  * Ends: by the last program (shell.c), Ctrl-C, Ctrl Amiga Esc (input.c), the Mac's shutting down, restart or system error (gate.c), a fault that comes back (trap.c). */
 #include <exec/types.h>
@@ -133,7 +133,7 @@ static void parse_end(void)
 /* two pieces of memory: the Mac's RAM from a multiple of 256 KB with the picture at its end and its low memory; the ROM's copy, the chips' cells, the map's tables.
  * The Mac's RAM is 16 MB, 8 or 4, the most that leaves AmigaOS SPARE */
 #define SPARE 0x200000
-#define MEM2  (ROM_SIZE + IO_SIZE / 2 + 0x3000 + 0x1000)
+#define MEM2  (ROM_SIZE + IO_SIZE / 2 + TAB_SIZE + 0x3000 + 0x1000)
 static const char *memory(void)
 {
 	static const char few[] = "There is not enough free memory: more than 5 MB are needed, 4 MB of it in one piece.";
@@ -145,7 +145,7 @@ static const char *memory(void)
 	}
 	if (!mem) return few;
 	ram_base = (mem + 0x3FFFF) & ~0x3FFFFu; ram_blocks = ram_size >> 18; top = ram_base + ram_size;
-	mp_low = top; rom_copy = (mem2 + 0xFFF) & ~0xFFFu; io_cells = rom_copy + ROM_SIZE; tab_mem = io_cells + IO_SIZE / 2; rom_spare = tab_mem + 0x2000;
+	mp_low = top; rom_copy = (mem2 + 0xFFF) & ~0xFFFu; io_cells = rom_copy + ROM_SIZE; tab_mem = io_cells + IO_SIZE / 2; rom_spare = tab_mem + TAB_SIZE;
 	ram_size -= pic; fb_base = ram_base + ram_size;
 	for (i = 0; i < ROM_SIZE; i += 4) L(rom_copy + i) = L(rom_from + i);
 	if (!rom_prepare() || !map_make()) return "This Macintosh ROM or this processor's address map is not known.";
@@ -214,9 +214,11 @@ const char *error_name(u32 n)      /* the names of Inside Macintosh: Operating S
 		n == 28 ? "Stack overflow" : n == 41 ? "Finder not found" : n == 100 ? "Can't mount the startup volume" : "";
 }
 s32 mac_copy(void *sys, void *dosb, const char *from, const char *to);        /* copy.c */
+s32 mac_remove(void *sys, void *dosb, int all);                               /* remove.c */
+static int word(const char *s, const char *w) { while (*w && *s == *w) { s++; w++; } return *s == *w; }
 int mp_main(const char *arg, u32 len)
 {
-	u32 i, avail; const char *no = 0; struct args a;
+	u32 i, avail; s32 rc = 0; const char *no = 0; struct args a;
 	(void)len;
 	SysBase = *(void **)4;
 	me = (struct Task *)FindTask(0);
@@ -228,6 +230,11 @@ int mp_main(const char *arg, u32 len)
 	if (!wbmsg && a.files && a.files[0] && a.files[1] && a.files[2] && !a.files[3] && L(a.files[0]) == 0x434F5059 && !a.files[0][4]) {      /* COPY file file */
 		i = mac_copy(SysBase, DOSBase, a.files[1], a.files[2]);
 		if (i) { dos(-474, i, (u32)"COPY", 0); no = ""; }                /* PrintFault */
+		parse_end();
+		goto libs;
+	}
+	if (!wbmsg && a.files && a.files[0] && word(a.files[0], "REMOVE") && (!a.files[1] || (word(a.files[1], "ALL") && !a.files[2]))) {      /* REMOVE [ALL] */
+		rc = mac_remove(SysBase, DOSBase, a.files[1] != 0); no = "";
 		parse_end();
 		goto libs;
 	}
@@ -243,6 +250,7 @@ int mp_main(const char *arg, u32 len)
 #ifdef SHARE
 		share_start();
 #endif
+		trap_open();
 		task();
 		run(a.secs);
 		mlog("vars: low %x regs %x ring %x fb %x\n", mp_low, (u32)mp_regs, (u32)mp_ring, fb_base);
@@ -250,6 +258,7 @@ int mp_main(const char *arg, u32 len)
 		exec(-288, 0, 0, 0, (u32)ct);
 #endif
 		exec(-288, 0, 0, 0, MT);           /* RemTask: it is not running, so the system's map is in place */
+		trap_close();
 	}
 	for (i = PARTS; i--;) if (parts[i]->close) parts[i]->close();
 	if (timer) exec(-450, 0, 0, 0, (u32)tr);
@@ -270,5 +279,5 @@ libs:	mlog("program ended; free memory %d, before %d\n", exec(-216, 0, 0, 0, 0),
 	if (IntuitionBase) exec(-414, 0, 0, 0, (u32)IntuitionBase);
 	if (DOSBase) exec(-414, 0, 0, 0, (u32)DOSBase);
 	if (wbmsg) { exec(-132, 0, 0, 0, 0); exec(-378, 0, 0, 0, wbmsg); }                               /* Forbid, ReplyMsg: the program's memory goes with it */
-	return no && *no ? 20 : 0;
+	return no && *no ? 20 : rc;
 }

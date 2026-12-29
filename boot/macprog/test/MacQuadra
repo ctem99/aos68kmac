@@ -1,0 +1,13 @@
+; The Macintosh support on a real 68040: everything into S:MacQuadra.txt. Execute S:MacQuadra
+Stack 65536
+FailAt 30
+Echo >S:MacQuadra.txt "Part 1: MacProgramCheck"
+C:MacProgramCheck S:MacProgramCheck.txt
+Type >>S:MacQuadra.txt S:MacProgramCheck.txt
+Echo >>S:MacQuadra.txt "Part 2: a Mac OS for 40 seconds"
+Echo "The next part starts a Mac OS for 40 seconds."
+C:OpenMacProgram 2 40
+C:HWProbe RAMLOG
+Type >>S:MacQuadra.txt S:Probe/RAMLog.txt
+Echo >>S:MacQuadra.txt "The end of S:MacQuadra"
+Echo "Done. S:MacQuadra.txt holds everything."

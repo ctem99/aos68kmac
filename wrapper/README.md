@@ -108,7 +108,7 @@ Both files: the same bytes on a BlueSCSI and in qemu. SCSI ID in the file name: 
   BlueSCSI (boot/docs/floppy.md "Disks at startup"). Without the floppy disk: insert-disk picture; with an empty formatted partition (Work): AmigaDOS
   Shell.
 - Compatibility: extras for each volume with a startup (S/Startup-Sequence), or for all of them (`All Volumes`). Essential extras: always installed.
-  Recommended extras (*): preselected. Installed extras and missing requirements are determined from the files of the volume. Shown for an extra: contents,
+  Recommended extras (*): preselected, Macintosh Software Support (boot/docs/macintosh-software.md) among them. Installed extras and missing requirements are determined from the files of the volume. Shown for an extra: contents,
   requirements, the reason why it cannot be chosen.
 - Kickstarts: files for Devs/Kickstarts (`--kickstarts` below), with what is read from each. They form the extra Kickstart Files.
 - Floppies and CD: floppy images and one CD image (`--media` below), with what is read from each. `Up` and `Down` set the order of the floppy disks; the
@@ -358,7 +358,7 @@ One image file, default HD00_512.hda (BlueSCSI name for SCSI ID 0, LUN 0, 512-by
 |---|---|
 | Macintosh part | Apple partition map, Mac driver, HFS boot volume |
 | Payload | loader, cartridge, ROM |
-| AmigaOS partition | copy of the Workbench volume; ShutDown, Floppy, LoadRecords, MacFileSystem with its DOSDrivers entries; with `--p96` Picasso96 2.0 and Mac.card |
+| AmigaOS partition | copy of the Workbench volume; ShutDown, Floppy, LoadRecords, MacFileSystem with its DOSDrivers entries and the C:OpenMacProgram that names Macintosh Software Support as not installed; with `--p96` Picasso96 2.0 and Mac.card |
 | Work | empty partition; with a size given |
 
 | Exit status | Meaning |

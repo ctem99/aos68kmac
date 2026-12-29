@@ -24,7 +24,7 @@ void video_declaration(void)
 	d0 = dp = dbuf;
 	btype = at_(); w_(1); w_(0); w_(0); w_(0);
 	bname = at_(); st("Amiga Display");
-	vend = at_(); st("aos68kmac");
+	vend = at_(); st("Amiga");
 	vinf = at_(); of(1, vend); end_();
 	board = at_(); of(1, btype); of(2, bname); rs(0x20, 0x4D52); of(0x24, vinf); end_();
 	vtype = at_(); w_(3); w_(1); w_(1); w_(0x4D52);

@@ -8,7 +8,7 @@ AmigaOS port for 68k Macintosh computers. Prerelease of version 0.1, state of de
 | Contents | image tool `wrapper.py` with its window; the port's compiled parts |
 | Output | preinstalled hard drives, installer CDs, block copies of disks, Kickstart files |
 | Input | files supplied by the user |
-| Not contained | Kickstart, Workbench, Picasso96, Mac ROM and AROS files |
+| Not contained | Kickstart, Workbench, Picasso96, Mac ROM, Mac OS and AROS files |
 | Pending for version 0.1 | Macintosh SE/30; one startup disk and one installer CD for both machines |
 
 ## Functions
@@ -25,7 +25,7 @@ Extent of each function: README.md "Functions".
 | File systems | HFS, HFS+, HFSX, ISO 9660, folder disks, system folders, shared folder of the BlueSCSI |
 | Input | ADB keyboard, mouse and game pads; joystick layer on the keyboard |
 | Connections | serial ports, MIDI, Kermit, ImageWriter II; built-in Ethernet, Wi-Fi of the BlueSCSI, PPP and SLIP by modem, AmiTCP/IP |
-| Programs | WHDLoad, save states, CD32 discs |
+| Programs | WHDLoad, save states, CD32 discs; programs for the 68k Mac OS (extra Macintosh Software Support, with a Mac OS 7.6.1 of the user) |
 | Settings | Early Startup Control, profiles, extras chosen per partition |
 | Diagnostics | HWProbe, Full Check, hardware test, crash records, status overlay |
 
@@ -90,6 +90,17 @@ At least 8 MB of RAM; no disk in the Mac's floppy drive at startup. Order of the
 
 Pending on the Quadra 800: HWProbe (speed, display, cache coherency, FPU, SCSI pseudo-DMA, sound chip, interrupt button), hardware test.
 Limits: README.md "Limits".
+
+## Macintosh Software Support
+
+| Subject | Data |
+|---|---|
+| Requirements | ROM of the Quadra 610, 650 or 800; Mac OS 7.6.1 on a Mac partition, a CD or in an image file; more than 7 MB of free memory |
+| Start of a program | its icon on a Mac volume; its name in the Shell |
+| Written | the volume Documents (SYS:Macintosh/Documents); no Mac volume |
+| Missing | sound, serial ports, network, clipboard shared with AmigaOS |
+| Runs | qemu only |
+| Document, programs tried | boot/docs/macintosh-software.md in the source |
 
 ## AROS
 

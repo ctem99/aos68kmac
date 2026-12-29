@@ -47,11 +47,23 @@ static int open_files(u32 vcb)              /* a file of the volume open for wri
 	return 0;
 }
 static u32 folder(u32 type) { return mac_trap(mp_folder, ANS, type) & 0xFFFF ? 0 : ML(ANS); }
+/* The file as the catalog has it by now (_HGetFileInfo; Inside Macintosh: Files, "Accessing Files"; Finder flags: Macintosh Toolbox Essentials, "The Finder Information"): 1 where it is not
+ * to be seen on the Mac's desktop. The desktop database gets its type after its first write, so the type at the write does not tell it */
+static int hidden(const struct wrote *w)
+{
+	static const u16 t_HGetFileInfo[] = { 0xA20C, 0x4E75 }; u32 v = vcb_of(w->place), n = NOTE + notes * NLEN + 200, i;
+	if (!v || notes >= NOTES) return 0;
+	for (i = 0; i < 128; i += 4) ML(PB + i) = 0;
+	for (i = 0; i <= w->name[0] && i < 32; i++) MB(n + i) = w->name[i];
+	ML(PB + 18) = n; MW(PB + 22) = MW(v + 78); ML(PB + 48) = w->dir;
+	return !(mac_trap(t_HGetFileInfo, PB, 0) & 0xFFFF) && (MW(PB + 40) & 0x4000 || ML(PB + 36) == 0x444D4752);      /* isInvisible; creator DMGR */
+}
 /* a program's file, or the Mac OS's housekeeping: the System Folder, Preferences, Temporary Items, the desktop database */
 static int of_user(const struct wrote *w)
 {
 	static const u32 f[] = { 0x6D616373 /* macs */, 0x70726566 /* pref */, 0x74656D70 /* temp */ }; u32 i;
 	if (w->type == 0x4454464C || w->type == 0x4254464C || w->type == 0x70726566) return 0;      /* DTFL, BTFL, pref */
+	if (hidden(w)) return 0;
 	if (!w->place) for (i = 0; i < 3; i++) if (w->dir == folder(f[i])) return 0;
 	return 1;
 }
