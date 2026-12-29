@@ -1185,6 +1185,84 @@ static u8 l3_new;
  * instruction before it. */
 static __attribute__((noinline, optimize("Os"))) int in_stop(u32 pc) { return (pc & 0xFFF) >= 4 && *(volatile u16 *)(pc - 4) == 0x4E72; }
 static __attribute__((noinline, optimize("Os"))) int l3_seen(u32 pc) { return !l3_new || in_stop(pc); }
+/* ---- A program in STOP ----
+ * STOP "stops the fetching and executing of instructions. A trace, interrupt, or reset exception causes the processor to resume instruction
+ * execution" (M68000PM, STOP), an interrupt of a level above its mask. The Mac's end it too, of which the program knows nothing: the instruction behind it
+ * came within a tick's time. So where such a one gives the program no interrupt, the program is put back on its STOP (stop_hold, at
+ * the end of the Mac's handlers); where it gives one, the frame has the PC behind it, as on the chips (stop_wake).
+ * - The code is in STOP when the frame's PC is behind one and the frame's SR is the one it loads (stop_in).
+ * - The same frame stands on the stack when a handler has just returned there and an interrupt comes before the next instruction. The program was
+ *   woken, and put back it would wait for another interrupt. So the handler's frame has T1 set: the SR is another one until that instruction is through,
+ *   whose trace takes it away (chip.c trace_c, stop_trace). A BRA there is carried out in the frame instead: exec's idle loop has no trace.
+ * - Put back, the program may not have come to the STOP yet when the next interrupt is there: stop_x tells.
+ * - A loop that begins behind the STOP comes there without it: such a place is left as it is (stop_loop). */
+static u32 stop_x;                           /* the STOP the program was put back on, 0: none */
+static u32 stop_pc;                          /* the instruction traced last behind one */
+static void wait_set(int on);
+u8 stop_n;                                   /* frames with T1 set for it, of which some are never returned to */
+static __attribute__((noinline, optimize("Os"))) int stop_in(const volatile u16 *f)
+{
+	const u32 pc = *(const volatile u32 *)(f + 1);
+	if ((f[0] & 0xF000) != 0x2000 || f[3] >> 12 || pc & 1 || ((pc & 0xFFF) < 4 && !ram_addr(pc - 4))) return 0;
+	return *(volatile u16 *)(pc - 4) == 0x4E72 && !((*(volatile u16 *)(pc - 2) ^ f[0]) & 0xF71F);
+}
+/* a branch back to pc within 64 words: a loop */
+static __attribute__((noinline, optimize("Os"))) int stop_loop(u32 pc)
+{
+	static u32 at, op;
+	static u8 is;
+	const volatile u16 *p = (const volatile u16 *)pc;
+	int i, n;
+	if (pc == at && op == *(volatile u32 *)pc) return is;
+	at = pc; op = *(volatile u32 *)pc;
+	n = (pc & 0xFFF) > 0xF7C && !ram_addr(pc + 130) ? (int)(0xFFE - (pc & 0xFFE)) / 2 : 64;
+	for (i = is = 0; i < n; i++) {
+		const u16 w = p[i];
+		const int back = -2 * i - 2;                 /* from the word behind it */
+		if (w >> 12 == 6 ? (w & 0xFF ? (signed char)w : (s16)p[i + 1]) == back : (w & 0xF0F8) == 0x50C8 && (s16)p[i + 1] == back) { is = 1; break; }
+	}
+	return is;
+}
+/* an interrupt of the Mac's ends with none for the code at frame f (cart.S .Lheld), supervisor code */
+__attribute__((optimize("Os"))) void stop_hold(u32 f)
+{
+	u32 *const pc = (u32 *)(f + 2);
+	if (*pc == stop_x || !stop_in((u16 *)f) || (*(volatile u8 *)*pc != 0x60 && stop_loop(*pc))) return;
+	*pc = stop_x = *pc - 4;
+	wait_set(0);                                 /* its IPL does not fall there; qemu's STOP ends at any request, whatever its level */
+}
+/* a handler is entered over frame f of supervisor code (cart.S l6_disp) */
+__attribute__((optimize("Os"))) void stop_wake(u32 f)
+{
+	u32 *const pc = (u32 *)(f + 2);
+	u16 op;
+	if (stop_x && *pc == stop_x && *(volatile u16 *)stop_x == 0x4E72) *pc += 4;
+	stop_x = 0;
+	if (!stop_in((u16 *)f)) return;
+	op = *(volatile u16 *)*pc;
+	if (op >> 8 == 0x60 && op != 0x60FF) *pc += 2 + (op & 0xFF ? (signed char)op : *(volatile s16 *)(*pc + 2));
+	else {
+		stop_pc = *pc;
+		*(u16 *)f |= 0x8000;
+		if (stop_n < 255) stop_n++;
+	}
+}
+/* An exception's frame f with T1 set, or a trace's, while stop_n is not 0: 1 when stop_wake set it; it is taken away. A trace vector of
+ * the program's own gets the others: with one a handler that goes back to another place than the STOP's is not known here.
+ * STOP itself ends at once with T1 set: the program goes on standing there */
+__attribute__((optimize("Os"))) int stop_trace(u32 f)
+{
+	u16 *const w = (u16 *)f;
+	const int tr = (w[3] & 0xFFF) == 0x024 && w[3] >> 12 == 2;
+	const u32 a = tr ? *(u32 *)(f + 8) : *(u32 *)(f + 2);
+	if (a - stop_pc > 10 && vbr_get(9) != vbr_exec_tab[9]) return 0;
+	if (tr) {
+		if (*(volatile u16 *)a == 0x4E73) return 1;          /* RTE: another frame's */
+		if (*(volatile u16 *)a == 0x4E72 && *(u32 *)(f + 2) == a + 4) *(u32 *)(f + 2) = a;
+	} else if (w[3] >> 12 == 7) w[6] &= (u16)~0x2000;          /* SSW CT: the trace that RTE would go on with */
+	if (w[0] & 0x8000) { w[0] &= 0x7FFF; if (stop_n < 255) stop_n--; }
+	return 1;
+}
 /* the tick's test whether to draw now (vecs_service1, "Draw after graphics' VBlank server"); lines: the lines this tick
  * moved the beam on, pc: where it interrupted the Amiga's code */
 /* VERTB is not taken yet; else render_gap counts the lines since it was */
@@ -2963,6 +3041,7 @@ __attribute__((optimize("Os"))) u32 exc_report(u32 frame)
 	u16 sr, fv = *(volatile u16 *)(frame + 6);
 	u32 pc = *(volatile u32 *)(frame + 2), v = (fv & 0xfff) >> 2, h;
 	if (tracing) trace_off(frame);
+	else if (stop_n && *(volatile u16 *)frame & 0x8000) stop_trace(frame);
 	sr = *(volatile u16 *)frame;
 	/* the level 7 autovector (the interrupt button, or a source without a documented level): counted, passed on */
 	if (v == 31) { irq_unexp[7]++; return m68k_handler(31); }
@@ -6672,6 +6751,7 @@ COLD void sav_follow(void)
 	par_write(1, 0, CIAB(0)); par_write(0, 1, CIAA(1));
 	for (i = 0; i < 8; i++) disp_said[i] = 0;
 	cop_jl = cop_j.n = 0;                           /* a strobe is expected again when it has come twice */
+	stop_x = 0; stop_n = 255;                       /* the program's frames may have T1 set (stop_wake) */
 	copper_run();
 	last_sig = 0; pal_gen++;
 }

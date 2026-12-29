@@ -1744,6 +1744,18 @@ COLD int nothing_take(u32 frame)
 }
 int acc_fault_c(u32 frame);
 /* a fault of the instruction that such a page is lent to: the handlers need the Mac's registers behind DTT0 */
+extern u8 stop_n; extern int stop_trace(u32 frame);     /* vecs.c "A program in STOP" */
+/* a fault of the instruction behind a STOP, whose frame vecs.c stop_wake gave T1: without it, and with it again where the instruction is restarted untraced */
+static __attribute__((noinline, optimize("Os"))) int stop_fault(u32 frame)
+{
+	const u32 pc = F32(2);
+	const int own = stop_trace(frame);
+	const u8 n = stop_n;
+	int r;
+	stop_n = 0; r = acc_fault_c(frame); stop_n = n;
+	if (own && r && !tracing && F32(2) == pc) { F16(0) |= 0x8000; if (n < 255) stop_n++; }
+	return r;
+}
 static COLD __attribute__((noinline)) int nt_again(u32 frame)
 {
 	int r;
@@ -1756,9 +1768,11 @@ int acc_fault_c(u32 frame)
 {
 	int r;
 	trap_fr = frame;
-	if (tracing && (F16(0) & 0x8000)) {
-		if (nt_on && !nt_in) return nt_again(frame);
-		if (loop_seen(frame)) return fault_loop(frame);
+	if (F16(0) & 0x8000) {
+		if (tracing) {
+			if (nt_on && !nt_in) return nt_again(frame);
+			if (loop_seen(frame)) return fault_loop(frame);
+		} else if (stop_n) return stop_fault(frame);
 	}
 #ifndef RELEASE
 	if (loop_test && F32(0x14) == loop_test && (F16(6) >> 12) == 7) r = 1;
@@ -1811,7 +1825,7 @@ void trace_c(u32 frame)
 {
 	u32 i;
 	trap_fr = frame;
-	if (!tracing) { trace_ipl = 0x8000; return; }
+	if (!tracing) { trace_ipl = stop_n && stop_trace(frame) ? 0 : 0x8000; return; }
 	/* "If an instruction forces an exception as part of its normal execution, the forced exception processing occurs before the trace
 	 * exception is processed" (UM 8.2.6; qemu gives no trace then): on to that one's handler here, which ends the trace (trace_off) */
 	if (!(F16(0) & 0x8000) && (F32(2) == (u32)exc_hook || F32(2) == (u32)exc_hook2)) { trace_ipl = 0; return; }
