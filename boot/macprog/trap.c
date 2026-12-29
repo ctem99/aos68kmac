@@ -67,14 +67,14 @@ static void gate_dead(void);
 static u32 again_n, again_pc, again_r[16];
 static void stop(struct frame *f) { mp_host = 1; SP = mp_hsp; f->pc = (u32)gate_dead; map_load(&mp_sys); }
 static const u8 flen[16] = { 8, 8, 12, 12, 16, 8, 8, 60, 58, 20, 32, 92, 24, 8, 8, 8 };      /* a frame's length by its format */
-/* the exception goes to the Mac's own handler, with the frame that the CPU has made (vector vec for an A-line word's, which low.S gives back whole).
+/* the exception goes to the Mac's own handler, with the frame that the CPU has made; vec is the vector's number.
  * Of an access fault's frame the RTE of this task's must not go on with what was pending (UM 8.4.6.7): that is in the Mac's copy */
 static void reflect(struct frame *f, u32 vec)
 {
 	u32 n = flen[f->fv >> 12], i;
 	if (!down(n, f->pc, vec * 4)) { stop(f); return; }
 	for (i = 0; i < n; i += 2) W(ha(SP + i)) = W((u32)f + i);
-	W(ha(SP)) = macsr(f);
+	W(ha(SP)) = macsr(f); W(ha(SP + 6)) = (f->fv & 0xF000) | vec * 4;
 	if (n == 60) W((u32)f + 12) &= 0x0FFF;
 	f->pc = L(mp_low + vec * 4);
 }
@@ -193,10 +193,12 @@ no:	R[8 + r] = keep;
  * | qemu                           | no write-back, the PC is the instruction's            | the same |
  * They are made in supervisor mode at the places where the task's map has them (ha): the same physical bytes, in the same caching mode (map.c page). A write
  * reported twice (addendum item 17, MC68040DE item 11) is made twice with the same data. */
+u16 acc_last[30];                         /* the last access fault's frame, as the CPU made it (test/check.c shows it) */
 static int access(struct frame *f)
 {
 	static const u8 so[3] = { 0x12, 0x10, 0x0E }, ao[3] = { 0x28, 0x20, 0x18 };
 	u32 F = (u32)f, ssw = W(F + 12), fa = L(F + 0x14), i, k, st, a, x, n, drop = 0, line = 0, left = 0;
+	for (i = 0; i < 30; i++) acc_last[i] = W(F + i * 2);
 	if (ssw & 0x0800) fa = (fa | 0xFFF) + 1;                /* MA: the second page of a misaligned access, FA its first byte */
 	for (i = 0; i < 3; i++) {
 		st = W(F + so[i]); a = L(F + ao[i]); x = L(F + ao[i] + 4);
