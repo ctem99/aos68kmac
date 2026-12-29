@@ -129,7 +129,7 @@ static void parse_end(void)
 #define SPARE 0x200000
 static const char *memory(void)
 {
-	u32 i, mb, top, pic = (fb_bpr * fb_h + 0xFFFF) & ~0xFFFFu;
+	u32 i, mb, top, pic = (fb_bpr * fb_h + 4 + 0xFFFF) & ~0xFFFFu;          /* QuickDraw reads the long behind the last row (ROM $2FFE6) */
 	for (mb = 16; mb >= 4 && !mem; mb >>= 1) {
 		ram_size = mb << 20; memsz = ram_size + LOW_SIZE + ROM_SIZE + IO_SIZE / 2 + 0x3000 + 0x40000;
 		if (exec(-216, 0, 0, 0, 0) >= memsz + SPARE) mem = AllocMem(memsz, 0x10001);                /* AvailMem */

@@ -2,7 +2,7 @@
  * on it: into a screen of a graphics card by Picasso96, into the bitplanes of a chip set screen by the CPU.
  * The Mac does not draw into the card's memory itself: Picasso96 gives its address only under a lock, moves the bit map between two locks, and
  * switches no screen while one is held (Picasso96API autodoc, "bitmaps").
- * ENV:MacPrograms/Screen, "WIDTHxHEIGHT" or "WIDTHxHEIGHTxBITS" (1, 2, 4 or 8 bits): another size, fewer or more colours */
+ * ENV:MacPrograms/Screen, "WIDTHxHEIGHT" or "WIDTHxHEIGHTxBITS" (1, 2, 4 or 8 bits; 0x0: the Workbench's size): another size, fewer or more colours */
 #include <exec/types.h>
 #include <intuition/intuition.h>
 #include <intuition/intuitionbase.h>
@@ -19,14 +19,14 @@
 struct Window *mac_window;
 static struct Screen *scr;
 static void *P96;                         /* 0: not a graphics card's screen */
-static u32 id, planes;
+static u32 id, planes, left, top;             /* left, top: where the picture lies on a larger screen */
 static u16 *none;
 static u32 *line;                         /* rows of a picture of fewer than 8 bits, a byte a pixel */
 #define LINES 16
 static u32 wide[256];                     /* the pixels of a byte of the picture (1 bit: of half a one), a byte each */
 static volatile u8 drawn;
 #ifdef DRAWTIME                           /* make CDEF=-DDRAWTIME: the processor's time for the drawing, into the log every two seconds */
-static void *TB; static u32 t_all, t_show, n_call, n_rect, n_px;
+static void *TB; static u32 t_all, t_show, n_call, n_rect, n_px, t_tick, t_lag, n_lag;     /* t_lag: from the tick that reads the hand to the pointer on the screen */
 static u32 now(void) { u32 e[2]; lc(TB, -60, 0, 0, 0, 0, (u32)e, 0, 0, 0); return e[1]; }
 #endif
 /* a library call with d0-d7, a0-a2 from r */
@@ -41,10 +41,11 @@ static u32 num(const char **s) { u32 v = 0; while (**s >= '0' && **s <= '9') v =
 static u32 p96_id(u32 i, u32 what) { return lc(P96, -84, i, what, 0, 0, 0, 0, 0, 0); }                 /* p96GetModeIDAttr: 0 width, 1 height, 2 depth, 6 a card's */
 static const char *screen_open(const struct args *a)
 {
-	char v[32]; const char *s = v; struct Screen *wb; u32 w = 0, h = 0, bits = 0, wid = NOID, card = 0, wbh = 0, var[11] = { 0, (u32)"MacPrograms/Screen", (u32)v, 31 };
+	char v[32]; const char *s = v; struct Screen *wb; u32 own, w = 0, h = 0, bits = 0, wid = NOID, card = 0, wbh = 0, var[11] = { 0, (u32)"MacPrograms/Screen", (u32)v, 31 };
 	(void)a;
 	if (!IntuitionBase || !GfxBase) return "";
 	if ((s32)lcr(DOSBase, -906, var) > 0) { w = num(&s); h = num(&s); bits = num(&s); }                              /* GetVar */
+	own = w && h;
 	if ((wb = (void *)intui(-510, 0, 0, (u32)"Workbench", 0))) {                    /* LockPubScreen */
 		wid = gfx(-792, 0, 0, (u32)&wb->ViewPort, 0);                           /* GetVPModeID */
 		if (wid != NOID && wid & 0x8000) wbh = wb->Height;                      /* a chip set mode of 640 pixels or more */
@@ -58,7 +59,11 @@ static const char *screen_open(const struct args *a)
 		else {
 			struct TagItem t[] = { { TAG_USER + 99, w < 640 ? 640 : w }, { TAG_USER + 100, h < MIN_H ? 480 : h }, { TAG_USER + 101, 8 }, { TAG_DONE, 0 } };
 			id = lc(P96, -60, 0, 0, 0, 0, (u32)t, 0, 0, 0);                 /* p96BestModeIDTagList: NominalWidth, NominalHeight, Depth */
-			if (id != NOID && p96_id(id, 6) && p96_id(id, 2) == 8) { w = p96_id(id, 0); h = p96_id(id, 1); } else id = NOID;
+			if (id != NOID && p96_id(id, 6) && p96_id(id, 2) == 8) {
+				u32 sw = p96_id(id, 0), sh = p96_id(id, 1);
+				if (!own || w > sw || w < MIN_W) w = sw;
+				if (!own || h > sh || h < MIN_H) h = sh;
+			} else id = NOID;
 		}
 		card = id != NOID;
 		if (!card) { exec(-414, 0, 0, 0, (u32)P96); P96 = 0; }
@@ -82,44 +87,68 @@ static const char *screen_open(const struct args *a)
 	fb_w = w & ~31u; fb_h = h;                /* whole longs a row at every depth, and 32 pixels a turn in planar() */
 	if (fb_w > 2048) fb_w = 2048;
 	fb_bpr = fb_w * fb_depth / 8;
+	if (card) left = (p96_id(id, 0) - fb_w) / 2;
 	if (fb_h > (PIC_TABS - 4) * 0x40000 / fb_bpr) fb_h = (PIC_TABS - 4) * 0x40000 / fb_bpr;
+	if (card) top = (p96_id(id, 1) - fb_h) / 2;
 	return 0;
 }
 
 /* ---- drawing ---- */
-/* A row of w pixels of the picture, 32 at a time, into its bitplanes. In d longs a pixel's number has its upper bits in the long's number and the bit's number at the
- * long's end; a turn changes a bit of the one for a bit of the other (the pairs of longs that lie n apart, the fields of s bits), until the bit's number is the long's */
-#define TURN(n, s, m) for (i = 0; i < D; i++) if (!(i & (n))) { u32 t = (v[i] ^ v[i + (n)] >> (s)) & (m); v[i] ^= t; v[i + (n)] ^= t << (s); }
-static const u8 place[5][8] = { { 0 }, { 1, 0 }, { 3, 1, 2, 0 }, { 0 }, { 7, 5, 3, 1, 6, 4, 2, 0 } };       /* by depth / 2: the long that holds a bitplane then */
-#define T16 0x0000FFFF
-#define T8  0x00FF00FF
-#define T4  0x0F0F0F0F
-#define T2  0x33333333
-#define T1  0x55555555
+/* Rows of the picture, 32 pixels at a time, into the bitplanes. In the d longs of 32 pixels of d bits a pixel's number has its upper bits in the long's number, and
+ * the bit's number stands at the long's end; a TURN changes a bit of the one for a bit of the other, in all pairs of longs, until the long's number is the bit's */
+#define TURN(a, b, s, m) t = (a ^ b >> s) & m; a ^= t; b ^= t << s;
+static void planar2(const u32 *s, u32 *const *to, u32 n)
+{
+	u32 i, t, v0, v1;
+	for (i = 0; i < n; i++, s += 2) {
+		v0 = s[0]; v1 = s[1];
+		TURN(v0, v1, 16, 0x0000FFFF)
+		TURN(v0, v1, 8, 0x00FF00FF)
+		TURN(v0, v1, 4, 0x0F0F0F0F)
+		TURN(v0, v1, 2, 0x33333333)
+		TURN(v0, v1, 1, 0x55555555)
+		to[0][i] = v1; to[1][i] = v0;
+	}
+}
+static void planar4(const u32 *s, u32 *const *to, u32 n)
+{
+	u32 i, t, v0, v1, v2, v3;
+	for (i = 0; i < n; i++, s += 4) {
+		v0 = s[0]; v1 = s[1]; v2 = s[2]; v3 = s[3];
+		TURN(v0, v2, 16, 0x0000FFFF) TURN(v1, v3, 16, 0x0000FFFF)
+		TURN(v0, v1, 8, 0x00FF00FF) TURN(v2, v3, 8, 0x00FF00FF)
+		TURN(v0, v2, 4, 0x0F0F0F0F) TURN(v1, v3, 4, 0x0F0F0F0F)
+		TURN(v0, v1, 2, 0x33333333) TURN(v2, v3, 2, 0x33333333)
+		TURN(v0, v2, 1, 0x55555555) TURN(v1, v3, 1, 0x55555555)
+		to[0][i] = v3; to[1][i] = v1; to[2][i] = v2; to[3][i] = v0;
+	}
+}
+static void planar8(const u32 *s, u32 *const *to, u32 n)
+{
+	u32 i, t, v0, v1, v2, v3, v4, v5, v6, v7;
+	for (i = 0; i < n; i++, s += 8) {
+		v0 = s[0]; v1 = s[1]; v2 = s[2]; v3 = s[3]; v4 = s[4]; v5 = s[5]; v6 = s[6]; v7 = s[7];
+		TURN(v0, v4, 16, 0x0000FFFF) TURN(v1, v5, 16, 0x0000FFFF) TURN(v2, v6, 16, 0x0000FFFF) TURN(v3, v7, 16, 0x0000FFFF)
+		TURN(v0, v2, 8, 0x00FF00FF) TURN(v1, v3, 8, 0x00FF00FF) TURN(v4, v6, 8, 0x00FF00FF) TURN(v5, v7, 8, 0x00FF00FF)
+		TURN(v0, v1, 4, 0x0F0F0F0F) TURN(v2, v3, 4, 0x0F0F0F0F) TURN(v4, v5, 4, 0x0F0F0F0F) TURN(v6, v7, 4, 0x0F0F0F0F)
+		TURN(v0, v4, 2, 0x33333333) TURN(v1, v5, 2, 0x33333333) TURN(v2, v6, 2, 0x33333333) TURN(v3, v7, 2, 0x33333333)
+		TURN(v0, v2, 1, 0x55555555) TURN(v1, v3, 1, 0x55555555) TURN(v4, v6, 1, 0x55555555) TURN(v5, v7, 1, 0x55555555)
+		to[0][i] = v7; to[1][i] = v5; to[2][i] = v3; to[3][i] = v1; to[4][i] = v6; to[5][i] = v4; to[6][i] = v2; to[7][i] = v0;
+	}
+}
 static void planar(u32 x, u32 y, u32 w, u32 h)
 {
 	struct BitMap *b = scr->RastPort.BitMap;
-	u32 v[8], i, r, c, e = (x + w + 31) & ~31u, d = pic_depth;
-	x &= ~31u;
-	for (r = y; r < y + h; r++) {
-		const u32 *s = (const u32 *)(pic_seen + r * pic_bpr + x * d / 8);
-		u32 to = r * b->BytesPerRow + x / 8;
-		for (c = x; c < e; c += 32, to += 4) {
-			for (i = 0; i < d; i++) v[i] = *s++;
-			switch (d) {
-#define D 2
-			case 2: TURN(1, 16, T16) TURN(1, 8, T8) TURN(1, 4, T4) TURN(1, 2, T2) TURN(1, 1, T1) break;
-#undef D
-#define D 4
-			case 4: TURN(2, 16, T16) TURN(1, 8, T8) TURN(2, 4, T4) TURN(1, 2, T2) TURN(2, 1, T1) break;
-#undef D
-#define D 8
-			case 8: TURN(4, 16, T16) TURN(2, 8, T8) TURN(1, 4, T4) TURN(4, 2, T2) TURN(2, 1, T1) break;
-#undef D
-			}
-			for (i = 0; i < d; i++) L((u32)b->Planes[i] + to) = v[place[d >> 1][i]];
-		}
-		for (i = d; i < planes; i++) for (c = 0, to = r * b->BytesPerRow + x / 8; c < e - x; c += 32, to += 4) L((u32)b->Planes[i] + to) = 0;
+	u32 i, k, n, d = pic_depth, *to[8]; const u32 *s;
+	n = (((x + w + 31) & ~31u) - (x & ~31u)) / 32; x &= ~31u;
+	for (; h; h--, y++) {
+		s = (const u32 *)(pic_seen + y * pic_bpr + x * d / 8);
+		for (i = 0; i < planes; i++) to[i] = (u32 *)(b->Planes[i] + y * b->BytesPerRow + x / 8);
+		if (d == 1) for (k = 0; k < n; k++) to[0][k] = s[k];
+		else if (d == 2) planar2(s, to, n);
+		else if (d == 4) planar4(s, to, n);
+		else planar8(s, to, n);
+		for (i = d; i < planes; i++) for (k = 0; k < n; k++) to[i][k] = 0;
 	}
 }
 static void chunky(u32 x, u32 y, u32 w, u32 h)
@@ -192,25 +221,32 @@ static s32 draw(u32 *a)
 	drawn = 1;
 	return 0;
 }
+#ifdef DRAWTIME
+static s32 draw_now(u32 *a) { draw(a); t_lag += now() - t_tick; n_lag++; return 0; }
+#define draw draw_now
+#endif
 void screen_now(void) { host_call(draw, 0); }
+#undef draw
 static const char *screen_start(void)
 {
 	struct TagItem t[] = { { SA_Width, P96 ? 0 : fb_w }, { SA_Height, fb_h }, { SA_Depth, planes }, { SA_DisplayID, id }, { SA_Quiet, 1 }, { SA_ShowTitle, 0 },
 		{ SA_Title, (u32)"Macintosh Software Support" }, { TAG_DONE, 0 } };
-	struct TagItem w[] = { { WA_CustomScreen, 0 }, { WA_Left, 0 }, { WA_Top, 0 }, { WA_Width, fb_w }, { WA_Height, fb_h }, { WA_Backdrop, 1 }, { WA_Borderless, 1 },
+	struct TagItem w[] = { { WA_CustomScreen, 0 }, { WA_Left, left }, { WA_Top, top }, { WA_Width, fb_w }, { WA_Height, fb_h }, { WA_Backdrop, 1 }, { WA_Borderless, 1 },
 		{ WA_Activate, 1 }, { WA_RMBTrap, 1 }, { WA_ReportMouse, 1 }, { WA_IDCMP, IDCMP_RAWKEY | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE }, { TAG_DONE, 0 } };
-	if (P96) t[0].ti_Data = p96_id(id, 0);
+	if (P96) { t[0].ti_Data = p96_id(id, 0); t[1].ti_Data = p96_id(id, 1); }
 	none = (u16 *)AllocMem(16, 0x10002);
 	line = (u32 *)AllocMem(fb_w * LINES, 0);
 	if (!none || !line || !changes_open()) return "There is not enough free memory for the screen.";
 	scr = (void *)intui(-612, 0, 0, 0, (u32)t);
 	if (!scr) return "The screen for Macintosh programs could not be opened.";
 	if (!P96 && ((struct Library *)GfxBase)->lib_Version >= 39 && !(gfx(-960, 0, 12, (u32)scr->RastPort.BitMap, 0) & 8)) return "This screen mode cannot be drawn on.";      /* GetBitMapAttr BMA_FLAGS, BMF_STANDARD */
+	if (P96) gfx(-234, 255, 0, 0, (u32)&scr->RastPort);                     /* SetRast: black round a smaller picture (the Mac's last colour) */
 	w[0].ti_Data = (u32)scr;
 	if (!(mac_window = (void *)intui(-606, 0, 0, 0, (u32)w))) return "The window for Macintosh programs could not be opened.";
 	lc(IntuitionBase, -270, 1, 16, 0, 0, (u32)mac_window, (u32)none, 0, 0);                  /* SetPointer: the Mac draws its own */
 #ifdef DRAWTIME
 	TB = (void *)exec(-276, 0, 0, (u32)SysBase + 350, (u32)"timer.device");
+	mlog("picture at %d,%d of its screen; bitplanes %x, a row %d\n", left, top, P96 ? 0 : (u32)scr->RastPort.BitMap->Planes, P96 ? 0 : scr->RastPort.BitMap->BytesPerRow);
 #endif
 	mlog("screen: mode %x, %d x %d, %d bits, %s; depth at %x, row %x, colours %x\n", id, fb_w, fb_h, fb_depth, P96 ? "Picasso96" : "chip set", (u32)&pic_depth, (u32)&pic_bpr, (u32)pic_rgb);
 	return 0;
@@ -221,6 +257,8 @@ static void screen_tick(u32 n)
 	drawn = 0;
 #ifdef DRAWTIME
 	if (n % 120 == 0) { mlog("draw: %d calls, %d rectangles, %d pixels; E clocks: all %d, of it showing %d\n", n_call, n_rect, n_px, t_all, t_show); n_call = n_rect = n_px = t_all = t_show = 0; }
+	if (n % 120 == 0) { mlog("pointer: %d moves, E clocks from the tick to the screen %d\n", n_lag, t_lag); n_lag = t_lag = 0; }
+	t_tick = now();
 #endif
 	(void)n;
 }

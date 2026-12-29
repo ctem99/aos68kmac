@@ -4,7 +4,7 @@
 u32 pic_tab[PIC_TABS], pic_tab_p[PIC_TABS];      /* map.c: a page table for each 256 KB from the picture's first block on, and its physical address */
 const u8 *pic_seen;                              /* the picture as it was at the last look, in the form of video.c */
 static u32 *seen, seen_n;
-static u8 page[PIC_TABS * 64];                   /* a page of the picture (from fb_base) is to be looked at */
+static u8 page[PIC_TABS * 64 + 4] __attribute__((aligned(4)));                 /* a page of the picture (from fb_base) is to be looked at */
 static volatile u8 whole;
 #define PAGES ((fb_bpr * fb_h + 0xFFF) >> 12)
 int changes_open(void)
@@ -28,12 +28,17 @@ void pic_new(void) { whole = 1; }                /* another depth: nothing of th
  * CPUSHL before and after: the MMU reads and writes the tables in memory (MC68040UM 3.2), which this program's map caches */
 static u32 take(u32 arg)
 {
-	u32 i, k = (fb_base >> 12) & 63, n = PAGES;
+	u32 k = (fb_base >> 12) & 63, n = PAGES, t; u8 *g = page;
 	(void)arg;
-	for (i = 0; i < n; i++, k++) {
-		u32 *d = (u32 *)pic_tab[k >> 6] + (k & 63), p = pic_tab_p[k >> 6] + (k & 63) * 4;
-		if (!i || !(k & 3)) __asm__ volatile("cpushl %%dc,(%0)" : : "a"(p) : "memory");
-		if (*d & 0x10) { *d &= ~0x10u; page[i] = 1; __asm__ volatile("cpushl %%dc,(%0)" : : "a"(p) : "memory"); }
+	for (t = 0; n; t++, k = 0) {
+		u32 *d = (u32 *)pic_tab[t] + k, p = pic_tab_p[t] + k * 4, m = 64 - k;
+		if (m > n) m = n;
+		n -= m;
+		__asm__ volatile("cpushl %%dc,(%0)" : : "a"(p) : "memory");
+		for (; m; m--, d++, g++, p += 4) {
+			if (!(p & 15)) __asm__ volatile("cpushl %%dc,(%0)" : : "a"(p) : "memory");
+			if (*d & 0x10) { *d &= ~0x10u; *g = 1; __asm__ volatile("cpushl %%dc,(%0)" : : "a"(p) : "memory"); }
+		}
 	}
 	return 0;
 }
@@ -49,6 +54,7 @@ void changes(void (*show)(u32 x, u32 y, u32 w, u32 h))
 {
 	u32 bpr = pic_bpr, nl = bpr / 4, i, y = 0, y1, a = 0, b = 0, t = 0, e = 0, px = 32 / pic_depth;
 	super(take, 0);
+	page[PAGES] = 0xFF;                      /* the end for the search below */
 	if (whole) {
 		u32 *f = (u32 *)fb_base;
 		whole = 0;
@@ -57,8 +63,10 @@ void changes(void (*show)(u32 x, u32 y, u32 w, u32 h))
 		show(0, 0, fb_w, fb_h);
 		return;
 	}
-	for (i = 0; i < PAGES; i++) {
+	for (i = 0;; i++) {
+		while (!(i & 3) && !L((u32)page + i)) i += 4;
 		if (!page[i]) continue;
+		if (i >= PAGES) break;
 		page[i] = 0;
 		if (y < (i << 12) / bpr) y = (i << 12) / bpr;
 		y1 = ((i << 12) + 0xFFF) / bpr + 1;
