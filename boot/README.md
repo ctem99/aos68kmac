@@ -35,6 +35,7 @@ Cartridge and modules. Modules: files on the startup disk, loaded into fast RAM.
 | kickfile/ | Kickstart file module: a file of Devs/Kickstarts in place of the built-in Kickstart, adapted on the Mac (docs/bootmenu.md "Kickstart files") |
 | pad/pad.c | game pad module: pad replies as the joystick on port 2 (docs/devices.md "Game pads (ADB)") |
 | chunky/ | module of the chip set Chunky: the chunky plane (docs/cartridge.md "Chip set Chunky") |
+| diskcache/ | module with the disk cache of macscsi.device (docs/devices.md "Disk cache") |
 | chips/ | module with parts of the custom chip emulation (docs/cartridge.md "The chips' module") |
 | savestate/ | save state module (docs/cartridge.md "Save states") |
 | folderfs/ | folder filesystem, L:FolderFileSystem: a drawer as a separate volume; module of the startup disk |
@@ -138,7 +139,7 @@ Trace scan: every output of a release build. A hit fails the build (docs/release
 | docs/memory.md | memory layout, MMU tables, ColdReboot, RAM use by part, Memory Options, chip RAM size, 24-bit addressing | memmap.h, MMU, handoff page, RAM sizes, RAM use |
 | docs/bootmenu.md | Early Startup Control, menu module and call table, capability table, ghosting, Automatic, settings block, Paula levels, profiles, Kickstart files, program records (ENVARC:Records, LoadRecords) | cart/bootmenu/, kickfile/, autocfg.h, bootcfg.h, caps.h, new settings and pages, sound output |
 | docs/p96.md | Picasso96 Memory, board memory, DAFB video base, further displays, pointer | p96/, RTG display |
-| docs/devices.md | ADB keyboard and mouse, ADB game pads, SCSI block transfers of macscsi.device, diskimage.device | cart/adb.c, cart/scsi.c transfers, pad/, disk image files |
+| docs/devices.md | ADB keyboard and mouse, ADB game pads, SCSI block transfers and disk cache of macscsi.device, diskimage.device | cart/adb.c, cart/scsi.c transfers, pad/, disk image files |
 | docs/cd-hfs.md | CD-ROM units; CD32 programs: cd.device, disc changer, discs that take over the machine; Mac volumes; filesystem handler: HFS read and write, HFS+ read, HFS+ write with an extra, ISO 9660; shared folder of the BlueSCSI as a volume | cart/scsi.c units, macfs/, cdfs/, cd32/, toolboxfs/ |
 | docs/floppy.md | trackdisk.device, drive lines and disk DMA, Floppy command, disks at startup, limits; the Mac's built-in floppy drive, EjectFloppy | cart/floppy/, macfloppy/, amiga/floppy.c, Floppy Options, trackloaders |
 | docs/drives.md | disk image files as hard drives, drives record, drives module, folder disks, system folders | drives/, drives.h, folderfs/, amiga/sysfolder.c, cart/scsi.c file units, Hard Disk Options |

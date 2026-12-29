@@ -7,8 +7,11 @@
  *
  * Reads: blocks kept are copied from here; the rest of the request goes to the drive in one command and is kept. A request that
  * goes on where one of the last STREAMS requests of that drive ended is one read in order: a command for it takes blocks behind
- * it along, AHEAD_MIN bytes at first and twice as many each time, up to AHEAD_MAX, unless they are fewer than it reads anyway. No other read takes more than was asked for,
- * and nothing is read in the background. A request of BIG bytes or more passes by. A command with blocks ahead that fails is
+ * it along, AHEAD_MIN bytes at first and twice as many each time, up to AHEAD_MAX, for requests of up to SHORT bytes: a longer one
+ * needs a command of its own anyway, and blocks ahead would only be copied. No other read takes more than was asked for, and nothing
+ * is read in the background. Past the cache, straight into the caller's memory: a request of BIG bytes or more, and one longer than
+ * SHORT in a read in order that has gone beyond a quarter of the cache (a long file, which would push everything else out). What is
+ * kept of those blocks is the same as on the medium, since writes reach both. A command with blocks ahead that fails is
  * sent again without them.
  * Writes: to the drive at once; what is kept of those blocks is changed after the command has succeeded, and dropped after it has
  * failed. No data waits here.
@@ -38,6 +41,7 @@ typedef u32 __attribute__((may_alias)) u32a;
 #define AHEAD_MIN  0x1000u
 #define AHEAD_MAX  0x8000u
 #define BIG        0x10000u
+#define SHORT      0x2000u
 #define CACHE_MIN  0x20000u
 #define CACHE_MAX  0x800000u
 #define RETAKE     1500u                   /* frames of 1/50 s */
@@ -49,7 +53,7 @@ typedef u32 __attribute__((may_alias)) u32a;
 #define MEMF_NO_EXPUNGE 0x80000000u
 
 struct line { u32 key; u16 hash, prev, next; u8 id, valid; };     /* key: block of the drive >> the line's blocks */
-struct stream { u32 next, ahead; u8 id; };
+struct stream { u32 next, ahead, run; u8 id; };       /* run: bytes read in order */
 
 static const struct bm_calls *bmc;
 static const struct dc_cart *ct;
@@ -222,7 +226,7 @@ static struct { u32 succ, pred; u8 type, pri; const char *name; const void *data
 /* the read in order that [l, l + c) goes on with, at the front of st; a new one there otherwise (its ahead ~0) */
 static struct stream *order(u32 id, u32 l, u32 c)
 {
-	struct stream s = { 0, ~0u, 0 };
+	struct stream s = { 0, ~0u, 0, 0 };
 	u32 i, j;
 	for (i = 0; i < STREAMS - 1; i++) if (st[i].id == id && st[i].next == l) break;
 	if (st[i].id == id && st[i].next == l) { s = st[i]; if (s.ahead == ~0u) s.ahead = 0; }
@@ -236,7 +240,7 @@ static int rw(void *u, u32 id, int write, u32 l, u32 c, u8 *buf, u32 *act, u32 s
 {
 	struct stream *s;
 	u32 got, ahead = 0, a = 0;
-	int r;
+	int r, brief;
 	if (ct->stale[id] || shifts[id] != sh) {        /* cleared first: a tick may set it again */
 		ct->stale[id] = 0; shifts[id] = (u8)sh;
 		drop_all(id);
@@ -248,20 +252,22 @@ static int rw(void *u, u32 id, int write, u32 l, u32 c, u8 *buf, u32 *act, u32 s
 	}
 	cnt[DC_READS]++;
 	s = order(id, l, c);
+	if (s->run <= CACHE_MAX) s->run += c << sh;
 	if (c >= BIG >> sh) goto straight;
 	if (!mem) take();
 	else if (!handler && FRAMES - looked >= 50) { looked = FRAMES; if (AvailMem(MEMF_FAST) < size) give(); }
-	if (!mem) goto straight;
+	if (!mem || (c > SHORT >> sh && s->run > size >> 2)) goto straight;
+	brief = c <= SHORT >> sh;
 	got = lines(GET, id, sh, l, c, buf);
 	l += got; c -= got; buf += got << sh; *act += got << sh;
 	if (!c) { cnt[DC_HITS]++; return 0; }
-	if (s->ahead != ~0u) {
+	if (brief && s->ahead != ~0u) {
 		s->ahead = !s->ahead ? AHEAD_MIN : s->ahead < AHEAD_MAX ? s->ahead << 1 : AHEAD_MAX;
 		ahead = s->ahead >> sh;
 		if (c + ahead > stage_len >> sh) ahead = c < stage_len >> sh ? (stage_len >> sh) - c : 0;
 		if (!total || l + c >= total) ahead = 0;
 		else if (ahead > total - l - c) ahead = total - l - c;
-		if (ahead < c) ahead = 0;                /* it would not serve the next request of this size: only copying */
+		if (ahead < c) ahead = 0;
 	}
 	if (ahead) {
 		cnt[DC_CMDS]++;

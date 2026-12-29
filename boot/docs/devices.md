@@ -1,6 +1,6 @@
-# Devices: keyboard and mouse, game pads, SCSI transfers, disk image files
+# Devices: keyboard and mouse, game pads, SCSI transfers, disk cache, disk image files
 
-ADB keyboard and mouse mapping, block transfers of macscsi.device, diskimage.device. CD-ROM and Mac HFS units of macscsi.device: cd-hfs.md. Index:
+ADB keyboard and mouse mapping, block transfers and disk cache of macscsi.device, diskimage.device. CD-ROM and Mac HFS units of macscsi.device: cd-hfs.md. Index:
 ../README.md.
 
 ## Keyboard and mouse (ADB)
@@ -185,6 +185,47 @@ Requests of the cdinstall test (boot from the CD and Install DISK=0 SYSTEMS=1), 
 
 In qemu the emulated drive has no seek and almost no command time.
 
+## Disk cache
+
+diskcache/diskcache.c, a module of the startup disk (cartridge.md "The chips' module" describes the form), loaded at each cold start by
+cart/bootmenu/bm_stub.c dv_stub_init. Setting: Early Startup Control ▸ Memory Options ▸ Disk Cache (memory.md "Memory Options").
+
+| Subject | Data |
+|---|---|
+| Place | below the units of macscsi.device (cart/scsi.c rw_unit), in blocks of the drive: one copy for the whole drive, its partitions, its Mac volumes and image files on it |
+| Unit of memory | lines of 4 KB, a bit for each block of the drive in it; the line used longest ago is taken for new blocks |
+| Read | blocks held are copied; the rest of the request is one command, and its blocks are kept |
+| Read-ahead | a request that begins where one of the last 8 on the drive ended takes 4 KB more, then 8, 16 and 32 KB; none when that is less than the request still reads itself |
+| Not kept | a request of 64 KB or more |
+| Write | to the drive at once; blocks held are changed after the command has succeeded and dropped after it has failed |
+| Background work | none |
+
+What drops the blocks of a drive, before the next one is served (scsi.c dc_stale):
+
+| Event | Place |
+|---|---|
+| Every command not known to leave the medium as it is: HD_SCSICMD of a program, crash records, save states, the CD32's NVRAM, START STOP UNIT | scsi.c esp_cmd_dir, cdb_keeps |
+| CHECK CONDITION: a changed medium, a reset of the drive | scsi.c esp_cmd_dir |
+| CMD_CLEAR, CMD_RESET | scsi.c perform |
+
+A drive with a removable medium is asked with TEST UNIT READY once a second while it is read.
+
+Memory:
+
+| Subject | Data |
+|---|---|
+| Size | a sixteenth of the free fast RAM at the first read, 128 KB to 8 MB in steps of 64 KB; with 64 MB of RAM 3.75 MB; under 2 MB of free fast RAM none |
+| Place | the top of a memory region (MEMF_REVERSE), so that the largest free block stays in one piece |
+| exec 39 and later | given back whole by a low memory handler (AddMemHandler, priority 50, before libraries are expunged) when an AllocMem of fast RAM finds nothing; taken again 30 s later at the earliest, by the free memory of that time |
+| exec 37 | no low memory handlers: a 32nd of the free fast RAM, given back at the next read from a drive when less than its size is free |
+| C:Avail | shows the memory as used; Avail FLUSH gives it back |
+| WHDLoad | its flush of the memory at the start gives the cache back (without NoFlushMem); nothing is read or written while a program has the machine |
+| Save states | not in them (sav.c own_add) |
+
+Counters and switch: the cell D_DCACHE of the diagnostic table (cart/diag.h; HWProbe CART). HWProbe SPEED SCSI measures the drive with the cache
+off, and the 512-byte reads a second time with it.
+
+@FIGURES@
 ## Disk image files
 
 Installation: `python3 -I diskimage/install.py <hdf>` (after cdfs/install.py), diskimage.device 52.35 (Aminet
