@@ -174,7 +174,7 @@ Documents: boot/docs/serial-midi.md, boot/docs/network.md.
 | MIDI | interfaces that supply a clock of 0.5 MHz, 1 MHz or 2 MHz; CAMD driver macmidi |
 | Serial link over Wi-Fi | UDP connection between two machines or a machine and a host program |
 | Kermit | C-Kermit 5A(188) |
-| Printing | ImageWriter II on the modem port |
+| Printing | printer.device with the printer drivers of the Workbench, for printers with a serial port; ImageWriter II set up by an extra |
 | macether.device | SANA-II driver of the Quadra 800's Ethernet port |
 | daynaport.device | SANA-II driver of the BlueSCSI v2's Wi-Fi |
 | macppp.device | SANA-II driver for PPP and SLIP over a serial port with dialling |
@@ -332,7 +332,7 @@ Requirements: Python 3.7 or later; window: tkinter with Tk 8.6 or later. Packed 
 - Processor time: shared by program, trapped accesses and renderer. Display: frames omitted when a render exceeds the frame time.
 - Instruction timing: that of the Mac's processor, independent of the CPU presented.
 - Disk DMA: about 60 times the speed of a drive (boot/docs/floppy.md).
-- Not supported: 68080 instructions, PowerPC programs.
+- Not supported: PowerPC programs.
 - Macintosh Software Support: boot/docs/macintosh-software.md "Limits", "Programs tried".
 
 ## Status
