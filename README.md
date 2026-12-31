@@ -32,8 +32,8 @@ Requirements (boot/docs/loader.md "Use"):
 |---|---|---|
 | Boot blocks | loaded by the Mac ROM; read the payload | boot/docs/loader.md |
 | Loader | machine check, 32-bit addressing, memory layout, takeover | boot/docs/loader.md |
-| Kickstart | RAM copy at $F80000; modules without hardware disabled, modules for Mac hardware replaced, frequent chip register writes redirected | DESIGN.md D3, D4 |
-| Cartridge | $F00000; access fault handling of the custom chip and CIA pages, interrupts, devices | DESIGN.md D2, D5; boot/docs/cartridge.md |
+| Kickstart | RAM copy at $F80000; modules without hardware disabled, modules for Mac hardware replaced, frequent chip register writes redirected | boot/docs/cartridge.md "Principles", "Cartridge" |
+| Cartridge | $F00000; access fault handling of the custom chip and CIA pages, interrupts, devices | boot/docs/cartridge.md |
 | Renderer | native screens to the frame buffer | boot/docs/cartridge.md |
 | Mac.card | RTG screens, Picasso96 2.0 | boot/docs/p96.md |
 | Modules | loaded from the startup disk into fast RAM on demand: Early Startup Control, drives, Kickstart files, Akiko, Chunky, save states, game pads, renderer extensions | boot/docs/bootmenu.md, boot/docs/cartridge.md |
@@ -386,4 +386,3 @@ Requirements: m68k-elf-gcc and binutils; Python with amitools 0.10 (boot/README.
 | boot/ | the port: loader, cartridge, drivers, Mac.card, Amiga programs; index in boot/README.md, topics in boot/docs/ |
 | wrapper/ | the image tool (wrapper/README.md) |
 | tools/ | host tools: ROM comparison, preparation of the test volume, packing, publishing |
-| DESIGN.md | design decisions D1 to D6 with their reasons |

@@ -5,7 +5,7 @@ Output: out/HD00_512.hda. Topics: docs/ ("Topic files" below).
 | Component | Function |
 |---|---|
 | Partition map | Apple partition map, for a SCSI start by the ROM of a 68040 Mac |
-| Boot blocks | loading of the Kickstart and of the aos68kmac cartridge, start of exec (../DESIGN.md D3, D4) |
+| Boot blocks | loading of the Kickstart and of the aos68kmac cartridge, start of exec (docs/loader.md "Principles") |
 
 ## Parts
 
@@ -108,6 +108,11 @@ Host side:
 | Rebuild | outputs that use a changed header, compile flag, build variable or compiler, and no others; "make clean" not needed (deps.mk) |
 | Record of a compile | flags, headers read |
 
+Compiler: m68k-elf-gcc and GNU as for everything, the Early Startup Control's fork of the v40 bootmenu.c included. No 3.1 module is rebuilt with Commodore's tools. For a
+byte-exact rebuild of a 3.1 assembler module, tools/asm-eval/ holds the route: CAPE 2.52 with hx68's immediate encodings as a source pre-pass, and vasm for the lines that CAPE
+rejects. Of the 16 machine-independent exec sources, 11 come out identical to Commodore's hx68 objects; the other 5 shipped objects (memory, sad, semaphores, devices, interrupts)
+come from another source revision. hx68 itself is not available.
+
 ## Release
 
     make RELEASE=1 && make RELEASE=1 p96          # out/release/, Mac.card in out/release/p96/
@@ -134,8 +139,8 @@ Trace scan: every output of a release build. A hit fails the build (docs/release
 
 | File | Subject | Source and settings concerned |
 |---|---|---|
-| docs/loader.md | boot path (ROM, stage 1, gate, stage 2), requirements, other Macs, disk driver, expected serial output, Shut Down | stage1.S, gate.c, stage2.*, macdrv/, startup keys, startup failures |
-| docs/cartridge.md | parts of the cartridge, vector table and interrupts of programs, chip sets, WHDLoad, save states, 68000 compatibility, CPU Options | cart/vbr.c, cart/m68k.c, cart.S, chunky/, chips/, savestate/, exceptions, games and WHDLoad |
+| docs/loader.md | principles, boot path (ROM, stage 1, gate, stage 2), requirements, other Macs, disk driver, expected serial output, Shut Down | stage1.S, gate.c, stage2.*, macdrv/, startup keys, startup failures |
+| docs/cartridge.md | principles of the emulated chip set and of the cartridge, parts of the cartridge, vector table and interrupts of programs, chip sets, WHDLoad, save states, 68000 compatibility, CPU Options | cart/vbr.c, cart/m68k.c, cart.S, chunky/, chips/, savestate/, exceptions, games and WHDLoad |
 | docs/memory.md | memory layout, MMU tables, ColdReboot, RAM use by part, Memory Options, chip RAM size, 24-bit addressing | memmap.h, MMU, handoff page, RAM sizes, RAM use |
 | docs/bootmenu.md | Early Startup Control, menu module and call table, capability table, ghosting, Automatic, settings block, Paula levels, profiles, Kickstart files, program records (ENVARC:Records, LoadRecords) | cart/bootmenu/, kickfile/, autocfg.h, bootcfg.h, caps.h, new settings and pages, sound output |
 | docs/p96.md | Picasso96 Memory, board memory, DAFB video base, further displays, pointer | p96/, RTG display |

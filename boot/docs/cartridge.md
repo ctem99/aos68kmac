@@ -3,6 +3,29 @@
 The parts of the cartridge at $F00000, the vector table and interrupts of programs, WHDLoad,
 the 68000 rules and CPU Options. Index: ../README.md.
 
+## Principles
+
+- A 68k Mac has no OCS, ECS or AGA chip set. The chips are emulated in software, and the display comes from the Mac's own video hardware, by two paths: native Amiga
+  screens, converted from the bitplanes in chip RAM to the frame buffer by the renderer, and RTG screens, drawn by Picasso96 with Mac.card (p96.md).
+  graphics.library is not patched to draw into the frame buffer.
+- The registers exist at their Amiga addresses, so that code written for them runs as it is. Reason: exec's interrupt model is Paula's INTENA and INTREQ (exec/interrupts.asm). DISABLE and ENABLE
+  write $DFF09A directly (exec/ables.i 33-61) and are compiled into ROM modules and applications; Cause() works through an INTREQ bit (tasks.asm 822); interrupt
+  servers expect A0 = $DFF000 (interrupts.asm 1115). tools/hwscan.py and tools/hwscan2.py list where the Kickstart 3.1 source touches the chips, per module.
+- The custom page $DFF000 and the CIA pages $BFE000 and $BFD000 are RAM cells, mapped invalid. A read raises an access fault that brings VPOSR and VHPOSR to the beam's
+  position, or the CIAs' timers and TODs to their counts, and lets the instruction read the cells once. A write raises an access fault (format $7 frame); the handler completes
+  the pending write-backs through custom_write() and cia_write(), which give the registers their hardware meaning (cart/chip.c, cart/vecs.c). A MOVEM to a page runs once with
+  the page writable under trace, and the changed cells are replayed.
+- Interrupts of the Mac (VIA1 tick, SCC, sound chip) arrive on the cartridge's own vector table (cart/vbr.c) and set bits of a software INTREQ; enabled bits are delivered
+  through exec's IntVects as Amiga interrupt levels. exec is the stock one.
+- The Mac layer is a cartridge because exec provides for one: it scans $F00000-$F7FFFF for RomTags (romconstants.i CART_LOWER and CART_UPPER, coldstart.asm 1043-1059) and, when the
+  word at $F00000 is $1111, jumps to $F00002 early in its cold start (coldstart.asm 428-441). The cartridge is $1111, a JMP to the early hook, and residents with RomTags
+  (cart/cart.S); one that replaces a Kickstart module has that module's name.
+- The Kickstart is an unchanged ROM image, copied to RAM at $F80000: the one built into the disk image, or a file of Devs/Kickstarts (bootmenu.md "Kickstart files"), accepted or refused
+  by its contents. Changes are made to the RAM copy only, at load time ("Cartridge" below); exec's MOVECs to the TT registers become NOPs.
+- Chip RAM is ordinary Mac RAM, and video RAM holds only the converted frame, so the size of the video RAM does not limit the Amiga modes. The limits are the processor's time
+  for each converted pixel and the write speed of the video RAM.
+- The OS offers AGA screen modes only after SetPatch has called SetChipRev (graphics/c/great.c); a program that drives the AGA registers itself needs no SetPatch.
+
 ## Cartridge
 
 | Part | What runs | Source |
@@ -1089,7 +1112,7 @@ rate is computed from them with the port's colour clock (cart/vecs.c beam_set), 
 DEVS:Monitors/MacChipset (monitor/macchipset.c, `make macchipset`; `python3 -I monitor/install.py <hdf>` puts it on a volume,
 with `--workbench WxH` the Workbench on its mode of that size; no image gets it by itself) adds modes of the Mac displays'
 sizes to the display database, drawn by the chip set. It is built from the 3.1 sources' way ([V40] workbench/monitors
-addmonitor.c, makeentry.c, monitorstuff.h, multiscan.h) with m68k-elf-gcc (DESIGN.md D3).
+addmonitor.c, makeentry.c, monitorstuff.h, multiscan.h) with m68k-elf-gcc (../README.md "Build").
 
 - The sizes: the running Mac mode's (RTGINFO[3] and [4], cart/vecs.c, when the driver runs in S:Startup-Sequence) and every
   size of p96/macmodes.h, Mac.card's table, that fits in it: 512 x 384, 640 x 480, 640 x 870, 800 x 600, 832 x 624,

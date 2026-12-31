@@ -82,6 +82,8 @@ sleep=off the clocks follow the instructions, and the host's load has no effect.
 
 ## Test volume
 
+Installed from the six original Workbench disk images by scripts, not by hand, so that it can be made again byte for byte.
+
 Built in a scratch folder <d> (xdftool and python of the amitools venv, one per host architecture: Makefile VENVPY):
 
     mkdir -p <d>/adfs   # amiga-wb31_{install,workbench,extras,storage,locale,fonts}.adf: links to the six ADFs

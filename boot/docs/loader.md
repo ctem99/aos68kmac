@@ -2,6 +2,13 @@
 
 Stage 1, gate, stage 2, other Macs, Mac disk driver, restart, expected serial output, Shut Down. Index: ../README.md.
 
+## Principles
+
+- The Mac ROM starts the disk as it starts a Mac OS disk, through the driver partition and the boot blocks: no Mac OS is needed on the disk.
+- The Kickstart's register write sites are rewritten in its RAM copy by the cartridge's early hook (cart/vecs.c vecs_early), so that they take no trap: DISABLE and ENABLE become a JSR to a
+  stub, writes to plain registers go to the cells' alias, writes with side effects become Line-A sites. A CLR to a register with side effects, a "(An)" source and a write
+  that the rules do not find stay on the trap (cartridge.md "Cartridge", "Line-A sites").
+
 ## Boot path
 
 | Step | What runs | Source |

@@ -2300,7 +2300,7 @@ static COLD int patch_cia_reads(void)
 }
 
 /* DISABLE and ENABLE (exec/ables.i: "move.w #$4000,$DFF09A" 33FC 4000 00DF F09A, "move.w #$C000,$DFF09A"
- * 33FC C000 00DF F09A; 75 and 86 sites in Kickstart 40.068 A1200 and in 40.063, 63 and 72 in 40.068 A4000, DESIGN.md D4) -> "jsr intena_off.l" or
+ * 33FC C000 00DF F09A; 75 and 86 sites in Kickstart 40.068 A1200 and in 40.063, 63 and 72 in 40.068 A4000, docs/loader.md "Principles") -> "jsr intena_off.l" or
  * "jsr intena_on.l" (cart.S) and a NOP: the write trap costs an access fault and a trace exception
  * per site (on qemu, whose 68040 restarts the faulting instruction, about 550 instructions), and
  * these two make up nearly all trapped writes of a running system (HWProbe SPEED, a count by

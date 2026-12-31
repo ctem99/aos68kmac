@@ -35,10 +35,10 @@ bad=$(git rev-list --objects bugs | git cat-file --batch-check='%(objecttype) %(
     done)
 if [ -n "$bad" ]; then echo "ROM image in the history, not published:"; echo "$bad"; exit 1; fi
 
-# Check: no file of the filtered tree refers to one that stays out: by its path or name, by the name of a document of analysis/ alone (the tree
+# Check: no file of the filtered tree refers to one that stays out, or to the former DESIGN.md: by its path or name, by the name of a document of analysis/ alone (the tree
 # has none of that name), or by a mark that only those documents explain ([PIT], LR-<n>, PLAN step <n>). Not looked at: .gitignore and this script, which name
 # what stays out.
-kept='(CLAUDE|NEXT|PLAN|FURTHER|LATER|LANGUAGE)\.md|\.claude/|(analysis|logs)/'
+kept='(CLAUDE|DESIGN|NEXT|PLAN|FURTHER|LATER|LANGUAGE)\.md|\.claude/|(analysis|logs)/'
 docs=$(git -C "$root" ls-tree -r --name-only bugs -- analysis | sed -n 's|.*/\([^/]*\.md\)$|\1|p' | sort -u |
     grep -vxF -f <(git ls-tree -r --name-only bugs | sed 's|.*/||') | sed 's/\./\\./g' | paste -sd '|' - || true)
 rc=0

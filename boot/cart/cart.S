@@ -1,4 +1,4 @@
-/* aos68kmac Mac cartridge: "virtual ECS v0" (DESIGN.md D2/D3/D5).
+/* aos68kmac Mac cartridge: "virtual ECS v0" (docs/cartridge.md "Principles").
  * In RAM at $F00000 = CART_LOWER; stock Kickstart 3.1 (40.068 A1200; 40.068 A4000 or 40.063) at $F80000.
  * File-grounded constants:
  *  - DIAG_CART $1111, INITOFFSET 2, CART bounds: exec/romconstants.i, constants.i
